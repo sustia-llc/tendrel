@@ -1,0 +1,79 @@
+name: lean
+on:
+  push:
+    branches: [main]
+    paths:
+      - "lean/**"
+      - "scripts/print_axioms.py"
+      - "scripts/probe_selftest.py"
+      - "scripts/check_theorem_map.py"
+      - "scripts/check_lean_source.py"
+      - ".github/workflows/lean.yml"
+  pull_request:
+    paths:
+      - "lean/**"
+      - "scripts/print_axioms.py"
+      - "scripts/probe_selftest.py"
+      - "scripts/check_theorem_map.py"
+      - "scripts/check_lean_source.py"
+      - ".github/workflows/lean.yml"
+concurrency:
+  group: lean-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cache the elan toolchain
+        id: elan-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-0e36a07b-${{ hashFiles('lean/lean-toolchain') }}
+      - name: Install elan (pinned elan-init, leanprover/elan@0e36a07b)
+        if: steps.elan-cache.outputs.cache-hit != 'true'
+        run: curl -sSf https://raw.githubusercontent.com/leanprover/elan/0e36a07b9bbcc5381fa6250df109f9a4f94d7bac/elan-init.sh | sh -s -- -y --default-toolchain none
+      - name: Put elan on PATH
+        run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Install pinned toolchain
+        if: steps.elan-cache.outputs.cache-hit != 'true'
+        run: elan toolchain install "$(cat lean/lean-toolchain)"
+      - name: Cache lean/.lake/packages (dependencies and Mathlib oleans)
+        uses: actions/cache@v4
+        with:
+          path: lean/.lake/packages
+          key: lake-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json') }}
+      - name: Fetch Mathlib cache (fail closed)
+        working-directory: lean
+        run: |
+          if ! lake exe cache get; then
+            echo "::error::Mathlib cache fetch failed; refusing a cold build"
+            exit 1
+          fi
+          if ! lake build --no-build Mathlib; then
+            echo "::error::Mathlib cache incomplete after cache get; refusing a cold build"
+            exit 1
+          fi
+      - name: Build (warning-free)
+        working-directory: lean
+        run: |
+          set -o pipefail
+          lake build 2>&1 | tee ../lake-build.log
+          if grep -n 'warning:' ../lake-build.log; then
+            echo "::error::lake build emitted warnings"
+            exit 1
+          fi
+          audits="$(grep -cE 'tendrelTest audit: [0-9]+ files' ../lake-build.log || true)"
+          if [ "$audits" != 1 ]; then
+            echo "::error::expected one tendrelTest audit line, found $audits"
+            exit 1
+          fi
+        shell: bash
+      - name: Axioms probe
+        run: python3 -I scripts/print_axioms.py
+      - name: Axioms probe self-test (planted sorry / native_decide module)
+        run: python3 -I scripts/probe_selftest.py

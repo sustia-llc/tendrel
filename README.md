@@ -1,0 +1,61 @@
+# tendrel
+
+A message-passing inference engine in Rust, beside a Lean 4 library over
+Mathlib under `lean/`. `THEOREM_MAP.md` pairs each Lean theorem of the
+library with a Rust witness test.
+
+## State at `v0.1.0`
+
+This release holds the engineering shell. The Lean library `Tendrel` holds
+no declaration. The crate exports no item. `THEOREM_MAP.md` has no row, so
+this release proves no statement about the engine.
+
+## Layout
+
+- `src/lib.rs`: the crate root.
+- `lean/`: the Lake project. `lean/Tendrel.lean` is the library root.
+  `lean/TendrelLint.lean` is a build-time linter for the test library
+  `lean/TendrelTest/`.
+- `THEOREM_MAP.md`: Lean theorem, Rust test, anchor.
+- `scripts/check_theorem_map.py`: the coverage rule between the library, the
+  map and `tests/formalization_lean/`.
+- `scripts/print_axioms.py`: the axioms of each constant of the library,
+  against the allowlist `propext`, `Classical.choice`, `Quot.sound`.
+- `scripts/probe_selftest.py`: `print_axioms.py` against a planted module of
+  `sorry` and `native_decide` constants.
+- `scripts/check_lean_source.py`: `sorry`, `admit` and `native_decide` terms
+  and `axiom` declarations in the sources under `lean/`.
+
+## Requirements
+
+- Rust per `rust-toolchain.toml`, and `cargo-nextest`.
+- Lean 4 through `elan`. elan reads the toolchain from `lean/lean-toolchain`.
+- Python 3.12 or later for the scripts.
+
+## Test
+
+```sh
+# Rust
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo nextest run --no-tests=warn
+# scripts and bridge (no Lean needed)
+python3 -I scripts/test_check_theorem_map.py
+python3 -I scripts/test_print_axioms.py
+python3 -I scripts/test_check_lean_source.py
+python3 -I scripts/test_probe_selftest.py
+python3 -I scripts/check_lean_source.py
+python3 -I scripts/check_theorem_map.py
+# Lean (each lake command runs with lean/ as the working directory)
+env -C lean lake exe cache get
+env -C lean lake build --no-build Mathlib
+rm -f lean/.lake/build/lib/lean/TendrelTest/Audit.trace
+env -C lean lake build > lake-build.log 2>&1
+rg -c 'tendrelTest audit: [0-9]+ files' lake-build.log   # must print 1
+python3 -I scripts/print_axioms.py
+python3 -I scripts/probe_selftest.py
+```
+
+## License
+
+MIT. See `LICENSE` and `THIRD-PARTY.md`.
