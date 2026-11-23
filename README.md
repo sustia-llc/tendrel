@@ -4,21 +4,24 @@ A message-passing inference engine in Rust, beside a Lean 4 library over
 Mathlib under `lean/`. `THEOREM_MAP.md` pairs each Lean theorem of the
 library with a Rust witness test.
 
-## State at `v0.1.0`
+## State at `v0.1.1`
 
-This release holds the engineering shell. The Lean library `Tendrel` holds
-no declaration. The crate exports no item. `THEOREM_MAP.md` has no row, so
-this release proves no statement about the engine.
+This release holds the engineering shell and the Cargo workspace. The Lean
+library `Tendrel` holds no declaration. The package `tendrel-core` exports
+no item. `THEOREM_MAP.md` has no row, so this release proves no statement
+about the engine.
 
 ## Layout
 
-- `src/lib.rs`: the crate root.
+- `Cargo.toml`: the workspace root, with no package.
+- `crates/core`: the package `tendrel-core`, the one member.
 - `lean/`: the Lake project. `lean/Tendrel.lean` is the library root.
   `lean/TendrelLint.lean` is a build-time linter for the test library
   `lean/TendrelTest/`.
 - `THEOREM_MAP.md`: Lean theorem, Rust test, anchor.
 - `scripts/check_theorem_map.py`: the coverage rule between the library, the
-  map and `tests/formalization_lean/`.
+  map and the folder `crates/<dir>/tests/formalization_lean/` of each
+  workspace member.
 - `scripts/print_axioms.py`: the axioms of each constant of the library,
   against the allowlist `propext`, `Classical.choice`, `Quot.sound`.
 - `scripts/probe_selftest.py`: `print_axioms.py` against a planted module of
@@ -41,6 +44,8 @@ this release proves no statement about the engine.
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo nextest run --no-tests=warn
+cargo check --lib -p tendrel-core --target wasm32-unknown-unknown
+cargo check --lib -p tendrel-core --target wasm32-wasip1
 # scripts and bridge (no Lean needed)
 python3 -I scripts/test_check_theorem_map.py
 python3 -I scripts/test_print_axioms.py

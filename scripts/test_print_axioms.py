@@ -345,16 +345,17 @@ class MapRows(unittest.TestCase):
     def test_private_theorem_row_passes_print_axioms_and_check_theorem_map(self) -> None:
         source = "namespace Tendrel\nprivate theorem h : True := trivial\nend Tendrel\n"
         output = f"{ALLOWED_ROW}\nMODULE\tTendrel\nCONST\t_private.Tendrel.0.Tendrel.h\tTendrel\ttrue\t2:0:2:16:2:17\t\n"
-        table = "| Lean id | Rust test | anchor |\n|---|---|---|\n| Tendrel.h | tests/formalization_lean/a.rs::h | x |\n"
+        table = "| Lean id | Rust test | anchor |\n|---|---|---|\n| Tendrel.h | crates/p/tests/formalization_lean/a.rs::h | x |\n"
         witness = "/// THEOREM_MAP: Tendrel.h\n#[test]\nfn h() {}\n"
         with mock.patch.object(pa, "run_lake", lake_ok(output)), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "lean").mkdir()
             (root / "lean" / "Tendrel.lean").write_text(source, encoding="utf-8")
             (root / "THEOREM_MAP.md").write_text(table, encoding="utf-8")
-            (root / "Cargo.toml").write_text('[package]\nname = "p"\nversion = "0.1.0"\n', encoding="utf-8")
-            tests = root / "tests" / "formalization_lean"
+            (root / "Cargo.toml").write_text('[workspace]\nresolver = "3"\nmembers = ["crates/p"]\n', encoding="utf-8")
+            tests = root / "crates" / "p" / "tests" / "formalization_lean"
             tests.mkdir(parents=True)
+            (root / "crates" / "p" / "Cargo.toml").write_text('[package]\nname = "p"\nversion = "0.1.0"\n', encoding="utf-8")
             (tests / "main.rs").write_text("mod a;\n", encoding="utf-8")
             (tests / "a.rs").write_text(witness, encoding="utf-8")
             count, axiom_failures = pa.check(root)
@@ -364,9 +365,9 @@ class MapRows(unittest.TestCase):
     def test_written_table_passes_and_each_row_is_checked(self) -> None:
         table = (
             "| Lean id | Rust test | anchor |\n|---|---|---|\n"
-            "| Tendrel.instCopy | tests/formalization_lean/a.rs::f | x |\n"
+            "| Tendrel.instCopy | crates/p/tests/formalization_lean/a.rs::f | x |\n"
             "| mathlib:Foo.bar | — | — |\n"
-            "| Tendrel.instMul | tests/formalization_lean/a.rs::g | x |\n"
+            "| Tendrel.instMul | crates/p/tests/formalization_lean/a.rs::g | x |\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
             map_path = Path(tmp) / "THEOREM_MAP.md"
@@ -387,9 +388,9 @@ class MapRows(unittest.TestCase):
         output = f"{ALLOWED_ROW}\nMODULE\tTendrel\nCONST\tTendrel.instCopy\tTendrel\tfalse\t-\t\nMATHLIB\tFoo.bar\ttrue\n"
         table = (
             "| Lean id | Rust test | anchor |\n|---|---|---|\n"
-            "| Tendrel.instCopy | tests/formalization_lean/a.rs::f | x |\n"
+            "| Tendrel.instCopy | crates/p/tests/formalization_lean/a.rs::f | x |\n"
             "| mathlib:Foo.bar | — | — |\n"
-            "| Tendrel.instCopyRenamed | tests/formalization_lean/a.rs::g | x |\n"
+            "| Tendrel.instCopyRenamed | crates/p/tests/formalization_lean/a.rs::g | x |\n"
         )
         with mock.patch.object(pa, "run_lake", lake_ok(output)), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
