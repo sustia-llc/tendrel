@@ -46,7 +46,7 @@ jobs:
       - name: docstring code-block guard
         run: |
           rc=0
-          matches=$(rg -n '^\s*(///|//!).*`{3}' crates/) || rc=$?
+          matches=$(rg -n --hidden --no-ignore '^\s*(///|//!).*`{3}' crates/) || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           if [ -n "$matches" ]; then
             echo "::error::code block in a docstring:"
@@ -72,5 +72,5 @@ jobs:
           toolchain: "1.100.0"
           targets: wasm32-unknown-unknown, wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --lib -p tendrel-core --target wasm32-unknown-unknown
-      - run: cargo check --lib -p tendrel-core --target wasm32-wasip1
+      - run: cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
+      - run: cargo check --locked --lib -p tendrel-core --target wasm32-wasip1

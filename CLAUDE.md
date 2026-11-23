@@ -19,14 +19,15 @@ Run each command in its own shell call, with its output in a log file.
   `rg -n 'missing_lints_inheritance' <log1> <log2>` (must print nothing
   and exit 1),
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`,
-  ``rg -n '^\s*(///|//!).*`{3}' crates/`` (must print nothing and exit 1),
+  ``rg -n --hidden --no-ignore '^\s*(///|//!).*`{3}' crates/`` (must print
+  nothing and exit 1),
   `cargo tree --duplicates --all-features` (must exit 0 and print nothing
   on stdout),
   `cargo nextest run --no-tests=warn` and
   `cargo nextest run --all-features --no-tests=warn`.
 - Wasm gate:
-  `cargo check --lib -p tendrel-core --target wasm32-unknown-unknown` and
-  `cargo check --lib -p tendrel-core --target wasm32-wasip1`.
+  `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`
+  and `cargo check --locked --lib -p tendrel-core --target wasm32-wasip1`.
 - Bridge gate: `python3 -I scripts/test_check_theorem_map.py`,
   `python3 -I scripts/test_print_axioms.py`,
   `python3 -I scripts/test_check_lean_source.py`,
@@ -78,9 +79,12 @@ Run each command in its own shell call, with its output in a log file.
 ## Conventions
 
 - Library code returns a `thiserror` error type. `anyhow` is for examples and
-  tests. Library code has no `unwrap()`: `[workspace.lints.clippy]` denies
-  `unwrap_used`, and `clippy.toml` allows it in tests.
-- Each package has `[lints] workspace = true`.
+  tests. `[workspace.lints.clippy]` denies `unwrap_used` in each target.
+  With `clippy.toml`, clippy accepts `unwrap()` in a `#[test]` fn and in a
+  `#[cfg(test)]` module. It rejects `unwrap()` in a helper fn of an
+  integration test and in an example.
+- Each package has `[lints] workspace = true`
+  (`scripts/check_theorem_map.py`).
 - Each external dependency has one entry in `[workspace.dependencies]`. A
   member takes it with `workspace = true`.
 - Docstrings hold no code block (`[lib] doctest = false`).

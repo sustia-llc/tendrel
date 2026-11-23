@@ -25,10 +25,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `crates/<dir>/tests/formalization_lean/<file>.rs::<fn>`.
 - `scripts/check_theorem_map.py` reads the `members` list of the root
   `Cargo.toml` and the witness folder of each member. It fails on a
-  `members` entry that is not `crates/<dir>` or `crates/*`. It fails on an
-  `exclude` key and on a `default-members` key. It fails on a tagged `.rs` file outside the witness
-  folders.
-- The docstring guard reads `crates/`.
+  `members` entry that is not `crates/<dir>` or `crates/*`. It fails on an `exclude` key, on a `default-members` key and
+  on a root `[package]` table. It fails on a member with no
+  `[lints] workspace = true`. It fails on a tagged `.rs` file outside the
+  witness folders.
+- The docstring guard reads `crates/`, hidden and ignored files included.
 - `.github/workflows/lean.yml`: the path filter of the witness tests is
   `crates/*/tests/formalization_lean/**`.
 

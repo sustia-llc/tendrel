@@ -44,8 +44,8 @@ about the engine.
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo nextest run --no-tests=warn
-cargo check --lib -p tendrel-core --target wasm32-unknown-unknown
-cargo check --lib -p tendrel-core --target wasm32-wasip1
+cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
+cargo check --locked --lib -p tendrel-core --target wasm32-wasip1
 # scripts and bridge (no Lean needed)
 python3 -I scripts/test_check_theorem_map.py
 python3 -I scripts/test_print_axioms.py

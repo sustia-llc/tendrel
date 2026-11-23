@@ -4,7 +4,8 @@
 The library is lean/Tendrel.lean plus every file under lean/Tendrel/. The
 members are the entries of the `members` list in the `[workspace]` table of
 the root Cargo.toml: an entry `crates/<dir>` is that folder, and the entry
-`crates/*` is each folder directly under crates/. The witness
+`crates/*` is each folder directly under crates/. A `<dir>` is a name of
+word characters and `-`. The witness
 folder of a member is its tests/formalization_lean/. Exit 0,
 printing the number of its theorems and of the table rows, when lean/ is a
 directory and the library has a file, no library file ends inside a block
@@ -31,14 +32,22 @@ folder, comments included, contains the text `cfg` at the
 start of a word (which covers `cfg_attr`); and when THEOREM_MAP.md has a
 `| Lean id` header line and every line of its table (the lines after the
 header up to the first line not starting with `|`) is a separator or a row of
-three cells; and when the root Cargo.toml exists, is valid TOML and has a
+three cells; and when the root Cargo.toml exists, is valid TOML, has no
+`[package]` table and has a
 `[workspace]` table with no `exclude` key, no `default-members` key and a
-`members` list whose entries
-each have one of the two forms above; and when no `.rs` file outside the
-witness folders holds a tag, over the files under the repo root that are
-neither under the root target/ nor under a folder whose name starts with `.`
-and which is not a member; and when, for each member, its Cargo.toml exists
-and is valid TOML, and every file
+`members` list that is not empty and whose entries
+each have one of the two forms above; and when, under the entry `crates/*`,
+crates/ is a folder and the name of each folder directly under it is a
+`<dir>`; and when the list gives a member (`crates/*` over a crates/ that
+holds no folder gives none); and when no `.rs` file outside the
+witness folders holds a tag. That search reads each `.rs` file under the repo
+root that is neither under the root target/ nor under a folder whose name
+starts with `.`, a second copy of the repo in a folder of another name
+included, and it does not read `.gitignore`. It fails on a folder that it
+cannot list and on a symlink to a folder, which it does not follow. A `.rs`
+file of that search or of a witness folder that cannot be read or is not
+UTF-8 is a failure. And when, for each member, its Cargo.toml exists,
+is valid TOML and holds `workspace = true` in its `[lints]` table, and every file
 under its witness folder holding a tag is in the module tree of a test
 target of the member, and no target whose module tree holds such a file comes
 from a `[[test]]` table with a non-empty `required-features`, `test = false`
@@ -63,7 +72,9 @@ under the directory of the declaring file outside any inline block and under
 tag, each line holding that text once, with its file and line and the text
 matched, each malformed table line with its line, each such `[[test]]` table
 with its name, each unreached tagged file, each `members` entry of another
-form, each tagged file outside the witness folders) on its own line.
+form, each folder under crates/ of another name, each member Cargo.toml
+without `workspace = true` in `[lints]`, each tagged file outside the witness
+folders, each unread file, folder and symlink) on its own line.
 
 Usage: check_theorem_map.py [REPO_ROOT]
 """
@@ -107,6 +118,7 @@ CHAR_RE = re.compile(r"b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'
 TEST_REF_FORM = "crates/<dir>/tests/formalization_lean/<file>.rs::<fn>"
 TEST_REF_RE = re.compile(r"^crates/(?P<dir>[\w-]+)/tests/formalization_lean/(?P<file>[\w/]+\.rs)::(?P<fn>\w+)$")
 MEMBER_RE = re.compile(r"^crates/(?P<dir>[\w-]+|\*)$")
+DIR_RE = re.compile(r"[\w-]+")
 WITNESS_DIR = ("tests", "formalization_lean")
 TAG_RE = re.compile(r"^\s*///\s*THEOREM_MAP:\s*(\S+)\s*$")
 TEST_FN_RE = re.compile(
@@ -320,9 +332,21 @@ def line_attributes(text: str) -> tuple[list[str], list[list[int]], list[bool]]:
     return [" ".join(code[a:b].split()) for a, b in spans], held, skippable
 
 
+def read_rust(path: Path) -> tuple[str | None, str | None]:
+    """The text of the file `path`, decoded as strict UTF-8, and no failure; or no text and one failure that
+    names `path`, when the read raises `OSError` (a dangling symlink included) or the bytes are not UTF-8."""
+    try:
+        return path.read_text(encoding="utf-8"), None
+    except UnicodeDecodeError:
+        return None, f"{path}: is not UTF-8"
+    except OSError as error:
+        return None, f"{path}: cannot be read ({type(error).__name__})"
+
+
 def tagged_tests(tests_root: Path) -> tuple[dict[str, list[tuple[Path, str]]], set[Path], list[str]]:
-    """The placed tags (id → (file, fn)), the resolved files holding a tag, and the tag-placement and
-    forbidden-text failures, over the `.rs` files under `tests_root`. A tag is a tag line that does not start
+    """The placed tags (id → (file, fn)), the resolved files holding a tag, and the tag-placement,
+    forbidden-text and unread-file (`read_rust`) failures, over the `.rs` files under `tests_root`. A tag is
+    a tag line that does not start
     inside a block comment or a string literal (`inert_lines`); the lines of a placement do not start inside
     one either. A tag whose test carries `#[ignore…]` or `#[should_panic…]` is a failure: among the attributes
     (`line_attributes`) that hold a character of a line between `#[test]` and the `fn`, or of a line in the run
@@ -333,7 +357,10 @@ def tagged_tests(tests_root: Path) -> tuple[dict[str, list[tuple[Path, str]]], s
     if not tests_root.is_dir():
         return tags, tagged, failures
     for path in sorted(tests_root.rglob("*.rs")):
-        text = path.read_text(encoding="utf-8")
+        text, unread = read_rust(path)
+        if text is None:
+            failures.append(unread)
+            continue
         lines = text.splitlines()
         inert = inert_lines(text)
         attrs, held, skippable = line_attributes(text)
@@ -375,10 +402,14 @@ def tagged_tests(tests_root: Path) -> tuple[dict[str, list[tuple[Path, str]]], s
 
 def workspace_members(root: Path) -> tuple[list[Path], list[str]]:
     """The member folders that the `members` list of the `[workspace]` table of `root / "Cargo.toml"` names, and
-    the failures. An entry `crates/<dir>` gives `root / "crates" / <dir>`. The entry `crates/*` gives each
-    folder directly under `root / "crates"`. The failures: a missing or invalid Cargo.toml, no
-    `[workspace]` table, an `exclude` key in it, a `default-members` key in it, no `members` list in it, and
-    each entry of another form."""
+    the failures. An entry `crates/<dir>` gives `root / "crates" / <dir>`, where `<dir>` is a name of word
+    characters and `-`. The entry `crates/*` gives each folder directly under `root / "crates"` whose name is
+    such a name. The failures: a missing or invalid Cargo.toml, no `[workspace]` table, a `[package]` table
+    beside it, an `exclude` key in it, a `default-members` key in it, no `members` list in it, an empty
+    `members` list, each entry of another form, the entry `crates/*` when `root / "crates"` is not a folder,
+    each folder directly under `root / "crates"` of another name under that entry, and a `members` list
+    that gives no folder when no entry has a failure of its own (`crates/*` over a `root / "crates"` that
+    holds no folder)."""
     cargo = root / "Cargo.toml"
     if not cargo.is_file():
         return [], [f"{cargo}: missing"]
@@ -390,48 +421,92 @@ def workspace_members(root: Path) -> tuple[list[Path], list[str]]:
     if not isinstance(workspace, dict):
         return [], [f"{cargo}: no `[workspace]` table"]
     failures: list[str] = []
+    if "package" in manifest:
+        failures.append(f"{cargo}: has a `[package]` table beside `[workspace]`")
     for article, key in (("an", "exclude"), ("a", "default-members")):
         if key in workspace:
             failures.append(f"{cargo}: `[workspace]` has {article} `{key}` key, which this script does not handle")
     entries = workspace.get("members")
     if not isinstance(entries, list):
         return [], [*failures, f"{cargo}: `[workspace]` has no `members` list"]
+    if not entries:
+        return [], [*failures, f"{cargo}: `members` is empty"]
     members: list[Path] = []
+    before = len(failures)
     for entry in entries:
         m = MEMBER_RE.fullmatch(entry) if isinstance(entry, str) else None
         if m is None:
             failures.append(f"{cargo}: `members` entry {entry!r} is not `crates/<dir>` or `crates/*`")
         elif m.group("dir") != "*":
             members.append(root / "crates" / m.group("dir"))
-        elif (root / "crates").is_dir():
-            members.extend(sorted(d for d in (root / "crates").iterdir() if d.is_dir()))
+        elif not (root / "crates").is_dir():
+            failures.append(f"{cargo}: `members` entry 'crates/*': `{root / 'crates'}` is not a folder")
+        else:
+            for d in sorted(d for d in (root / "crates").iterdir() if d.is_dir()):
+                if DIR_RE.fullmatch(d.name):
+                    members.append(d)
+                else:
+                    failures.append(
+                        f"{d}: the folder name is not word characters and `-`, under the `members` entry 'crates/*'"
+                    )
+    if not members and len(failures) == before:
+        failures.append(f"{cargo}: `members` gives no member folder")
     return list(dict.fromkeys(members)), failures
 
 
-def holds_tag(path: Path) -> bool:
-    """Whether the Rust file `path` holds a `/// THEOREM_MAP: <id>` line that does not start inside a block
+def lints_failures(root: Path) -> list[str]:
+    """One failure that names `root / "Cargo.toml"` when that file is valid TOML and does not hold
+    `workspace = true` in a `[lints]` table; no failure for a missing or invalid file."""
+    cargo = root / "Cargo.toml"
+    if not cargo.is_file():
+        return []
+    try:
+        manifest = tomllib.loads(cargo.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError:
+        return []
+    lints = manifest.get("lints")
+    if isinstance(lints, dict) and lints.get("workspace") is True:
+        return []
+    return [f"{cargo}: `[lints]` does not hold `workspace = true`"]
+
+
+def holds_tag(text: str) -> bool:
+    """Whether the Rust source `text` holds a `/// THEOREM_MAP: <id>` line that does not start inside a block
     comment or a string literal (`inert_lines`)."""
-    text = path.read_text(encoding="utf-8", errors="replace")
     inert = inert_lines(text)
     return any(TAG_RE.match(line) and i not in inert for i, line in enumerate(text.splitlines()))
 
 
 def stray_tag_failures(root: Path, members: list[Path]) -> list[str]:
     """One failure for each `.rs` file that holds a tag (`holds_tag`) and is under `root` and outside the
-    `tests/formalization_lean/` folder of each folder of `members`. The search does not enter `root / "target"`,
-    nor a folder whose name starts with `.` and which is not in `members`."""
+    `tests/formalization_lean/` folder of each folder of `members`. The search reads each `.rs` file under
+    `root` that is neither under `root / "target"` nor under a folder whose name starts with `.`, a second
+    copy of the repo in a folder of another name included, and it does not read `.gitignore`. Also one
+    failure for each such `.rs` file that `read_rust` does not read, for each folder that the search cannot
+    list, and for each symlink to a folder that it meets outside the folders it does not enter; it does not
+    follow that symlink."""
     witness = {member.joinpath(*WITNESS_DIR) for member in members}
     failures: list[str] = []
-    for folder, dirs, files in os.walk(root):
+
+    def unlisted(error: OSError) -> None:
+        failures.append(f"{error.filename}: cannot be read ({type(error).__name__})")
+
+    for folder, dirs, files in os.walk(root, onerror=unlisted):
         here = Path(folder)
-        dirs[:] = sorted(
-            d
-            for d in dirs
-            if here / d not in witness
-            and (here / d in members or not (d.startswith(".") or (here == root and d == "target")))
-        )
-        for name in sorted(files):
-            if name.endswith(".rs") and holds_tag(here / name):
+        entered: list[str] = []
+        for d in sorted(dirs):
+            if here / d in witness or d.startswith(".") or (here == root and d == "target"):
+                continue
+            if (here / d).is_symlink():
+                failures.append(f"{here / d}: is a symlink to a folder, which the tag search does not follow")
+            else:
+                entered.append(d)
+        dirs[:] = entered
+        for name in sorted(n for n in files if n.endswith(".rs")):
+            text, unread = read_rust(here / name)
+            if text is None:
+                failures.append(unread)
+            elif holds_tag(text):
                 failures.append(
                     f"{here / name}: holds a THEOREM_MAP tag outside the tests/formalization_lean/ folder of a "
                     "workspace member"
@@ -728,6 +803,7 @@ def report(root: Path) -> tuple[list[str], int, int]:
             tags.setdefault(lean_id, []).extend(found)
         failures.extend(test_failures)
         failures.extend(witness_target_failures(member, tagged))
+        failures.extend(lints_failures(member))
     failures.extend(stray_tag_failures(root, members))
 
     lean_dir = root / "lean"

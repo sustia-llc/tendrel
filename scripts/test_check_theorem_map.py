@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -20,7 +22,9 @@ TAG = "/// THEOREM_MAP: Sample.Scope.unique_as\n"
 TEST_FILE = TAG + "#[test]\nfn unique_as() {}\n"
 ROW = "| Sample.Scope.unique_as | crates/x/tests/formalization_lean/sample_tests.rs::unique_as | — |\n"
 MISPLACED = "is not on the line directly above `#[test]` on a fn"
-CARGO = '[package]\nname = "x"\n'
+LINTS = "[lints]\nworkspace = true\n\n"
+CARGO = LINTS + '[package]\nname = "x"\n'
+NO_LINTS = "Cargo.toml: `[lints]` does not hold `workspace = true`"
 WORKSPACE = '[workspace]\nresolver = "3"\nmembers = ["crates/x"]\n'
 MEMBER = Path("crates") / "x"
 UNREACHED = "holds a THEOREM_MAP tag and no mod declaration from a test target root reaches it"
@@ -570,7 +574,7 @@ class CheckTheoremMap(unittest.TestCase):
 
     def test_tagged_file_under_a_crate_that_members_does_not_list_fails(self) -> None:
         where = "crates/y/tests/formalization_lean/main.rs"
-        failures = self.tree_failures({"crates/y/Cargo.toml": '[package]\nname = "y"\n', where: WITNESS})
+        failures = self.tree_failures({"crates/y/Cargo.toml": LINTS + '[package]\nname = "y"\n', where: WITNESS})
         expected = [f"{where}: {STRAY}"]
         self.assertEqual(failures, expected, f"tag at {where}: expected {expected}, observed {failures}")
 
@@ -587,12 +591,21 @@ class CheckTheoremMap(unittest.TestCase):
                 failures = self.tree_failures({where: WITNESS})
                 self.assertEqual(failures, [], f"tag at {where}: expected [], observed {failures}")
 
-    def test_stray_tag_search_reads_a_member_whose_name_starts_with_a_dot(self) -> None:
+    def test_folder_under_crates_of_another_name_fails_under_the_star_entry(self) -> None:
         workspace = '[workspace]\nmembers = ["crates/*"]\n'
-        files = {"crates/.y/Cargo.toml": '[package]\nname = "y"\n', "crates/.y/src/lib.rs": WITNESS}
-        failures = self.tree_failures(files, workspace=workspace)
-        expected = [f"crates/.y/src/lib.rs: {STRAY}"]
-        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+        named = "the folder name is not word characters and `-`, under the `members` entry 'crates/*'"
+        for name, stray in ((".y", []), ("a.b", [f"crates/a.b/src/lib.rs: {STRAY}"]), ("a b", [f"crates/a b/src/lib.rs: {STRAY}"])):
+            with self.subTest(name=name):
+                files = {f"crates/{name}/Cargo.toml": LINTS + '[package]\nname = "y"\n', f"crates/{name}/src/lib.rs": WITNESS}
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    build(root, lean=None, row=None, test=None, workspace=workspace)
+                    write_tree(root, files)
+                    members = [m.relative_to(root).as_posix() for m in ctm.workspace_members(root)[0]]
+                    failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                expected = [f"crates/{name}: {named}", *stray]
+                self.assertEqual(members, ["crates/x"], f"folder {name!r}: members observed {members}")
+                self.assertEqual(failures, expected, f"folder {name!r}: expected {expected}, observed {failures}")
 
     def test_tag_text_outside_a_witness_folder_that_is_not_a_tag_passes(self) -> None:
         for text in ("/*\n" + WITNESS + "*/\n", 'const S: &str = "\n' + WITNESS + '";\n', "// THEOREM_MAP: a\n"):
@@ -603,7 +616,7 @@ class CheckTheoremMap(unittest.TestCase):
     def test_star_entry_gives_each_folder_directly_under_crates(self) -> None:
         workspace = '[workspace]\nmembers = ["crates/*"]\n'
         files = {
-            "crates/y/Cargo.toml": '[package]\nname = "y"\n',
+            "crates/y/Cargo.toml": LINTS + '[package]\nname = "y"\n',
             "crates/y/tests/formalization_lean/main.rs": WITNESS.replace("unique_as", "second"),
             "crates/x/tests/formalization_lean/main.rs": WITNESS,
             "lean/Tendrel/Sample.lean": LEAN_FILE.replace(" := trivial\n", " := trivial\ntheorem second : True := trivial\n"),
@@ -627,7 +640,7 @@ class CheckTheoremMap(unittest.TestCase):
     def test_row_of_one_member_does_not_read_the_tag_of_another(self) -> None:
         workspace = '[workspace]\nmembers = ["crates/x", "crates/y"]\n'
         files = {
-            "crates/y/Cargo.toml": '[package]\nname = "y"\n',
+            "crates/y/Cargo.toml": LINTS + '[package]\nname = "y"\n',
             "crates/y/tests/formalization_lean/main.rs": WITNESS,
             "lean/Tendrel/Sample.lean": LEAN_FILE,
         }
@@ -638,7 +651,7 @@ class CheckTheoremMap(unittest.TestCase):
 
     def test_target_rules_are_read_from_the_cargo_toml_of_each_member(self) -> None:
         workspace = '[workspace]\nmembers = ["crates/x", "crates/y"]\n'
-        gated = '[package]\nname = "y"\n\n[[test]]\nname = "formalization_lean"\nrequired-features = ["f"]\n'
+        gated = LINTS + '[package]\nname = "y"\n\n[[test]]\nname = "formalization_lean"\nrequired-features = ["f"]\n'
         files = {
             "crates/x/tests/formalization_lean/main.rs": WITNESS,
             "crates/y/Cargo.toml": gated,
@@ -647,7 +660,7 @@ class CheckTheoremMap(unittest.TestCase):
         failures = self.tree_failures(files, workspace=workspace)
         expected = ["crates/y/Cargo.toml: [[test]] `formalization_lean` holds THEOREM_MAP witnesses and has required-features ['f']"]
         self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
-        files["crates/y/Cargo.toml"] = '[package]\nname = "y"\nautotests = false\n'
+        files["crates/y/Cargo.toml"] = LINTS + '[package]\nname = "y"\nautotests = false\n'
         failures = self.tree_failures(files, workspace=workspace)
         expected = [
             "crates/y/Cargo.toml: autotests = false and no [[test]] table holds the THEOREM_MAP witnesses",
@@ -700,6 +713,110 @@ class CheckTheoremMap(unittest.TestCase):
         self.assertEqual(len(failures), 1, f"failures: {failures}")
         self.assertTrue(failures[0].startswith("Cargo.toml: not valid TOML: "), f"failures: {failures}")
 
+    def test_root_cargo_toml_with_a_package_table_fails(self) -> None:
+        failures = self.tree_failures({}, workspace=WORKSPACE + '\n[package]\nname = "r"\n')
+        expected = ["Cargo.toml: has a `[package]` table beside `[workspace]`"]
+        self.assertEqual(failures, expected, f"root package: expected {expected}, observed {failures}")
+
+    def test_empty_members_list_fails(self) -> None:
+        failures = self.tree_failures({}, workspace="[workspace]\nmembers = []\n")
+        expected = ["Cargo.toml: `members` is empty"]
+        self.assertEqual(failures, expected, f"members = []: expected {expected}, observed {failures}")
+
+    def test_star_entry_without_a_crates_folder_fails(self) -> None:
+        for crates_is_a_file in (False, True):
+            with self.subTest(crates_is_a_file=crates_is_a_file), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                build(root, lean=None, row=None, test=None, workspace='[workspace]\nmembers = ["crates/*"]\n')
+                shutil.rmtree(root / "crates")
+                if crates_is_a_file:
+                    (root / "crates").write_text("", encoding="utf-8")
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                expected = ["Cargo.toml: `members` entry 'crates/*': `crates` is not a folder"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_star_entry_over_a_crates_folder_with_no_folder_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root, lean=None, row=None, test=None, workspace='[workspace]\nmembers = ["crates/*"]\n')
+            shutil.rmtree(root / "crates")
+            write_tree(root, {"crates/notes.txt": ""})
+            failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = ["Cargo.toml: `members` gives no member folder"]
+        self.assertEqual(failures, expected, f"crates/ with no folder: expected {expected}, observed {failures}")
+
+    def test_members_entry_whose_folder_does_not_exist_fails(self) -> None:
+        failures = self.tree_failures({}, workspace='[workspace]\nmembers = ["crates/x", "crates/q"]\n')
+        expected = ["crates/q/Cargo.toml: missing"]
+        self.assertEqual(failures, expected, f"no crates/q: expected {expected}, observed {failures}")
+
+    def test_member_cargo_toml_without_workspace_lints_fails(self) -> None:
+        package = '[package]\nname = "x"\n'
+        for lints in ("", "\n[lints]\n", '\n[lints.clippy]\nunwrap_used = "deny"\n', "\n[lints]\nworkspace = false\n"):
+            with self.subTest(lints=lints):
+                failures = self.tree_failures({"crates/x/Cargo.toml": package + lints})
+                expected = [f"crates/x/{NO_LINTS}"]
+                self.assertEqual(failures, expected, f"{lints!r}: expected {expected}, observed {failures}")
+        failures = self.tree_failures({"crates/x/Cargo.toml": package + "\n[lints]\nworkspace = true\n"})
+        self.assertEqual(failures, [], f"`workspace = true`: expected [], observed {failures}")
+
+    def unread_failures(self, where: str, *, dangling: bool) -> list[str]:
+        """The failures of the tree of `build` with, at the path `where` under the root, a file of the one byte
+        0xFF, or with `dangling` a symlink to a file that does not exist."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root, lean=None, row=None, test=None)
+            (root / where).parent.mkdir(parents=True, exist_ok=True)
+            if dangling:
+                os.symlink("missing.rs", root / where)
+            else:
+                (root / where).write_bytes(b"\xff")
+            return [f.replace(f"{root}/", "") for f in ctm.check(root)]
+
+    def test_rust_file_that_is_not_utf8_fails(self) -> None:
+        for where in ("crates/x/tests/formalization_lean/bad.rs", "crates/x/src/bad.rs", "tests/bad.rs"):
+            with self.subTest(where=where):
+                failures = self.unread_failures(where, dangling=False)
+                expected = [f"{where}: is not UTF-8"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_rust_file_that_cannot_be_read_fails(self) -> None:
+        for where in ("crates/x/tests/formalization_lean/gone.rs", "crates/x/src/gone.rs", "tests/gone.rs"):
+            with self.subTest(where=where):
+                failures = self.unread_failures(where, dangling=True)
+                expected = [f"{where}: cannot be read (FileNotFoundError)"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_symlink_to_a_folder_fails_and_is_not_followed(self) -> None:
+        for link, reported in (("linked", True), ("crates/x/linked", True), (".linked", False), ("target", False)):
+            with self.subTest(link=link), tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+                root = Path(tmp)
+                build(root, lean=None, row=None, test=None)
+                write_tree(Path(other), {"w.rs": WITNESS})
+                os.symlink(other, root / link, target_is_directory=True)
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                expected = [f"{link}: is a symlink to a folder, which the tag search does not follow"] if reported else []
+                self.assertEqual(failures, expected, f"symlink {link}: expected {expected}, observed {failures}")
+
+    def test_folder_that_cannot_be_listed_fails(self) -> None:
+        """`os.scandir` is patched to raise `PermissionError` on the one folder `docs`."""
+        real = os.scandir
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root, lean=None, row=None, test=None)
+            write_tree(root, {"docs/w.rs": WITNESS})
+            denied = str(root / "docs")
+
+            def scandir(path: object = ".") -> object:
+                if str(path) == denied:
+                    raise PermissionError(13, "Permission denied", denied)
+                return real(path)
+
+            with mock.patch.object(ctm.os, "scandir", scandir):
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = ["docs: cannot be read (PermissionError)"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
     def gated_failures(self, cargo: str) -> list[str]:
         main = {"main.rs": "mod sample_tests;\n"}
         failures = self.run_case(lean=LEAN_FILE, row=ROW, test=TEST_FILE, others=main, cargo=cargo)
@@ -712,7 +829,7 @@ class CheckTheoremMap(unittest.TestCase):
             '[[test]]\nname = "sample"\npath = "tests/formalization_lean/sample_tests.rs"\nrequired-features = ["y"]\n',
         ):
             with self.subTest(table=table):
-                failures = self.gated_failures("[package]\nname = \"x\"\n\n" + table)
+                failures = self.gated_failures(CARGO + "\n" + table)
                 self.assertEqual(len(failures), 1, f"failures: {failures}")
                 name = table.split('name = "', 1)[1].split('"', 1)[0]
                 self.assertIn(f"[[test]] `{name}` holds THEOREM_MAP witnesses", failures[0], failures)
@@ -726,7 +843,7 @@ class CheckTheoremMap(unittest.TestCase):
             "",
         ):
             with self.subTest(table=table):
-                self.assertEqual(self.gated_failures("[package]\nname = \"x\"\n\n" + table), [])
+                self.assertEqual(self.gated_failures(CARGO + "\n" + table), [])
 
     def test_invalid_cargo_toml_fails(self) -> None:
         failures = self.gated_failures("[package\n")

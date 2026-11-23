@@ -355,7 +355,7 @@ class MapRows(unittest.TestCase):
             (root / "Cargo.toml").write_text('[workspace]\nresolver = "3"\nmembers = ["crates/p"]\n', encoding="utf-8")
             tests = root / "crates" / "p" / "tests" / "formalization_lean"
             tests.mkdir(parents=True)
-            (root / "crates" / "p" / "Cargo.toml").write_text('[package]\nname = "p"\nversion = "0.1.0"\n', encoding="utf-8")
+            (root / "crates" / "p" / "Cargo.toml").write_text('[package]\nname = "p"\nversion = "0.1.0"\n\n[lints]\nworkspace = true\n', encoding="utf-8")
             (tests / "main.rs").write_text("mod a;\n", encoding="utf-8")
             (tests / "a.rs").write_text(witness, encoding="utf-8")
             count, axiom_failures = pa.check(root)
