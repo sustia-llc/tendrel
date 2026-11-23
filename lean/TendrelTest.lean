@@ -9,5 +9,5 @@ import TendrelLint
 /-!
 # TendrelTest
 
-Root of the `TendrelTest` library: `example`s exercising the `Tendrel` library.
+Root of the `TendrelTest` library. It imports `TendrelLint`.
 -/

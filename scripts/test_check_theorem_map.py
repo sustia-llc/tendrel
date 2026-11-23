@@ -15,10 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_theorem_map as ctm  # noqa: E402
 
 MAP_HEAD = "# THEOREM_MAP\n\n| Lean id | Rust test | anchor |\n|---|---|---|\n"
-LEAN_FILE = "namespace CategoryTheory.Conditional\n\ntheorem unique_as : True := trivial\n\nend CategoryTheory.Conditional\n"
-TAG = "/// THEOREM_MAP: CategoryTheory.Conditional.unique_as\n"
+LEAN_FILE = "namespace Sample.Scope\n\ntheorem unique_as : True := trivial\n\nend Sample.Scope\n"
+TAG = "/// THEOREM_MAP: Sample.Scope.unique_as\n"
 TEST_FILE = TAG + "#[test]\nfn unique_as() {}\n"
-ROW = "| CategoryTheory.Conditional.unique_as | tests/formalization_lean/conditional_tests.rs::unique_as | — |\n"
+ROW = "| Sample.Scope.unique_as | tests/formalization_lean/sample_tests.rs::unique_as | — |\n"
 MISPLACED = "is not on the line directly above `#[test]` on a fn"
 CARGO = '[package]\nname = "x"\n'
 UNREACHED = "holds a THEOREM_MAP tag and no mod declaration from a test target root reaches it"
@@ -34,21 +34,24 @@ def build(
     cargo: str | None = CARGO,
     head: str = MAP_HEAD,
 ) -> None:
-    """The repo tree of one case. `cargo=None` writes no Cargo.toml. With `test`, it writes `conditional_tests.rs`
-    and, unless `others` has one, a `main.rs` declaring `mod conditional_tests;`."""
+    """The repo tree of one case. `cargo=None` writes no Cargo.toml. It writes an empty `lean/Tendrel.lean`
+    and, with `lean`, `lean/Tendrel/Sample.lean`. With `test`, it writes `sample_tests.rs` and, unless `others`
+    has one, a `main.rs` declaring `mod sample_tests;`."""
     (root / "THEOREM_MAP.md").write_text(head + (row or ""), encoding="utf-8")
     if cargo is not None:
         (root / "Cargo.toml").write_text(cargo, encoding="utf-8")
+    (root / "lean").mkdir()
+    (root / "lean" / "Tendrel.lean").write_text("", encoding="utf-8")
     if lean is not None:
         d = root / "lean" / "Tendrel"
         d.mkdir(parents=True)
-        (d / "Conditional.lean").write_text(lean, encoding="utf-8")
+        (d / "Sample.lean").write_text(lean, encoding="utf-8")
     if test is not None:
         d = root / "tests" / "formalization_lean"
         d.mkdir(parents=True)
-        (d / "conditional_tests.rs").write_text(test, encoding="utf-8")
+        (d / "sample_tests.rs").write_text(test, encoding="utf-8")
         if "main.rs" not in (others or {}):
-            (d / "main.rs").write_text("mod conditional_tests;\n", encoding="utf-8")
+            (d / "main.rs").write_text("mod sample_tests;\n", encoding="utf-8")
     for name, text in (others or {}).items():
         path = root / "tests" / "formalization_lean" / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,14 +81,41 @@ class CheckTheoremMap(unittest.TestCase):
         failures = self.run_case(lean=None, row=None, test=None, cargo=None)
         self.assertEqual([f.rsplit("/", 1)[-1] for f in failures], ["Cargo.toml: missing"], f"failures: {failures}")
 
+    def test_missing_lean_directory_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root, lean=None, row=None, test=None)
+            (root / "lean" / "Tendrel.lean").unlink()
+            (root / "lean").rmdir()
+            failures = ctm.check(root)
+            expected = [f"{root / 'lean'}: not a directory"]
+        self.assertEqual(failures, expected, f"no lean/: expected {expected}, observed {failures}")
+
+    def test_library_with_no_file_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root, lean=None, row=None, test=None)
+            (root / "lean" / "Tendrel.lean").unlink()
+            (root / "lean" / "TendrelTest").mkdir()
+            (root / "lean" / "TendrelTest" / "A.lean").write_text("", encoding="utf-8")
+            failures = ctm.check(root)
+            expected = [f"{root / 'lean'}: no library file (`Tendrel.lean` or a `.lean` file under `Tendrel/`)"]
+        self.assertEqual(failures, expected, f"empty library: expected {expected}, observed {failures}")
+
+    def test_library_file_ending_inside_a_comment_fails(self) -> None:
+        failures = self.run_case(lean=LEAN_FILE + "/- open\n", row=None, test=None)
+        got = [f.partition("/lean/")[2] for f in failures]
+        expected = ["Tendrel/Sample.lean:6: ends inside a block comment"]
+        self.assertEqual(got, expected, f"unclosed comment: expected {expected}, observed {failures}")
+
     def test_covered_theorem_passes(self) -> None:
-        row = "| CategoryTheory.Conditional.unique_as | tests/formalization_lean/conditional_tests.rs::unique_as | Fritz 2020 Prop. 13.7 |\n"
+        row = "| Sample.Scope.unique_as | tests/formalization_lean/sample_tests.rs::unique_as | Source 2000 Thm. 1 |\n"
         self.assertEqual(self.run_case(lean=LEAN_FILE, row=row, test=TEST_FILE), [])
 
     def test_uncovered_theorem_fails(self) -> None:
         failures = self.run_case(lean=LEAN_FILE, row=None, test=None)
         self.assertEqual(len(failures), 1, failures)
-        self.assertIn("CategoryTheory.Conditional.unique_as", failures[0])
+        self.assertIn("Sample.Scope.unique_as", failures[0])
         self.assertIn("no THEOREM_MAP row", failures[0])
 
     def test_opt_out_passes(self) -> None:
@@ -131,7 +161,7 @@ class CheckTheoremMap(unittest.TestCase):
         self.assertIn("carries 0", self.run_case(lean=LEAN_FILE, row=ROW, test=test)[-1])
 
     def test_tag_separated_from_test_attr_is_reported(self) -> None:
-        for between in ("\n", "// note\n", "#[cfg(not(feature = \"parallel\"))]\n", "/// doc\n"):
+        for between in ("\n", "// note\n", "#[cfg(not(feature = \"y\"))]\n", "/// doc\n"):
             with self.subTest(between=between):
                 self.assert_misplaced(TAG + between + "#[test]\nfn unique_as() {}\n", [1], f"tag separated by {between!r}")
 
@@ -176,49 +206,82 @@ class CheckTheoremMap(unittest.TestCase):
                 failures = self.run_case(lean=LEAN_FILE, row=ROW, test=TAG + "#[test]\n" + attr + "\nfn unique_as() {}\n")
                 self.assertTrue(any("does not run or does not assert" in f for f in failures), f"{attr} passed: {failures}")
 
+    def test_blocking_attrs_above_the_tag_are_reported(self) -> None:
+        for above in (
+            "#[ignore]\n",
+            "#[should_panic]\n",
+            "#[ignore]\n// note\n#[allow(dead_code)]\n",
+            "#[ignore]\n\n",
+        ):
+            with self.subTest(above=above):
+                failures = self.run_case(lean=LEAN_FILE, row=ROW, test=above + TEST_FILE)
+                blocked = [f for f in failures if "does not run or does not assert" in f]
+                self.assertEqual(len(blocked), 1, f"{above!r} above the tag: expected 1 failure, observed {failures}")
+        failures = self.run_case(lean=LEAN_FILE, row=ROW, test="#[ignore]\nfn other() {}\n" + TEST_FILE)
+        self.assertEqual(failures, [], f"`#[ignore]` on the fn before the tag: expected [], observed {failures}")
+
+    def test_tag_inside_a_block_comment_or_a_string_is_not_a_tag(self) -> None:
+        for test in (
+            "/*\n" + TEST_FILE + "*/\n",
+            "/* a /* b */\n" + TEST_FILE + "*/\n",
+            'const S: &str = r#"\n' + TEST_FILE + '"#;\n',
+            'const S: &str = "\n' + TEST_FILE + '";\n',
+        ):
+            with self.subTest(test=test):
+                failures = self.run_case(lean=LEAN_FILE, row=ROW, test=test)
+                self.assertEqual(len(failures), 1, f"{test!r}: expected 1 failure, observed {failures}")
+                self.assertIn("carries 0", failures[0], f"{test!r}: observed {failures}")
+        for test in ("/* note */\n" + TEST_FILE, 'const S: &str = "\n";\n' + TEST_FILE):
+            with self.subTest(test=test):
+                failures = self.run_case(lean=LEAN_FILE, row=ROW, test=test)
+                self.assertEqual(failures, [], f"{test!r}: expected [], observed {failures}")
+
     def test_cfg_between_test_attr_and_fn_fails(self) -> None:
         for attr in ("#[cfg(not(feature = \"x\"))]", "#[cfg(feature = \"x\")]"):
             with self.subTest(attr=attr):
-                self.assert_forbidden_text(["conditional_tests.rs:3"], test=TAG + "#[test]\n" + attr + "\nfn unique_as() {}\n")
+                self.assert_forbidden_text(["sample_tests.rs:3"], test=TAG + "#[test]\n" + attr + "\nfn unique_as() {}\n")
 
     def test_cfg_in_inner_attribute_fails(self) -> None:
-        main = "#![cfg(not(feature = \"x\"))]\n\nmod conditional_tests;\n"
-        self.assert_forbidden_text(["main.rs:1"], others={"main.rs": main})
+        main = "#![cfg(not(feature = \"x\"))]\n\nmod sample_tests;\n"
+        failures = self.run_case(lean=LEAN_FILE, row=ROW, test=TEST_FILE, others={"main.rs": main})
+        got = [f.partition("/tests/formalization_lean/")[2] for f in failures]
+        expected = ["main.rs:1: contains the text `cfg`", f"sample_tests.rs: {UNREACHED}"]
+        self.assertEqual(got, expected, f"expected {expected}, observed {failures}")
 
     def test_cfg_above_the_tag_fails(self) -> None:
-        self.assert_forbidden_text(["conditional_tests.rs:1"], test="#[cfg(not(feature = \"x\"))]\n" + TEST_FILE)
+        self.assert_forbidden_text(["sample_tests.rs:1"], test="#[cfg(not(feature = \"x\"))]\n" + TEST_FILE)
 
     def test_cfg_attr_between_test_attr_and_fn_fails(self) -> None:
         test = TAG + "#[test]\n#[cfg_attr(feature = \"x\", allow(dead_code))]\nfn unique_as() {}\n"
-        self.assert_forbidden_text(["conditional_tests.rs:3"], test=test)
+        self.assert_forbidden_text(["sample_tests.rs:3"], test=test)
 
     def test_cfg_on_a_mod_fails(self) -> None:
         test = "#[cfg(not(feature = \"x\"))]\nmod witnesses {\n" + TEST_FILE + "}\n"
-        self.assert_forbidden_text(["conditional_tests.rs:1"], test=test)
+        self.assert_forbidden_text(["sample_tests.rs:1"], test=test)
 
     def test_cfg_in_a_comment_fails(self) -> None:
-        self.assert_forbidden_text(["conditional_tests.rs:1"], test="// not in the cfg lane\n" + TEST_FILE)
+        self.assert_forbidden_text(["sample_tests.rs:1"], test="// not in the cfg lane\n" + TEST_FILE)
 
     def test_cfg_is_reported_once_per_line_in_every_file(self) -> None:
-        others = {"nested/helpers.rs": "\n// cfg, cfg\n", "main.rs": "// cfg\nmod conditional_tests;\n"}
+        others = {"nested/helpers.rs": "\n// cfg, cfg\n", "main.rs": "// cfg\nmod sample_tests;\n"}
         self.assert_forbidden_text(["main.rs:1", "nested/helpers.rs:2"], others=others)
 
     def test_cfg_inside_a_word_passes(self) -> None:
         failures = self.run_case(lean=LEAN_FILE, row=ROW, test="// xcfg\n" + TEST_FILE)
         self.assertEqual(failures, [], f"`cfg` not at the start of a word: expected no failure, observed {failures}")
 
-    def test_f64_prob_text_passes(self) -> None:
-        others = {"nested/helpers.rs": "\n// f64-prob\n"}
-        failures = self.run_case(lean=LEAN_FILE, row=ROW, test="// not in the f64-prob lane\n" + TEST_FILE, others=others)
-        self.assertEqual(failures, [], f"the text `f64-prob`: expected no failure, observed {failures}")
+    def test_lane_text_passes(self) -> None:
+        others = {"nested/helpers.rs": "\n// lane-y\n"}
+        failures = self.run_case(lean=LEAN_FILE, row=ROW, test="// not in the lane-y lane\n" + TEST_FILE, others=others)
+        self.assertEqual(failures, [], f"the text `lane-y`: expected no failure, observed {failures}")
 
     def test_cfg_with_another_feature_fails(self) -> None:
-        test = TAG + "#[test]\n#[cfg(not(feature = \"parallel\"))]\nfn unique_as() {}\n"
-        self.assert_forbidden_text(["conditional_tests.rs:3"], test=test)
+        test = TAG + "#[test]\n#[cfg(not(feature = \"y\"))]\nfn unique_as() {}\n"
+        self.assert_forbidden_text(["sample_tests.rs:3"], test=test)
 
     def test_cfg_attr_with_another_feature_fails(self) -> None:
-        test = TAG + "#[test]\n#[cfg_attr(feature = \"parallel\", ignore)]\nfn unique_as() {}\n"
-        self.assert_forbidden_text(["conditional_tests.rs:3"], test=test)
+        test = TAG + "#[test]\n#[cfg_attr(feature = \"y\", ignore)]\nfn unique_as() {}\n"
+        self.assert_forbidden_text(["sample_tests.rs:3"], test=test)
 
     def test_test_attr_with_trailing_comment_passes(self) -> None:
         test = TAG + "#[test] // note\nfn unique_as() {}\n"
@@ -237,29 +300,29 @@ class CheckTheoremMap(unittest.TestCase):
         self.assertIn(MISPLACED, failures[0], f"misplaced duplicate tag passed: {failures}")
 
     def test_mathlib_row_is_optional(self) -> None:
-        row = "| mathlib:CategoryTheory.MarkovCategory.eq_discard | — | — |\n"
+        row = "| mathlib:Foo.bar | — | — |\n"
         self.assertEqual(self.run_case(lean=None, row=row, test=None), [])
 
     def test_section_end_keeps_namespace(self) -> None:
-        lean = "namespace CategoryTheory.Conditional\n\nsection\nvariable (n : Nat)\nend\n\ntheorem unique_as : True := trivial\n\nend CategoryTheory.Conditional\n"
+        lean = "namespace Sample.Scope\n\nsection\nvariable (n : Nat)\nend\n\ntheorem unique_as : True := trivial\n\nend Sample.Scope\n"
         self.assertEqual(self.run_case(lean=lean, row=ROW, test=TEST_FILE), [])
 
     def test_named_section_end_pops_section_only(self) -> None:
-        lean = "namespace A\nsection S\nend S\nend A\n\nnamespace CategoryTheory.Conditional\ntheorem unique_as : True := trivial\nend CategoryTheory.Conditional\n"
+        lean = "namespace A\nsection S\nend S\nend A\n\nnamespace Sample.Scope\ntheorem unique_as : True := trivial\nend Sample.Scope\n"
         self.assertEqual(self.run_case(lean=lean, row=ROW, test=TEST_FILE), [])
 
     def test_multiline_theorem_header_detected(self) -> None:
-        lean = "namespace CategoryTheory.Conditional\n\n@[simp]\ntheorem\n  unique_as : True := trivial\n\nend CategoryTheory.Conditional\n"
+        lean = "namespace Sample.Scope\n\n@[simp]\ntheorem\n  unique_as : True := trivial\n\nend Sample.Scope\n"
         failures = self.run_case(lean=lean, row=None, test=None)
         self.assertEqual(len(failures), 1, failures)
-        self.assertIn("CategoryTheory.Conditional.unique_as", failures[0])
+        self.assertIn("Sample.Scope.unique_as", failures[0])
 
     def test_opt_out_above_attribute_passes(self) -> None:
         lean = LEAN_FILE.replace("theorem unique_as", "-- WITNESS: none (helper)\n@[simp]\ntheorem unique_as")
         self.assertEqual(self.run_case(lean=lean, row=None, test=None), [])
 
     def test_duplicate_row_fails(self) -> None:
-        row = ROW + "| CategoryTheory.Conditional.unique_as | tests/formalization_lean/other.rs::unique_as | — |\n"
+        row = ROW + "| Sample.Scope.unique_as | tests/formalization_lean/other.rs::unique_as | — |\n"
         failures = self.run_case(lean=LEAN_FILE, row=row, test=TEST_FILE)
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("duplicate row", failures[0])
@@ -280,6 +343,29 @@ class CheckTheoremMap(unittest.TestCase):
                 lean = f"namespace Tendrel\n{header}\ntheorem t1 : True := trivial\nend\ntheorem t2 : True := trivial\nend Tendrel\n"
                 names = self.names_in(lean)
                 self.assertEqual(names, ["Tendrel.t1", "Tendrel.t2"], f"header {header!r} gave {names}")
+
+    def test_meta_section_end_keeps_namespace(self) -> None:
+        for header in (
+            "meta section",
+            "public meta section",
+            "noncomputable meta section",
+            "@[expose] public noncomputable meta section",
+        ):
+            with self.subTest(header=header):
+                lean = f"namespace Tendrel\n{header}\ndef d : Nat := 0\nend\ntheorem t : True := trivial\nend Tendrel\n"
+                names = self.names_in(lean)
+                self.assertEqual(names, ["Tendrel.t"], f"header {header!r}: expected ['Tendrel.t'], observed {names}")
+
+    def test_dotted_end_pops_one_scope_per_component(self) -> None:
+        for lean, expected in (
+            ("namespace A\nnamespace B\ntheorem t : True := trivial\nend A.B\ntheorem u : True := trivial\n", ["A.B.t", "u"]),
+            ("namespace E\nsection F\ntheorem x : True := trivial\nend E.F\ntheorem y : True := trivial\n", ["E.x", "y"]),
+            ("namespace A\nnamespace B\nnamespace C\nend B.C\ntheorem w : True := trivial\nend A\n", ["A.w"]),
+            ("namespace A.B\ntheorem v : True := trivial\nend A.B\ntheorem z : True := trivial\n", ["A.B.v", "z"]),
+        ):
+            with self.subTest(lean=lean):
+                names = self.names_in(lean)
+                self.assertEqual(names, expected, f"{lean!r}: expected {expected}, observed {names}")
 
     def test_visibility_modifiers_detected(self) -> None:
         lean = "namespace Tendrel\npublic theorem a : True := trivial\nprivate theorem b : True := trivial\n@[simp] public theorem c : True := trivial\nend Tendrel\n"
@@ -359,21 +445,21 @@ class CheckTheoremMap(unittest.TestCase):
         self.assertEqual([(x.qualified, x.opted_out) for x in self.decls_in(lean)], [("Tendrel.h", True)])
 
     def test_bad_test_column_fails(self) -> None:
-        row = "| CategoryTheory.Conditional.unique_as | conditional_tests.rs::unique_as | — |\n"
+        row = "| Sample.Scope.unique_as | sample_tests.rs::unique_as | — |\n"
         failures = self.run_case(lean=LEAN_FILE, row=row, test=TEST_FILE)
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("is not `tests/formalization_lean/", failures[0])
 
     def gated_failures(self, cargo: str) -> list[str]:
-        main = {"main.rs": "mod conditional_tests;\n"}
+        main = {"main.rs": "mod sample_tests;\n"}
         failures = self.run_case(lean=LEAN_FILE, row=ROW, test=TEST_FILE, others=main, cargo=cargo)
         return [f for f in failures if "Cargo.toml" in f]
 
     def test_required_features_on_the_witness_target_fail(self) -> None:
         for table in (
-            '[[test]]\nname = "formalization_lean"\npath = "tests/formalization_lean/main.rs"\nrequired-features = ["parallel"]\n',
-            '[[test]]\nname = "formalization_lean"\nrequired-features = ["parallel"]\n',
-            '[[test]]\nname = "conditional"\npath = "tests/formalization_lean/conditional_tests.rs"\nrequired-features = ["async"]\n',
+            '[[test]]\nname = "formalization_lean"\npath = "tests/formalization_lean/main.rs"\nrequired-features = ["x"]\n',
+            '[[test]]\nname = "formalization_lean"\nrequired-features = ["x"]\n',
+            '[[test]]\nname = "sample"\npath = "tests/formalization_lean/sample_tests.rs"\nrequired-features = ["y"]\n',
         ):
             with self.subTest(table=table):
                 failures = self.gated_failures("[package]\nname = \"x\"\n\n" + table)
@@ -385,8 +471,8 @@ class CheckTheoremMap(unittest.TestCase):
         for table in (
             '[[test]]\nname = "formalization_lean"\npath = "tests/formalization_lean/main.rs"\n',
             '[[test]]\nname = "formalization_lean"\npath = "tests/formalization_lean/main.rs"\nrequired-features = []\n',
-            '[[test]]\nname = "exec"\npath = "tests/exec.rs"\nrequired-features = ["async"]\n',
-            '[[test]]\nname = "other"\npath = "tests/formalization_lean/other.rs"\nrequired-features = ["async"]\n',
+            '[[test]]\nname = "exec"\npath = "tests/exec.rs"\nrequired-features = ["y"]\n',
+            '[[test]]\nname = "other"\npath = "tests/formalization_lean/other.rs"\nrequired-features = ["y"]\n',
             "",
         ):
             with self.subTest(table=table):
@@ -402,9 +488,9 @@ class CheckTheoremMap(unittest.TestCase):
 
     def test_test_root_resolves_mod_against_its_own_directory(self) -> None:
         cargo = CARGO + 'autotests = false\n\n[[test]]\nname = "fl"\npath = "tests/formalization_lean/root.rs"\n'
-        others = {"root.rs": "mod conditional_tests;\n"}
+        others = {"root.rs": "mod sample_tests;\n"}
         failures = self.run_case(lean=LEAN_FILE, row=ROW, test=TEST_FILE, others=others, cargo=cargo)
-        self.assertEqual(failures, [], "a [[test]] root named root.rs resolves `mod conditional_tests;` to its sibling")
+        self.assertEqual(failures, [], "a [[test]] root named root.rs resolves `mod sample_tests;` to its sibling")
 
     def test_non_root_file_resolves_mod_against_its_stem_directory(self) -> None:
         tagged = TAG + "#[test]\nfn inner() {}\n"
@@ -478,6 +564,22 @@ class CheckTheoremMap(unittest.TestCase):
             with self.subTest(root_file=root_file):
                 got = self.tree_unreached({"witness.rs": root_file, "formalization_lean/w.rs": tagged})
                 self.assertEqual(got, expected, f"tests/witness.rs {root_file!r}")
+
+    def test_inner_cfg_attribute_gates_its_scope(self) -> None:
+        tagged = TAG + "#[test]\nfn w() {}\n"
+        path = '#[path = "formalization_lean/w.rs"]'
+        for root_file, expected in (
+            (f'#![cfg(feature = "never")]\n{path}\nmod w;\n', ["formalization_lean/w.rs"]),
+            ('mod formalization_lean {\n    #![cfg(feature = "never")]\n    mod w;\n}\n', ["formalization_lean/w.rs"]),
+            ('mod formalization_lean {\n    #![cfg(feature = "never")]\n    mod inner {\n        #[path = "../w.rs"] mod w;\n    }\n}\n',
+             ["formalization_lean/w.rs"]),
+            (f"#![allow(unused)]\n{path}\nmod w;\n", []),
+            ('mod other {\n    #![cfg(feature = "never")]\n}\n' + f"{path}\nmod w;\n", []),
+            ('mod formalization_lean {\n    mod inner {\n        #[path = "../w.rs"] mod w;\n    }\n}\n', []),
+        ):
+            with self.subTest(root_file=root_file):
+                got = self.tree_unreached({"witness.rs": root_file, "formalization_lean/w.rs": tagged})
+                self.assertEqual(got, expected, f"tests/witness.rs {root_file!r}: expected {expected}, observed {got}")
 
     def test_same_line_path_attribute_is_followed(self) -> None:
         tagged = TAG + "#[test]\nfn w() {}\n"
@@ -575,7 +677,7 @@ class CheckTheoremMap(unittest.TestCase):
         )
 
     def test_table_ends_at_the_first_line_not_starting_with_a_bar(self) -> None:
-        later = "\nNotes.\n\n| Lean id | Rust test | anchor |\n|---|---|---|\n| broken row |\n| CategoryTheory.Conditional.unique_as | x | y |\n"
+        later = "\nNotes.\n\n| Lean id | Rust test | anchor |\n|---|---|---|\n| broken row |\n| Sample.Scope.unique_as | x | y |\n"
         self.assertEqual(self.run_case(lean=LEAN_FILE, row=ROW + later, test=TEST_FILE), [])
         failures = self.run_case(lean=LEAN_FILE, row="\n" + ROW, test=TEST_FILE)
         self.assertEqual(len(failures), 1, f"a row after a blank line counted: {failures}")
@@ -596,7 +698,7 @@ class CheckTheoremMap(unittest.TestCase):
             got,
             [
                 "Cargo.toml: autotests = false and no [[test]] table holds the THEOREM_MAP witnesses",
-                f"conditional_tests.rs: {UNREACHED}",
+                f"sample_tests.rs: {UNREACHED}",
             ],
             f"failures: {failures}",
         )
@@ -606,7 +708,7 @@ class CheckTheoremMap(unittest.TestCase):
         self.assertEqual(self.run_case(lean=LEAN_FILE, row=ROW, test=TEST_FILE, cargo=cargo), [])
 
     def test_tagged_file_no_mod_reaches_fails(self) -> None:
-        others = {"main.rs": "mod conditional_tests;\n", "orphan.rs": TAG + "#[test]\nfn orphan() {}\n"}
+        others = {"main.rs": "mod sample_tests;\n", "orphan.rs": TAG + "#[test]\nfn orphan() {}\n"}
         failures = self.run_case(lean=LEAN_FILE, row=ROW, test=TEST_FILE, others=others)
         self.assertEqual(self.unreached(failures), [f"orphan.rs: {UNREACHED}"], f"failures: {failures}")
         self.assertEqual(len(failures), 1, f"failures: {failures}")
@@ -636,6 +738,15 @@ class CheckTheoremMap(unittest.TestCase):
     def test_main_returns_0_on_a_clean_tree(self) -> None:
         code = self.main_code(lean=LEAN_FILE, row=ROW, test=TEST_FILE)
         self.assertEqual(code, 0, f"main returned {code} on a covered theorem")
+
+    def test_main_prints_the_theorem_and_row_counts(self) -> None:
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(out):
+            root = Path(tmp)
+            build(root, lean=LEAN_FILE, row=ROW + "| mathlib:Foo.bar | — | — |\n", test=TEST_FILE)
+            code = ctm.main(["check_theorem_map.py", str(root)])
+        expected = "check_theorem_map: ok (1 theorem(s), 2 row(s))\n"
+        self.assertEqual((code, out.getvalue()), (0, expected), f"expected {expected!r}, observed {out.getvalue()!r}")
 
 
 if __name__ == "__main__":

@@ -5,9 +5,13 @@ declarations in the Lean sources under lean/.
 
 Scans every `*.lean` file under lean/ outside lean/.lake, after blanking line
 comments (`--`), nested block comments and docstrings (`/- … -/`), string
-literals (`"…"`, raw `r"…"` / `r#"…"#`; the `{…}` holes of `s!`/`m!`/`f!`
-strings stay code) and char literals. Exit 0 when none occurs; exit 1
-otherwise, printing `path:line: <kind>` per hit.
+literals (`"…"`, raw `r"…"` / `r#"…"#`; the `{…}` holes of a string that
+directly follows an identifier ending in `!`, such as `s!`, `m!` or `f!`, stay
+code) and char literals. Exit 0 when lean/ is a directory, no hit occurs and
+no file ends inside a block comment, a string literal, a `{…}` hole or a raw
+string literal, printing the number of files scanned; exit 1 otherwise,
+printing `path:line: <kind>` per hit and per file that ends inside one of
+those, with the line where it opens.
 
 Usage: check_lean_source.py [REPO_ROOT]
 """
@@ -19,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-MODIFIERS = r"(?:(?:private|protected|public|scoped|noncomputable|unsafe|partial|nonrec)\s+)*"
+MODIFIERS = r"(?:(?:private|protected|public|scoped|meta|noncomputable|unsafe|partial|nonrec)\s+)*"
 PREFIX = r"(?:(?:open|set_option)\b[^\n]*?\bin\s+)*(?:@\[[^\]]*\]\s*)*"
 SORRY_RE = re.compile(r"(?<![\w.'`«])(sorry|admit|native_decide)(?![\w'»])")
 NATIVE_RE = re.compile(r"(?<![\w.'`«])native(?![\w'»])")
@@ -28,16 +32,31 @@ RAW_RE = re.compile(r'r(#*)"')
 AXIOM_RE = re.compile(rf"^\s*{PREFIX}{MODIFIERS}axiom\b")
 
 
-def strip_code(src: str) -> str:
-    """Return `src` with comments and string literals replaced by spaces, newlines kept."""
+class Unterminated(ValueError):
+    """A Lean source that ends inside `what`, which opens at line `line`; `path` is its file when known."""
+
+    def __init__(self, line: int, what: str, path: Path | None = None) -> None:
+        super().__init__(f"{'' if path is None else f'{path}:'}{line}: ends inside {what}")
+        self.line = line
+        self.what = what
+        self.path = path
+
+
+def blank_code(src: str) -> tuple[str, tuple[int, str] | None]:
+    """`src` with comments and string literals replaced by spaces, newlines kept, and, when `src` ends inside a
+    block comment, a string literal, a `{…}` hole of an interpolated string or a raw string literal, the line
+    where the innermost such construct opens and its description, else `None`. A string is interpolated when
+    its opening quote directly follows an identifier that ends in `!`."""
     out: list[str] = []
     i, n, depth = 0, len(src), 0
-    # frames: ("code", brace depth) or ("str", interpolated); bottom frame is code.
-    frames: list[tuple[str, int]] = [("code", 0)]
+    comment_start = 0
+    raw_start: int | None = None
+    # frames: ("code", brace depth, start) or ("str", interpolated, start); bottom frame is code.
+    frames: list[tuple[str, int, int]] = [("code", 0, 0)]
     while i < n:
         c = src[i]
         nxt = src[i + 1] if i + 1 < n else ""
-        kind, val = frames[-1]
+        kind, val, start = frames[-1]
         in_string = kind == "str"
         if depth > 0:
             if c == "/" and nxt == "-":
@@ -59,22 +78,23 @@ def strip_code(src: str) -> str:
                 if c == '"':
                     frames.pop()
                 elif c == "{" and val:
-                    frames.append(("code", 0))
+                    frames.append(("code", 0, i))
                 out.append("\n" if c == "\n" else " ")
                 i += 1
         elif c == "}" and len(frames) > 1:
             if val == 0:
                 frames.pop()
             else:
-                frames[-1] = ("code", val - 1)
+                frames[-1] = ("code", val - 1, start)
             out.append(" " if val == 0 else c)
             i += 1
         elif c == "{" and len(frames) > 1:
-            frames[-1] = ("code", val + 1)
+            frames[-1] = ("code", val + 1, start)
             out.append(c)
             i += 1
         elif c == "/" and nxt == "-":
             depth = 1
+            comment_start = i
             out.append("  ")
             i += 2
         elif c == "-" and nxt == "-":
@@ -82,7 +102,8 @@ def strip_code(src: str) -> str:
                 out.append(" ")
                 i += 1
         elif c == '"':
-            frames.append(("str", int(i > 0 and src[i - 1] == "!")))
+            interpolated = i > 1 and src[i - 1] == "!" and (src[i - 2].isalnum() or src[i - 2] == "_")
+            frames.append(("str", int(interpolated), i))
             out.append(" ")
             i += 1
         elif c in "'r" and not (i > 0 and (src[i - 1].isalnum() or src[i - 1] in "_'.")):
@@ -94,13 +115,35 @@ def strip_code(src: str) -> str:
             end = m.end()
             if c == "r":
                 close = src.find('"' + m.group(1), end)
+                if close < 0:
+                    raw_start = i
                 end = n if close < 0 else close + 1 + len(m.group(1))
             out.append(re.sub(r"[^\n]", " ", src[i:end]))
             i = end
         else:
             out.append(c)
             i += 1
-    return "".join(out)
+    still_open: tuple[int, str] | None = None
+    if depth > 0:
+        still_open = (comment_start, "a block comment")
+    elif len(frames) > 1:
+        kind, _, start = frames[-1]
+        still_open = (start, "a string literal" if kind == "str" else "a `{…}` hole of an interpolated string")
+    elif raw_start is not None:
+        still_open = (raw_start, "a raw string literal")
+    if still_open is not None:
+        still_open = (src.count("\n", 0, still_open[0]) + 1, still_open[1])
+    return "".join(out), still_open
+
+
+def strip_code(src: str) -> str:
+    """`src` with comments and string literals replaced by spaces, newlines kept (`blank_code`). Raises
+    `Unterminated` when `src` ends inside a block comment, a string literal, a `{…}` hole or a raw string
+    literal."""
+    text, still_open = blank_code(src)
+    if still_open is not None:
+        raise Unterminated(*still_open)
+    return text
 
 
 def scan(text: str) -> list[tuple[int, str]]:
@@ -125,9 +168,15 @@ def lean_sources(lean: Path) -> list[Path]:
 
 def check(root: Path) -> list[str]:
     lean = root / "lean"
+    if not lean.is_dir():
+        return [f"{lean}: not a directory"]
     failures: list[str] = []
-    for path in lean_sources(lean) if lean.is_dir() else []:
-        for lineno, kind in scan(path.read_text(encoding="utf-8")):
+    for path in lean_sources(lean):
+        try:
+            hits = scan(path.read_text(encoding="utf-8"))
+        except Unterminated as e:
+            hits = [(e.line, f"ends inside {e.what}")]
+        for lineno, kind in hits:
             failures.append(f"{path.relative_to(root)}:{lineno}: {kind}")
     return failures
 
@@ -140,7 +189,7 @@ def main(argv: list[str]) -> int:
     if failures:
         print(f"check_lean_source: {len(failures)} hit(s)")
         return 1
-    print("check_lean_source: ok")
+    print(f"check_lean_source: ok ({len(lean_sources(root / 'lean'))} file(s))")
     return 0
 
 

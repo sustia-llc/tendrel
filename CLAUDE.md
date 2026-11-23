@@ -16,8 +16,9 @@ Run each command in its own shell call, with its output in a log file.
   `cargo clippy --all-targets -- -D warnings`,
   `cargo clippy --all-targets --all-features -- -D warnings`,
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`,
-  ``rg -n '^\s*(///|//!).*`{3}' src/`` (must print nothing),
-  `cargo tree --duplicates --all-features` (must print nothing on stdout),
+  ``rg -n '^\s*(///|//!).*`{3}' src/`` (must print nothing and exit 1),
+  `cargo tree --duplicates --all-features` (must exit 0 and print nothing
+  on stdout),
   `cargo nextest run --no-tests=warn` and
   `cargo nextest run --all-features --no-tests=warn`.
 - Bridge gate: `python3 -I scripts/test_check_theorem_map.py`,
@@ -30,7 +31,8 @@ Run each command in its own shell call, with its output in a log file.
      `env -C lean lake build --no-build Mathlib`. If one of the two exits
      non-zero, stop. Do not start a cold build of Mathlib.
   2. `rm -f lean/.lake/build/lib/lean/TendrelTest/Audit.trace`, then
-     `env -C lean lake build`. `rg -c 'warning:' <log>` must print nothing.
+     `env -C lean lake build`, which must exit 0. `rg -c 'warning:' <log>`
+     must print nothing and exit 1.
      `rg -c 'tendrelTest audit: [0-9]+ files' <log>` must print `1`.
   3. `python3 -I scripts/check_lean_source.py`.
   4. `python3 -I scripts/print_axioms.py`. It needs the build of step 2.
@@ -83,5 +85,6 @@ Run each command in its own shell call, with its output in a log file.
 - `scripts/print_axioms.py` and `scripts/probe_selftest.py` call `lake`, so
   they need `lake` on `PATH` too.
 - `scripts/probe_selftest.py` writes `lean/Tendrel/ProbeSelfTest.lean`,
-  edits `lean/Tendrel.lean`, and restores both before it exits. Run one
-  `lake` command at a time in a checkout.
+  edits `lean/Tendrel.lean`, and restores both in a `finally` block. The
+  block also runs on an exception and on SIGTERM. Run one `lake` command at
+  a time in a checkout.

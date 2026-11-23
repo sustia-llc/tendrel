@@ -6,4 +6,12 @@ declare. Their licenses travel with the packages (Mathlib: Apache-2.0).
 
 | item | from | license | where |
 |---|---|---|---|
-| the lint, the test shell, the gate scripts and the workflows | `sustia-llc/peluang` at `v0.5.0` | MIT | `lean/TendrelLint.lean`, `lean/TendrelTest.lean`, `lean/TendrelTest/`, `scripts/`, `.github/workflows/` (adapted by the rename of `Peluang` to `Tendrel`) |
+| the Lake project files, the lint, the test shell, the gate scripts and the workflows | `sustia-llc/peluang` at `v0.5.0` | MIT | `lean/lakefile.lean`, `lean/lean-toolchain`, `lean/lake-manifest.json`, `lean/Tendrel.lean`, `lean/TendrelLint.lean`, `lean/TendrelTest.lean`, `lean/TendrelTest/`, `scripts/`, `.github/workflows/`, `rust-toolchain.toml` |
+
+Changes to the copied files:
+
+- the rename of `Peluang` to `Tendrel`;
+- the pin at Lean `v4.36.0`, Mathlib `v4.36.0` and Rust `1.100.0`;
+- library roots with no declaration;
+- changes to the audit of `lean/TendrelLint.lean`;
+- changes to each file under `scripts/`, to `lean.yml` and to `rust.yml`.

@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: "1.100.0"
           components: clippy, rustfmt
@@ -24,7 +24,9 @@ jobs:
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
       - name: docstring code-block guard
         run: |
-          matches=$(rg -n '^\s*(///|//!).*`{3}' src/ || true)
+          rc=0
+          matches=$(rg -n '^\s*(///|//!).*`{3}' src/) || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
           if [ -n "$matches" ]; then
             echo "::error::code block in a docstring:"
             echo "$matches"

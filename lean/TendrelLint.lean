@@ -29,7 +29,8 @@ In every `TendrelTest` module that imports this module, `#guard_msgs` and `#guar
 unless the module is in the plant list `plants`.
 
 The command `#tendrel_test_audit` checks the `.lean` files of the `TendrelTest` library, the module
-data of the imported `TendrelTest` modules, and the commands of the file that runs it.
+data of the imported `TendrelTest` modules, the commands of the file that runs it, and the import
+and the commands of the lint module `TendrelTest.Lint`.
 -/
 
 meta section
@@ -179,14 +180,41 @@ def parseCommands (env : Environment) (path : System.FilePath) :
     cmds := cmds.push cmd
   return (ictx, cmds, msgs)
 
+/-- The module whose file runs `#lint`; the file that runs the audit imports it directly. -/
+def lintModule : Name := `TendrelTest.Lint
+
+/-- Whether the first token of the command `c` is `#lint`. -/
+def isLintCommand (c : Syntax) : Bool :=
+  c.getHead?.any (·.isToken "#lint")
+
+/-- Parses the source file `path` with `parseCommands` in `env` and logs an error at `stx` for
+each parser message and for each command after the header that is neither a module docstring
+nor accepted by `counted`; `what` names the file in the error for such a command. Returns the
+number of commands that `counted` accepts. -/
+def countCommands (stx : Syntax) (env : Environment) (path : System.FilePath) (what : String)
+    (counted : Syntax → Bool) : CommandElabM Nat := do
+  let (ictx, cmds, msgs) ← parseCommands env path
+  for msg in msgs.toList do
+    logErrorAt stx m!"tendrelTest audit: {path}: parse error: {← msg.toString}"
+  let mut count : Nat := 0
+  for c in cmds do
+    if counted c then
+      count := count + 1
+    else unless c.isOfKind ``Lean.Parser.Command.moduleDoc do
+      let line := (ictx.fileMap.toPosition (c.getPos?.getD 0)).line
+      logErrorAt stx m!"tendrelTest audit: {path}:{line}: command {c.getKind} in {what}"
+  return count
+
 /-- The audit: every `.lean` file of the `TendrelTest` library is a loaded module; every loaded
 `TendrelTest` module imports the linter module directly, holds no constant and no extension
 entry outside `allowedExtensions`, except that a module of `plants` holds exactly its
 constant and its listed entries; every `.lean` file under `TendrelTest/Plant/` is a module of
 `plants`, and every module of `plants` is imported; the running file imports the linter module,
 parses without a parser message, and holds, after its header, only module docstrings and
-exactly one `#tendrel_test_audit` command. Each violation is an error; one info message states
-the number of files and of audited modules. -/
+exactly one `#tendrel_test_audit` command; the running file imports `lintModule` directly, and
+the file of `lintModule` exists, parses without a parser message, and holds, after its header,
+only module docstrings and exactly one command whose first token is `#lint`. Each violation is
+an error; one info message states the number of files and of audited modules. -/
 def audit (stx : Syntax) : CommandElabM Unit := do
   let env ← getEnv
   let main := env.header.mainModule
@@ -213,18 +241,18 @@ def audit (stx : Syntax) : CommandElabM Unit := do
   for p in plants do
     unless env.header.moduleNames.contains p.module do
       logErrorAt stx m!"tendrelTest audit: plant {p.module} is not imported by {main}"
-  let (ictx, cmds, msgs) ← parseCommands env file
-  for msg in msgs.toList do
-    logErrorAt stx m!"tendrelTest audit: {file}: parse error: {← msg.toString}"
-  let mut audits : Nat := 0
-  for c in cmds do
-    if c.isOfKind ``tendrelTestAudit then
-      audits := audits + 1
-    else unless c.isOfKind ``Lean.Parser.Command.moduleDoc do
-      let line := (ictx.fileMap.toPosition (c.getPos?.getD 0)).line
-      logErrorAt stx m!"tendrelTest audit: {file}:{line}: command {c.getKind} in the audit file"
+  let audits ← countCommands stx env file "the audit file" (·.isOfKind ``tendrelTestAudit)
   unless audits == 1 do
     logErrorAt stx m!"tendrelTest audit: {file}: {audits} `#tendrel_test_audit` commands, not 1"
+  unless env.header.imports.any (·.module == lintModule) do
+    logErrorAt stx m!"tendrelTest audit: {main} does not import {lintModule}"
+  let lintFile := modToFilePath srcRoot lintModule "lean"
+  if ← lintFile.pathExists then
+    let lints ← countCommands stx env lintFile "the lint file" isLintCommand
+    unless lints == 1 do
+      logErrorAt stx m!"tendrelTest audit: {lintFile}: {lints} `#lint` commands, not 1"
+  else
+    logErrorAt stx m!"tendrelTest audit: {lintFile} does not exist"
   let mut audited : Nat := 0
   for h : i in [:env.header.modules.size] do
     let m := env.header.modules[i].module

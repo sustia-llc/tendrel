@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
@@ -32,6 +34,11 @@ class Scan(unittest.TestCase):
     def test_axiom_after_open_or_set_option_in_hits(self) -> None:
         src = "open Nat in axiom bad : False\nset_option autoImplicit true in\naxiom bad2 : False\n"
         self.assertEqual(cls.scan(src), [(1, "axiom declaration"), (3, "axiom declaration")])
+
+    def test_meta_axiom_declaration_hits(self) -> None:
+        src = "meta axiom a : Nat\npublic meta axiom b : Nat\n@[simp] private meta axiom c : Nat\n"
+        expected = [(1, "axiom declaration"), (2, "axiom declaration"), (3, "axiom declaration")]
+        self.assertEqual(cls.scan(src), expected, f"expected {expected}, observed {cls.scan(src)}")
 
     def test_line_comment_ignored(self) -> None:
         self.assertEqual(cls.scan("-- no sorry here; axiom-free\ntheorem t : True := trivial -- sorry\n"), [])
@@ -80,6 +87,41 @@ class Scan(unittest.TestCase):
 
     def test_plain_string_brace_is_text(self) -> None:
         self.assertEqual(cls.scan('def s : String := "{ sorry"\ntheorem t : True := trivial\n'), [])
+
+    def test_bang_before_a_plain_string_is_not_interpolation(self) -> None:
+        for src in (
+            'def b : Bool := !"a{b".isEmpty\ntheorem t : False := sorry\n',
+            'def b : Bool := (!"a{b".isEmpty)\ntheorem t : False := sorry\n',
+            'def b : Bool := true && !"{".isEmpty\ntheorem t : False := sorry\n',
+        ):
+            with self.subTest(src=src):
+                got = cls.scan(src)
+                self.assertEqual(got, [(2, "sorry")], f"{src!r}: expected [(2, 'sorry')], observed {got}")
+
+    def test_identifier_ending_in_bang_opens_an_interpolated_string(self) -> None:
+        for prefix in ("s!", "m!", "f!", "throwError m!", "my_macro!"):
+            with self.subTest(prefix=prefix):
+                got = cls.scan(f'def x := {prefix}"sorry {{(sorry : Nat)}} sorry"\n')
+                self.assertEqual(got, [(1, "sorry")], f"{prefix!r}: expected [(1, 'sorry')], observed {got}")
+
+    def test_source_ending_inside_a_construct_raises(self) -> None:
+        for src, line, what in (
+            ("theorem t : True := trivial\n/- open\nmore\n", 2, "a block comment"),
+            ("/- outer /- inner -/ still open\n", 1, "a block comment"),
+            ('def s : String := "abc\n', 1, "a string literal"),
+            ('\ndef s : String := s!"a{b\n', 2, "a `{…}` hole of an interpolated string"),
+            ('\n\ndef s : String := s!"a{f "b\n', 3, "a string literal"),
+            ('def s : String := r#"abc"\n', 1, "a raw string literal"),
+        ):
+            with self.subTest(src=src):
+                with self.assertRaises(cls.Unterminated) as caught:
+                    cls.scan(src)
+                got = (caught.exception.line, caught.exception.what)
+                self.assertEqual(got, (line, what), f"{src!r}: expected {(line, what)}, observed {got}")
+
+    def test_closed_constructs_do_not_raise(self) -> None:
+        src = '/- a /- b -/ c -/\ndef s := s!"a{f "b" {1}}c" ++ r#"d"# ++ "e"\n-- "open\n'
+        self.assertEqual(cls.scan(src), [], f"observed {cls.scan(src)}")
 
     def test_name_literal_and_guillemet_ignored(self) -> None:
         self.assertEqual(cls.scan("def b (n : Lean.Name) : Bool := n == `sorry || n == `admit\ndef «sorry» := 1\n"), [])
@@ -130,6 +172,36 @@ class Check(unittest.TestCase):
             (root / "lean" / "Tendrel").mkdir(parents=True)
             (root / "lean" / "Tendrel" / "A.lean").write_text("\ntheorem t : False := sorry\n", encoding="utf-8")
             self.assertEqual(cls.check(root), ["lean/Tendrel/A.lean:2: sorry"])
+
+    def test_file_ending_inside_a_comment_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean" / "Tendrel").mkdir(parents=True)
+            (root / "lean" / "Tendrel" / "A.lean").write_text("\n/- open\nsorry\n", encoding="utf-8")
+            (root / "lean" / "Tendrel" / "B.lean").write_text("theorem t : False := sorry\n", encoding="utf-8")
+            failures = cls.check(root)
+        expected = ["lean/Tendrel/A.lean:2: ends inside a block comment", "lean/Tendrel/B.lean:1: sorry"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_missing_lean_directory_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            failures = cls.check(root)
+            expected = [f"{root / 'lean'}: not a directory"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cls.main(["check_lean_source.py", str(root)])
+        self.assertEqual((failures, code), (expected, 1), f"expected {(expected, 1)}, observed {(failures, code)}")
+
+    def test_main_prints_the_file_count(self) -> None:
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(out):
+            root = Path(tmp)
+            (root / "lean" / "Tendrel").mkdir(parents=True)
+            (root / "lean" / "Tendrel.lean").write_text("", encoding="utf-8")
+            (root / "lean" / "Tendrel" / "A.lean").write_text("", encoding="utf-8")
+            code = cls.main(["check_lean_source.py", str(root)])
+        expected = "check_lean_source: ok (2 file(s))\n"
+        self.assertEqual((code, out.getvalue()), (0, expected), f"expected {expected!r}, observed {out.getvalue()!r}")
 
     def test_test_library_scanned_for_terms_not_declarations(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -48,8 +48,41 @@ class ParseOutput(unittest.TestCase):
         self.assertEqual(r.consts[1].ranges, None)
 
     def test_unrelated_lines_ignored(self) -> None:
-        r = pa.parse_output("warning: something\nCONST\ttoo\tfew\n")
-        self.assertEqual((r.modules, r.consts, r.allowed), (set(), [], None))
+        r = pa.parse_output("warning: something\nCONSTANT\ta\tb\nCONST\nMODULES\tTendrel\n")
+        got = (r.modules, r.consts, r.allowed, r.skipped, r.mathlib, r.malformed)
+        self.assertEqual(got, (set(), [], None, [], {}, []), f"observed {got}")
+
+    def test_row_with_the_wrong_field_count_is_malformed(self) -> None:
+        lines = [
+            "CONST\ttoo\tfew",
+            "CONST\ta\tb\ttrue\t-\t\textra",
+            "MODULE\tTendrel\textra",
+            "ALLOWED\ta\tb",
+            "SKIP\tTendrel.a",
+            "MATHLIB\tFoo.bar",
+        ]
+        for line in lines:
+            with self.subTest(line=line):
+                r = pa.parse_output(f"{line}\n")
+                got = (r.modules, r.consts, r.allowed, r.skipped, r.mathlib, r.malformed)
+                self.assertEqual(got, (set(), [], None, [], {}, [line]), f"{line!r}: observed {got}")
+        failures = pa.evaluate(probe("MODULE\tTendrel", "CONST\ttoo\tfew"), ["Tendrel"], [], set())
+        expected = ["probe printed a `CONST` row with the wrong field count: 'CONST\\ttoo\\tfew'"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_skip_row_fails(self) -> None:
+        r = probe("MODULE\tTendrel", "SKIP\tTendrel.gone\tTendrel")
+        self.assertEqual(r.skipped, [("Tendrel.gone", "Tendrel")], f"observed {r.skipped}")
+        failures = pa.evaluate(r, ["Tendrel"], [], set())
+        expected = ["`Tendrel.gone`: constant of module `Tendrel` that the environment of the probe does not hold"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_probe_prints_a_skip_row_where_find_misses(self) -> None:
+        self.assertIn('let some ci := env.find? n\n          | do\n            IO.println s!"SKIP\\t{n}\\t{m}"\n', pa.PROBE)
+
+    def test_mathlib_rows(self) -> None:
+        r = probe("MATHLIB\tFoo.bar\ttrue", "MATHLIB\tFoo.baz\tfalse")
+        self.assertEqual(r.mathlib, {"Foo.bar": True, "Foo.baz": False}, f"observed {r.mathlib}")
 
     def test_allowed_row(self) -> None:
         self.assertEqual(probe().allowed, frozenset({"propext", "Classical.choice", "Quot.sound"}))
@@ -119,6 +152,7 @@ class Evaluate(unittest.TestCase):
 
 
 NOT_A_CONSTANT = "is not a constant of a `Tendrel` / `Tendrel.*` module"
+NOT_IN_PROBE_ENV = "is not a constant of the environment of the probe"
 
 
 def lake_ok(output: str):
@@ -135,7 +169,70 @@ class MapRows(unittest.TestCase):
         self.assertEqual(failures, [f"THEOREM_MAP.md:44: `Tendrel.instCopyRenamed` {NOT_A_CONSTANT}"])
 
     def test_mathlib_row_is_skipped(self) -> None:
-        self.assertEqual(pa.unresolved_rows(probe(), {"mathlib:CategoryTheory.MarkovCategory.eq_discard": 3}), [])
+        self.assertEqual(pa.unresolved_rows(probe(), {"mathlib:Foo.bar": 3}), [])
+
+    def test_mathlib_row_resolves_through_its_probe_row(self) -> None:
+        rows = {"Tendrel.a": 3, "mathlib:Foo.bar": 4, "mathlib:Foo.«odd name»": 5}
+        held = probe("MATHLIB\tFoo.bar\ttrue", "MATHLIB\tFoo.odd name\ttrue")
+        self.assertEqual(pa.unresolved_mathlib_rows(held, rows), [], "both names held")
+        cases = (
+            (probe("MATHLIB\tFoo.bar\tfalse", "MATHLIB\tFoo.odd name\ttrue"), 4, "mathlib:Foo.bar"),
+            (probe("MATHLIB\tFoo.odd name\ttrue"), 4, "mathlib:Foo.bar"),
+            (probe("MATHLIB\tFoo.bar\ttrue"), 5, "mathlib:Foo.«odd name»"),
+        )
+        for result, line, lean_id in cases:
+            with self.subTest(mathlib=result.mathlib):
+                failures = pa.unresolved_mathlib_rows(result, rows)
+                expected = [f"THEOREM_MAP.md:{line}: `{lean_id}` {NOT_IN_PROBE_ENV}"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_mathlib_row_that_is_not_a_lean_name_fails(self) -> None:
+        for lean_id in ("mathlib:", "mathlib:Foo bar", 'mathlib:Foo."x', "mathlib:Foo..bar", "mathlib:1.x"):
+            with self.subTest(lean_id=lean_id):
+                self.assertEqual(pa.mathlib_names({lean_id: 3}), {}, f"{lean_id!r} has a name")
+                failures = pa.unresolved_mathlib_rows(probe(), {lean_id: 3})
+                expected = [f"THEOREM_MAP.md:3: `{lean_id}`: the text after `mathlib:` is not a Lean name"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_probe_source_prints_a_mathlib_row_per_name(self) -> None:
+        source = pa.probe_source(["Foo.bar", 'odd"\\name'])
+        self.assertTrue(source.startswith(pa.PROBE), "the probe does not start with PROBE")
+        tail = source.removeprefix(pa.PROBE)
+        expected = (
+            '  for s in (["Foo.bar", "odd\\"\\\\name"] : List String) do\n'
+            '    IO.println s!"MATHLIB\\t{s}\\t{env.contains s.toName}"\n'
+        )
+        self.assertEqual(tail, expected, f"expected {expected!r}, observed {tail!r}")
+
+    def test_check_resolves_mathlib_rows_through_the_probe(self) -> None:
+        table = "| Lean id | Rust test | anchor |\n|---|---|---|\n| mathlib:Foo.bar | — | — |\n| mathlib:Foo.baz | — | — |\n"
+        output = f"{ALLOWED_ROW}\nMODULE\tTendrel\nMATHLIB\tFoo.bar\ttrue\nMATHLIB\tFoo.baz\tfalse\n"
+        probes: list[str] = []
+
+        def fake_run_lake(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+            if args[0] == "env":
+                probes.append(Path(args[2]).read_text(encoding="utf-8"))
+            return subprocess.CompletedProcess(["lake", *args], 0, output if args[0] == "env" else "", "")
+
+        with mock.patch.object(pa, "run_lake", fake_run_lake), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean").mkdir()
+            (root / "lean" / "Tendrel.lean").write_text("", encoding="utf-8")
+            (root / "THEOREM_MAP.md").write_text(table, encoding="utf-8")
+            _, failures = pa.check(root)
+        self.assertEqual(probes, [pa.probe_source(["Foo.bar", "Foo.baz"])], f"probes elaborated: {probes}")
+        expected = [f"THEOREM_MAP.md:4: `mathlib:Foo.baz` {NOT_IN_PROBE_ENV}"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_library_file_ending_inside_a_comment_fails(self) -> None:
+        with mock.patch.object(pa, "run_lake", lake_ok(f"{ALLOWED_ROW}\nMODULE\tTendrel\n")), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean").mkdir()
+            (root / "lean" / "Tendrel.lean").write_text("\n/- open\n", encoding="utf-8")
+            (root / "THEOREM_MAP.md").write_text("| Lean id | Rust test | anchor |\n|---|---|---|\n", encoding="utf-8")
+            count, failures = pa.check(root)
+            expected = (0, [f"{root / 'lean' / 'Tendrel.lean'}:2: ends inside a block comment"])
+        self.assertEqual((count, failures), expected, f"expected {expected}, observed {(count, failures)}")
 
     def test_constant_outside_tendrel_modules_does_not_resolve(self) -> None:
         r = probe("MODULE\tTendrelLint", "CONST\tTendrel.Linter.allowedAxioms\tTendrelLint\tfalse\t-\t")
@@ -190,7 +287,7 @@ class MapRows(unittest.TestCase):
             self.assertEqual(failures, [f"THEOREM_MAP.md:{line}: `{lean_id}` {NOT_A_CONSTANT}"])
 
     def test_check_reports_stale_row(self) -> None:
-        output = f"{ALLOWED_ROW}\nMODULE\tTendrel\nCONST\tTendrel.instCopy\tTendrel\tfalse\t-\t\n"
+        output = f"{ALLOWED_ROW}\nMODULE\tTendrel\nCONST\tTendrel.instCopy\tTendrel\tfalse\t-\t\nMATHLIB\tFoo.bar\ttrue\n"
         table = (
             "| Lean id | Rust test | anchor |\n|---|---|---|\n"
             "| Tendrel.instCopy | tests/formalization_lean/a.rs::f | x |\n"
@@ -244,14 +341,14 @@ class Layout(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             lean = Path(tmp)
             (lean / "Tendrel.lean").write_text("", encoding="utf-8")
-            (lean / "Tendrel" / "Markov").mkdir(parents=True)
-            (lean / "Tendrel" / "Markov" / "Derived.lean").write_text("", encoding="utf-8")
-            (lean / "Tendrel" / "AlmostSure.lean").write_text("", encoding="utf-8")
-            self.assertEqual(pa.module_names(lean), ["Tendrel", "Tendrel.AlmostSure", "Tendrel.Markov.Derived"])
+            (lean / "Tendrel" / "Sub").mkdir(parents=True)
+            (lean / "Tendrel" / "Sub" / "Leaf.lean").write_text("", encoding="utf-8")
+            (lean / "Tendrel" / "Other.lean").write_text("", encoding="utf-8")
+            self.assertEqual(pa.module_names(lean), ["Tendrel", "Tendrel.Other", "Tendrel.Sub.Leaf"])
 
     def test_module_file(self) -> None:
         self.assertEqual(pa.module_file(Path("/l"), "Tendrel"), Path("/l/Tendrel.lean"))
-        self.assertEqual(pa.module_file(Path("/l"), "Tendrel.Markov.Derived"), Path("/l/Tendrel/Markov/Derived.lean"))
+        self.assertEqual(pa.module_file(Path("/l"), "Tendrel.Sub.Leaf"), Path("/l/Tendrel/Sub/Leaf.lean"))
 
 
 def lake_stale(calls: list[list[str]]):

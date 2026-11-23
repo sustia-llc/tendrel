@@ -3,12 +3,13 @@
 
 Writes lean/Tendrel/ProbeSelfTest.lean (constants built with `sorry` and
 `native_decide`, plus a clean theorem), imports it from lean/Tendrel.lean
-(after the last `public import` line, else after the `module` line),
-runs `lake build TendrelLint`, then `lake build Tendrel` and
-print_axioms.check, then restores
-lean/Tendrel.lean, deletes the fixture and runs `lake build Tendrel` again.
-Refuses to run when the fixture path already exists. Exit 0 when the probe
-reports a
+(after the last `public import` line, else after the last `module` line), runs
+`lake build TendrelLint`, then `lake build Tendrel` and print_axioms.check,
+then restores lean/Tendrel.lean, deletes the fixture and runs
+`lake build Tendrel` again. Each of these restoring steps runs whether or not
+an earlier one failed, also when a step before them raises or the process
+receives SIGTERM, which raises `SystemExit` with status 143. Refuses to run
+when the fixture path already exists. Exit 0 when the probe reports a
 disallowed-axiom failure for exactly the planted constants and nothing else,
 and the restoring build succeeds; exit 1 otherwise. Requires the Mathlib
 cache.
@@ -18,6 +19,7 @@ Usage: probe_selftest.py [REPO_ROOT]
 
 from __future__ import annotations
 
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -83,13 +85,17 @@ def with_import(root_src: str) -> str:
 
 
 def flagged(failures: list[str]) -> set[str]:
+    """The constant named by each disallowed-axiom failure of `failures`, cut at its first `._native.`."""
     names = set()
     for f in failures:
         if ": depends on " in f and f.startswith("`"):
-            name = f[1 : f.index("`", 1)]
-            if not name.startswith("_"):
-                names.add(name.split("._native.")[0])
+            names.add(f[1 : f.index("`", 1)].split("._native.")[0])
     return names
+
+
+def terminate(signum: int, frame: object) -> None:
+    """The SIGTERM handler during `run`: raises `SystemExit` with status 128 + `signum`."""
+    raise SystemExit(128 + signum)
 
 
 def build(lean_dir: Path, what: str, target: str = "Tendrel") -> list[str]:
@@ -113,18 +119,46 @@ def run(root: Path) -> list[str]:
         return lint_build
     original = root_file.read_text(encoding="utf-8")
     created_dir = not fixture.parent.exists()
+    restored_build: list[str] = []
+
+    def remove_created_dir() -> None:
+        if created_dir and fixture.parent.exists():
+            fixture.parent.rmdir()
+
+    def restoring_build() -> None:
+        restored_build.extend(build(lean_dir, "after restoring"))
+
+    raised: BaseException | None = None
+    previous = signal.signal(signal.SIGTERM, terminate)
     try:
         fixture.parent.mkdir(exist_ok=True)
         fixture.write_text(FIXTURE, encoding="utf-8")
         root_file.write_text(with_import(original), encoding="utf-8")
         planted_build = build(lean_dir, "with the fixture")
         failures = [] if planted_build else pa.check(root)[1]
+    except BaseException as e:
+        raised = e
+        raise
     finally:
-        root_file.write_text(original, encoding="utf-8")
-        fixture.unlink(missing_ok=True)
-        if created_dir:
-            fixture.parent.rmdir()
-        restored_build = build(lean_dir, "after restoring")
+        errors: list[BaseException] = []
+        for step in (
+            lambda: root_file.write_text(original, encoding="utf-8"),
+            lambda: fixture.unlink(missing_ok=True),
+            remove_created_dir,
+            restoring_build,
+            lambda: signal.signal(signal.SIGTERM, previous),
+        ):
+            try:
+                step()
+            except BaseException as e:
+                errors.append(e)
+        if raised is not None:
+            for e in errors:
+                raised.add_note(f"while restoring the tree: {e!r}")
+        elif errors:
+            for e in errors[1:]:
+                errors[0].add_note(f"while restoring the tree: {e!r}")
+            raise errors[0]
     if planted_build or restored_build:
         return planted_build + restored_build
     problems: list[str] = []

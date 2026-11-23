@@ -50,8 +50,9 @@ python3 -I scripts/check_theorem_map.py
 env -C lean lake exe cache get
 env -C lean lake build --no-build Mathlib
 rm -f lean/.lake/build/lib/lean/TendrelTest/Audit.trace
-env -C lean lake build > lake-build.log 2>&1
-rg -c 'tendrelTest audit: [0-9]+ files' lake-build.log   # must print 1
+env -C lean lake build > lean/.lake/lake-build.log 2>&1   # must exit 0
+rg -c 'warning:' lean/.lake/lake-build.log                 # must print nothing and exit 1
+rg -c 'tendrelTest audit: [0-9]+ files' lean/.lake/lake-build.log   # must print 1
 python3 -I scripts/print_axioms.py
 python3 -I scripts/probe_selftest.py
 ```
