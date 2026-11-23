@@ -1,0 +1,47 @@
+name: rust
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.100.0"
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: ripgrep
+      - run: cargo metadata --locked --format-version 1 > /dev/null
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
+      - name: docstring code-block guard
+        run: |
+          rc=0
+          matches=$(rg -n '^\s*(///|//!).*`{3}' src/) || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+          if [ -n "$matches" ]; then
+            echo "::error::code block in a docstring:"
+            echo "$matches"
+            exit 1
+          fi
+      - name: duplicate dependency guard
+        run: |
+          dups=$(cargo tree --duplicates --all-features)
+          if [ -n "$dups" ]; then
+            echo "::error::duplicate dependency versions:"
+            echo "$dups"
+            exit 1
+          fi
+      - run: cargo nextest run --no-tests=warn
+      - run: cargo nextest run --all-features --no-tests=warn

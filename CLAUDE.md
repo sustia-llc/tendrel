@@ -1,0 +1,92 @@
+# CLAUDE.md
+
+`tendrel` is a Rust crate (`src/lib.rs`) for a message-passing inference
+engine, beside a Lean 4 library under `lean/`. `THEOREM_MAP.md` pairs each
+Lean theorem of the library with a Rust witness test. At `v0.1.0` the Lean
+library holds no declaration, the crate exports no item, and
+`THEOREM_MAP.md` has no row.
+
+## Build & Test
+
+Run each command in its own shell call, with its output in a log file.
+
+- Rust gates:
+  `cargo metadata --locked --format-version 1`,
+  `cargo fmt --all --check`,
+  `cargo clippy --all-targets -- -D warnings`,
+  `cargo clippy --all-targets --all-features -- -D warnings`,
+  `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`,
+  ``rg -n '^\s*(///|//!).*`{3}' src/`` (must print nothing and exit 1),
+  `cargo tree --duplicates --all-features` (must exit 0 and print nothing
+  on stdout),
+  `cargo nextest run --no-tests=warn` and
+  `cargo nextest run --all-features --no-tests=warn`.
+- Bridge gate: `python3 -I scripts/test_check_theorem_map.py`,
+  `python3 -I scripts/test_print_axioms.py`,
+  `python3 -I scripts/test_check_lean_source.py`,
+  `python3 -I scripts/test_probe_selftest.py`,
+  `python3 -I scripts/test_check_lake_log.py`, then
+  `python3 -I scripts/check_theorem_map.py`.
+- Lean gates, in order:
+  1. `env -C lean lake exe cache get`, then
+     `env -C lean lake build --no-build Mathlib`. If one of the two exits
+     non-zero, stop. Do not start a cold build of Mathlib.
+  2. `rm -f lean/.lake/build/lib/lean/TendrelTest/Audit.trace`, then
+     `env -C lean lake build > <log> 2>&1`, which must exit 0. Then
+     `python3 -I scripts/check_lake_log.py <log>` must exit 0. It fails on
+     a line with `warning:`, and when the log does not hold exactly one
+     line `tendrelTest audit: <n> files`.
+  3. `python3 -I scripts/check_lean_source.py`.
+  4. `python3 -I scripts/print_axioms.py`. It needs the build of step 2.
+  5. `python3 -I scripts/probe_selftest.py`.
+- Pin: `lean/lean-toolchain` is `leanprover/lean4:v4.36.0`.
+  `lean/lakefile.lean` requires Mathlib at `v4.36.0`.
+  `lean/lake-manifest.json` holds the Mathlib rev
+  `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`.
+- Rust toolchain: `rust-toolchain.toml`, channel `1.100.0`.
+
+## What each Lean gate inspects
+
+- `lean/TendrelLint.lean` is a linter for the modules `TendrelTest` and
+  `TendrelTest.*` that import it. Its module docstring states Check A,
+  Check B, the plant list and the command `#tendrel_test_audit`.
+- `lean/TendrelTest/Lint.lean` runs `#lint in Tendrel`.
+- `lean/TendrelTest/Audit.lean` runs `#tendrel_test_audit`.
+- `lean/TendrelTest/Plant/` holds three plant modules. Each one holds a
+  linter error under `#guard_msgs`.
+- The module docstring of each script under `scripts/` states its exit rule.
+
+## Lifecycle of a proof and witness change
+
+1. Write the Lean statement and proof under `lean/Tendrel/`, and import the
+   file from `lean/Tendrel.lean`.
+2. Add a `THEOREM_MAP.md` row: the fully qualified Lean id, then
+   `tests/formalization_lean/<file>.rs::<fn>`, then the anchor.
+3. Write the Rust test with `/// THEOREM_MAP: <id>` on the line above
+   `#[test]`.
+4. Falsify the witness: change the engine, see the test fail, restore.
+5. Run the bridge gate and the Lean gates.
+
+## Conventions
+
+- Library code returns a `thiserror` error type. `anyhow` is for examples and
+  tests. `src/` has no `unwrap()`.
+- Docstrings hold no code block (`[lib] doctest = false`).
+- Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
+  `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run
+  `lake update`.
+- Lean sources hold no `sorry`, no `admit`, no `native_decide` and no
+  `axiom` declaration (`scripts/check_lean_source.py`).
+- Tags `vX.Y.Z` are pins. `CHANGELOG.md` follows Keep a Changelog.
+
+## Gotchas
+
+- Run each `lake` command as `env -C lean lake …`, with `lake` on `PATH`.
+  elan reads the toolchain from the `lean-toolchain` file of the working
+  directory.
+- `scripts/print_axioms.py` and `scripts/probe_selftest.py` call `lake`, so
+  they need `lake` on `PATH` too.
+- `scripts/probe_selftest.py` writes `lean/Tendrel/ProbeSelfTest.lean`,
+  edits `lean/Tendrel.lean`, and restores both in a `finally` block. The
+  block also runs on an exception and on SIGTERM. Run one `lake` command at
+  a time in a checkout.

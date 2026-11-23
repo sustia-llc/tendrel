@@ -1,0 +1,694 @@
+#!/usr/bin/env python3
+"""Check THEOREM_MAP.md coverage between the Tendrel library and tests/formalization_lean/.
+
+The library is lean/Tendrel.lean plus every file under lean/Tendrel/. Exit 0,
+printing the number of its theorems and of the table rows, when lean/ is a
+directory and the library has a file, no library file ends inside a block
+comment, a string literal, a `{…}` hole or a raw string literal, and every
+`theorem`/`lemma` in the library has a THEOREM_MAP row whose Rust test exists,
+or an opt-out `-- WITNESS: none (<reason>)` separated from the declaration
+only by blank lines, comments, docstrings and attributes; and when every
+non-`mathlib:` row names a test file that holds exactly one
+`/// THEOREM_MAP: <id>` tag on a fn of the named name, and when every tag
+under tests/formalization_lean/ whose line does not start inside a `/* … */`
+block comment or a string literal is placed as follows: the line after it is
+`#[test]` or `#[<path>::test]` / `#[<path>::test(...)]` (a trailing `//`
+comment allowed), the first line after that which is not blank, a `//`/`///`
+comment other than a tag, or a single-line `#[...]` attribute is the `fn`, and
+no `#[…]` attribute on a line in between, and none on a line of the run
+directly above the tag of lines that hold only whitespace, `//` and `/* … */`
+comments and attributes (an attribute may span lines and a line may hold
+several), up to the nearest tag, is `#[ignore…]` or `#[should_panic…]`;
+a tag line that starts inside a block comment or a string
+literal is not a tag; and when no line of a `.rs` file under
+tests/formalization_lean/, comments included, contains the text `cfg` at the
+start of a word (which covers `cfg_attr`); and when THEOREM_MAP.md has a
+`| Lean id` header line and every line of its table (the lines after the
+header up to the first line not starting with `|`) is a separator or a row of
+three cells; and when Cargo.toml exists and is valid TOML, and every file
+under tests/formalization_lean/ holding a tag is in the module tree of a test
+target, and no target whose module tree holds such a file comes from a
+`[[test]]` table with a non-empty `required-features`, `test = false` or
+`harness = false`, and, under `autotests = false`, some `[[test]]` table's
+module tree holds such a file. The test targets are the `[[test]]` tables,
+whose root file is the table's `path`, else `tests/<name>.rs` when it exists,
+else `tests/<name>/main.rs`, and, unless `autotests = false`, each
+`tests/<name>.rs` and `tests/<name>/main.rs` whose name no table has and
+which is no table's root file. A module tree follows, with comments
+stripped, the `mod x;` declarations from the root whose enclosing braces are
+all inline `mod` blocks (brace depth counted on every line, at any
+indentation) and which neither carry a `#[cfg(…)]` attribute, nor sit in an
+inline block that carries one, nor sit in a file or an inline block that
+holds an inner `#![cfg(…)]` attribute: under inline blocks `a`, …, `b`, to
+`x.rs`, else `x/mod.rs`, under `D/a/…/b`, where `D` is the directory of the
+declaring file when it is the root, a `mod.rs` or a file loaded through
+`#[path]`, and `foo/` for any other `foo.rs`; with a `#[path = "p"]`
+attribute directly before the declaration (same line or lines above), to `p`
+under the directory of the declaring file outside any inline block and under
+`D/a/…/b` inside one. Exit 1 otherwise, printing each failure (each misplaced
+tag, each line holding that text once, with its file and line and the text
+matched, each malformed table line with its line, each such `[[test]]` table
+with its name, each unreached tagged file) on its own line.
+
+Usage: check_theorem_map.py [REPO_ROOT]
+"""
+
+from __future__ import annotations
+
+import bisect
+import itertools
+import re
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_lean_source import MODIFIERS, PREFIX, Unterminated, strip_code  # noqa: E402
+
+COMPONENT = r"(?:[A-Za-z_][\w'!?]*|«[^»\n]*»)"
+NAME = rf"{COMPONENT}(?:\.{COMPONENT})*"
+DECL_RE = re.compile(rf"^\s*{PREFIX}{MODIFIERS}(?:theorem|lemma)\s+({NAME})")
+DECL_KEYWORD_ONLY_RE = re.compile(rf"^\s*{PREFIX}{MODIFIERS}(?:theorem|lemma)\s*$")
+NAME_RE = re.compile(rf"^\s*({NAME})")
+ATTR_START_RE = re.compile(r"^\s*@\[")
+NAMESPACE_RE = re.compile(r"^\s*namespace\s+([\w.]+)")
+SECTION_RE = re.compile(
+    r"^\s*(?:@\[[^\]]*\]\s*)*(?:(?:public|noncomputable|meta)\s+)*section(?:\s+([\w.]+))?\s*$"
+)
+MUTUAL_RE = re.compile(r"^\s*mutual\s*$")
+END_RE = re.compile(r"^\s*end(?:\s+([\w.]+))?\s*$")
+OPT_OUT_RE = re.compile(r"^\s*--\s*WITNESS:\s*none\s*\(.+\)\s*$")
+ROW_RE = re.compile(r"^\|\s*(?P<id>[^|]+?)\s*\|\s*(?P<test>[^|]+?)\s*\|\s*(?P<anchor>[^|]*?)\s*\|\s*$")
+SEPARATOR_RE = re.compile(r"^\|(?:\s*:?-+:?\s*\|)+\s*$")
+MOD_ITEM_RE = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?(\w+)\s*([;{])")
+PATH_ATTR_RE = re.compile(r'^#\[\s*path\s*=\s*"([^"]*)"\s*\]$')
+CFG_ATTR_RE = re.compile(r"^#\[\s*cfg\s*\(")
+INNER_CFG_ATTR_RE = re.compile(r"^#!\[\s*cfg\s*\(")
+RAW_STR_START_RE = re.compile(r'[bc]?r(#*)"')
+STR_START_RE = re.compile(r'[bc]?"')
+CHAR_RE = re.compile(r"b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'\n])'")
+TEST_REF_RE = re.compile(r"^tests/formalization_lean/(?P<file>[\w/]+\.rs)::(?P<fn>\w+)$")
+TAG_RE = re.compile(r"^\s*///\s*THEOREM_MAP:\s*(\S+)\s*$")
+TEST_FN_RE = re.compile(
+    r"^\s*(?:pub(?:\s*\([^)]*\)\s*|\s+))?(?:const\s+)?(?:async\s+)?(?:extern(?:\s+\"[^\"]*\")?\s+)?"
+    r"fn\s+(\w+)\s*[<(]"
+)
+TEST_ATTR_RE = re.compile(r"^\s*#\[(?:test|(?:\w+::)+test(?:\(.*\))?)\]\s*(?://.*)?$")
+BETWEEN_RE = re.compile(r"^\s*(?:#\[.*\]\s*(?://.*)?|//.*)?$")
+NOT_RUN_RE = re.compile(r"#\[\s*(?:ignore|should_panic)\b")
+FORBIDDEN_RE = re.compile(r"\bcfg")
+
+
+@dataclass(frozen=True)
+class Decl:
+    qualified: str
+    path: Path
+    line: int
+    opted_out: bool
+
+
+def library_files(lean_dir: Path, name: str = "Tendrel") -> list[Path]:
+    root = lean_dir / f"{name}.lean"
+    lib = lean_dir / name
+    return ([root] if root.is_file() else []) + (sorted(lib.rglob("*.lean")) if lib.is_dir() else [])
+
+
+def library_decls(lean_dir: Path) -> list[Decl]:
+    return lean_decls(library_files(lean_dir))
+
+
+def attribute_lines(lines: list[str]) -> set[int]:
+    """Indices of lines forming an `@[…]` block alone on its lines (comments already stripped)."""
+    marked: set[int] = set()
+    i = 0
+    while i < len(lines):
+        if not ATTR_START_RE.match(lines[i]):
+            i += 1
+            continue
+        depth, j, rest = 0, i, None
+        while j < len(lines) and rest is None:
+            for k, ch in enumerate(lines[j]):
+                depth += (ch == "[") - (ch == "]")
+                if depth == 0 and ch == "]":
+                    rest = lines[j][k + 1 :]
+                    break
+            if rest is None:
+                j += 1
+        if rest is not None and not rest.strip():
+            marked.update(range(i, j + 1))
+        i = j + 1
+    return marked
+
+
+def pop_scopes(stack: list[tuple[str, str]], name: str | None) -> bool:
+    """Pops the scopes that `end` (`name` is `None`) or `end <name>` closes from `stack`, which holds one scope
+    per component of a dotted `namespace` or `section` name, and returns whether it popped one. `end` pops the
+    top scope. `end <name>` pops, from the top, one named scope per component of `name`, last component first,
+    while the name of the top scope is that component, and stops at the first that is not."""
+    if not stack:
+        return False
+    if name is None:
+        stack.pop()
+        return True
+    parts = name.split(".")
+    popped = False
+    while parts and stack and stack[-1][1] and stack[-1][1] == parts[-1]:
+        parts.pop()
+        stack.pop()
+        popped = True
+    return popped
+
+
+def lean_decls(paths: list[Path]) -> list[Decl]:
+    """The `theorem`/`lemma` declarations of the Lean files `paths`. Raises `Unterminated`, with the file, when
+    a file ends inside a block comment, a string literal, a `{…}` hole or a raw string literal."""
+    decls: list[Decl] = []
+    for path in paths:
+        # (kind, name); kind is "namespace", "section" or "mutual"; one entry per component of a dotted name
+        stack: list[tuple[str, str]] = []
+        source = path.read_text(encoding="utf-8")
+        raw = source.splitlines()
+        try:
+            lines = strip_code(source).splitlines()
+        except Unterminated as e:
+            raise Unterminated(e.line, e.what, path) from None
+        attrs = attribute_lines(lines)
+        for i, line in enumerate(lines):
+            m = NAMESPACE_RE.match(line)
+            if m:
+                stack.extend(("namespace", part) for part in m.group(1).split("."))
+                continue
+            m = SECTION_RE.match(line)
+            if m:
+                stack.extend(("section", part) for part in (m.group(1) or "").split("."))
+                continue
+            if MUTUAL_RE.match(line):
+                stack.append(("mutual", ""))
+                continue
+            m = END_RE.match(line)
+            if m and pop_scopes(stack, m.group(1)):
+                continue
+            name = None
+            m = DECL_RE.match(line)
+            if m:
+                name = m.group(1)
+            elif DECL_KEYWORD_ONLY_RE.match(line):
+                for follow in lines[i + 1 : i + 3]:
+                    fm = NAME_RE.match(follow)
+                    if fm:
+                        name = fm.group(1)
+                        break
+            if name is None:
+                continue
+            namespaces = [name for (kind, name) in stack if kind == "namespace"]
+            if name.startswith("_root_."):
+                qualified = name.removeprefix("_root_.")
+            else:
+                qualified = ".".join([*namespaces, name]) if namespaces else name
+            qualified = qualified.replace("«", "").replace("»", "")
+            opted = False
+            j = i - 1
+            while j >= 0 and (not lines[j].strip() or j in attrs):
+                if OPT_OUT_RE.match(raw[j]):
+                    opted = True
+                    break
+                j -= 1
+            decls.append(Decl(qualified, path, i + 1, opted))
+    return decls
+
+
+def map_rows(map_path: Path) -> tuple[dict[str, tuple[str, int]], list[str]]:
+    """The rows of the table that starts at the first `| Lean id` line and ends before the first later line not
+    starting with `|`, as Lean id → (test column, line), and the failures: each duplicate id, each line of the
+    table after the header that is neither a separator nor a row of three cells, and a missing `| Lean id`
+    header. Lines after the table are not read."""
+    rows: dict[str, tuple[str, int]] = {}
+    failures: list[str] = []
+    in_table = False
+    for i, line in enumerate(map_path.read_text(encoding="utf-8").splitlines()):
+        if not in_table:
+            in_table = line.startswith("| Lean id")
+            continue
+        if not line.startswith("|"):
+            break
+        if SEPARATOR_RE.match(line):
+            continue
+        m = ROW_RE.match(line)
+        if not m:
+            failures.append(f"THEOREM_MAP.md:{i + 1}: table line is not a row `| <id> | <test> | <anchor> |`")
+            continue
+        lean_id = m.group("id")
+        if lean_id in rows:
+            failures.append(f"THEOREM_MAP.md:{i + 1}: duplicate row for `{lean_id}` (first at line {rows[lean_id][1]})")
+            continue
+        rows[lean_id] = (m.group("test"), i + 1)
+    if not in_table:
+        failures.append("THEOREM_MAP.md: no `| Lean id` table header")
+    return rows, failures
+
+
+def inert_lines(text: str) -> set[int]:
+    """The 0-based indices, in `text.splitlines()`, of the lines of the Rust source `text` that start inside a
+    (nested) `/* … */` block comment or a string literal."""
+    starts = list(itertools.accumulate(len(line) for line in text.splitlines(keepends=True)))
+    inert: set[int] = set()
+    i, n = 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+        elif text.startswith("/*", i):
+            j = block_comment_end(text, i)
+        else:
+            end = literal_end(text, i)
+            j = end if end is not None else i + 1
+        inert.update(k + 1 for k in range(bisect.bisect_right(starts, i), bisect.bisect_left(starts, j)))
+        i = j
+    return inert
+
+
+def line_attributes(text: str) -> tuple[list[str], list[list[int]], list[bool]]:
+    """Over the Rust source `text` with its comments blanked (`strip_rust_comments`): the outer `#[…]`
+    attributes that open outside a string or char literal, each with its whitespace runs joined; per line of
+    `text.splitlines()`, the indices of the attributes that hold a character of the line; and, per line,
+    whether every character of it is inside such an attribute or is whitespace outside a string literal."""
+    code = strip_rust_comments(text)
+    n = len(code)
+    in_attr, in_literal = bytearray(n), bytearray(n)
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        if code.startswith("#[", i):
+            j = attribute_end(code, i + 1)
+            spans.append((i, j))
+            in_attr[i:j] = b"\x01" * (j - i)
+        else:
+            end = literal_end(code, i)
+            j = i + 1 if end is None else end
+            if end is not None:
+                in_literal[i:j] = b"\x01" * (j - i)
+        i = j
+    bounds = [0, *itertools.accumulate(len(line) for line in text.splitlines(keepends=True))]
+    held: list[list[int]] = [[] for _ in bounds[1:]]
+    for index, (a, b) in enumerate(spans):
+        for k in range(bisect.bisect_right(bounds, a) - 1, bisect.bisect_right(bounds, b - 1)):
+            held[k].append(index)
+    skippable = [
+        all(in_attr[p] or (code[p].isspace() and not in_literal[p]) for p in range(bounds[k], bounds[k + 1]))
+        for k in range(len(held))
+    ]
+    return [" ".join(code[a:b].split()) for a, b in spans], held, skippable
+
+
+def tagged_tests(tests_root: Path) -> tuple[dict[str, list[tuple[Path, str]]], set[Path], list[str]]:
+    """The placed tags (id → (file, fn)), the resolved files holding a tag, and the tag-placement and
+    forbidden-text failures, over the `.rs` files under `tests_root`. A tag is a tag line that does not start
+    inside a block comment or a string literal (`inert_lines`); the lines of a placement do not start inside
+    one either. A tag whose test carries `#[ignore…]` or `#[should_panic…]` is a failure: among the attributes
+    (`line_attributes`) that hold a character of a line between `#[test]` and the `fn`, or of a line in the run
+    directly above the tag of lines that hold only whitespace, comments and attributes, up to the nearest tag."""
+    tags: dict[str, list[tuple[Path, str]]] = {}
+    tagged: set[Path] = set()
+    failures: list[str] = []
+    if not tests_root.is_dir():
+        return tags, tagged, failures
+    for path in sorted(tests_root.rglob("*.rs")):
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        inert = inert_lines(text)
+        attrs, held, skippable = line_attributes(text)
+        for i, line in enumerate(lines):
+            forbidden = list(dict.fromkeys(FORBIDDEN_RE.findall(line)))
+            if forbidden:
+                failures.append(f"{path}:{i + 1}: contains the text {', '.join(f'`{t}`' for t in forbidden)}")
+            m = TAG_RE.match(line)
+            if not m or i in inert:
+                continue
+            tagged.add(path.resolve())
+            fm = None
+            near: list[int] = []
+            if i + 1 < len(lines) and i + 1 not in inert and TEST_ATTR_RE.match(lines[i + 1]):
+                j = i + 2
+                while j < len(lines) and j not in inert and BETWEEN_RE.match(lines[j]) and not TAG_RE.match(lines[j]):
+                    near.extend(held[j])
+                    j += 1
+                fm = TEST_FN_RE.match(lines[j]) if j < len(lines) and j not in inert else None
+                j = i - 1
+                while j >= 0 and skippable[j] and not (j not in inert and TAG_RE.match(lines[j])):
+                    near.extend(held[j])
+                    j -= 1
+            blocking = [attrs[k] for k in dict.fromkeys(near) if NOT_RUN_RE.match(attrs[k])]
+            if fm and blocking:
+                failures.append(
+                    f"{path}:{i + 1}: `/// THEOREM_MAP: {m.group(1)}` sits on a test that does not run "
+                    f"or does not assert: {', '.join(f'`{b}`' for b in blocking)}"
+                )
+            elif fm:
+                tags.setdefault(m.group(1), []).append((path, fm.group(1)))
+            else:
+                failures.append(
+                    f"{path}:{i + 1}: `/// THEOREM_MAP: {m.group(1)}` is not on the line directly above "
+                    "`#[test]` on a fn"
+                )
+    return tags, tagged, failures
+
+
+def target_root(root: Path, table: dict[str, object]) -> Path | None:
+    """The root file of a `[[test]]` table: `path`, else `tests/<name>.rs` when it exists, else `tests/<name>/main.rs`."""
+    path = table.get("path")
+    if isinstance(path, str):
+        return (root / path).resolve()
+    name = table.get("name")
+    if not isinstance(name, str):
+        return None
+    flat = root / "tests" / f"{name}.rs"
+    return (flat if flat.is_file() else root / "tests" / name / "main.rs").resolve()
+
+
+@dataclass(frozen=True)
+class Target:
+    name: str
+    root: Path
+    table: dict[str, object] | None  # None for a target Cargo discovers without a `[[test]]` table
+
+
+def test_targets(root: Path, manifest: dict[str, object]) -> tuple[list[Target], bool]:
+    """The test targets of `manifest` and whether `autotests` is on: each `[[test]]` table with its root file, and,
+    when `package.autotests` is not `false`, each `tests/<name>.rs` and `tests/<name>/main.rs` whose name no table
+    has and which is no table's root file: a table whose root is such a file suppresses its auto target under any
+    table name."""
+    targets: list[Target] = []
+    tables = manifest.get("test", [])
+    for table in tables if isinstance(tables, list) else []:
+        if not isinstance(table, dict):
+            continue
+        target = target_root(root, table)
+        if target is not None:
+            targets.append(Target(str(table.get("name", target)), target, table))
+    package = manifest.get("package")
+    autotests = not (isinstance(package, dict) and package.get("autotests") is False)
+    tests_dir = root / "tests"
+    if autotests and tests_dir.is_dir():
+        names = {t.name for t in targets}
+        roots = {t.root for t in targets}
+        for path in sorted(tests_dir.glob("*.rs")) + sorted(tests_dir.glob("*/main.rs")):
+            name = path.stem if path.parent == tests_dir else path.parent.name
+            if name not in names and path.resolve() not in roots:
+                targets.append(Target(name, path.resolve(), None))
+    return targets, autotests
+
+
+def literal_end(text: str, i: int) -> int | None:
+    """The end index of the Rust string, raw string, byte string (`b"…"`, `br"…"`), C string (`c"…"`, `cr"…"`)
+    or char literal starting at `i`, else `None`."""
+    if i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_"):
+        return None
+    m = RAW_STR_START_RE.match(text, i)
+    if m:
+        close = text.find('"' + m.group(1), m.end())
+        return len(text) if close < 0 else close + 1 + len(m.group(1))
+    m = STR_START_RE.match(text, i)
+    if m:
+        j = m.end()
+        while j < len(text) and text[j] != '"':
+            j += 2 if text[j] == "\\" else 1
+        return min(j + 1, len(text))
+    m = CHAR_RE.match(text, i)
+    return m.end() if m else None
+
+
+def block_comment_end(text: str, i: int) -> int:
+    """The index after the `*/` closing the (nested) block comment whose `/*` is at `i`, else `len(text)`."""
+    depth, j, n = 1, i + 2, len(text)
+    while j < n and depth:
+        if text.startswith("/*", j):
+            depth, j = depth + 1, j + 2
+        elif text.startswith("*/", j):
+            depth, j = depth - 1, j + 2
+        else:
+            j += 1
+    return j
+
+
+def strip_rust_comments(text: str) -> str:
+    """`text` with each `//` line comment and each (nested) `/* … */` block comment replaced by spaces, its
+    newlines kept, and string and char literals left as written."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif text.startswith("/*", i):
+            j = block_comment_end(text, i)
+            out.append(re.sub(r"[^\n]", " ", text[i:j]))
+            i = j
+        else:
+            end = literal_end(text, i)
+            j = end if end is not None else i + 1
+            out.append(text[i:j])
+            i = j
+    return "".join(out)
+
+
+def attribute_end(text: str, i: int) -> int:
+    """The index after the `]` closing the attribute whose `[` is at `i` (string and char literals skipped)."""
+    depth, j = 0, i
+    while j < len(text):
+        end = literal_end(text, j)
+        if end is not None:
+            j = end
+            continue
+        depth += (text[j] == "[") - (text[j] == "]")
+        j += 1
+        if depth == 0:
+            return j
+    return len(text)
+
+
+@dataclass(frozen=True)
+class ModDecl:
+    name: str
+    scopes: tuple[str, ...]  # names of the enclosing inline `mod` blocks, outermost first
+    path: str | None  # the value of a `#[path = "…"]` attribute on it
+
+
+def mod_decls(text: str) -> list[ModDecl]:
+    """The `mod x;` declarations of the Rust source `text` whose enclosing braces are all inline `mod` blocks, and
+    which neither carry a `#[cfg(…)]` attribute, nor sit in an inline `mod` block that carries one, nor follow
+    an inner `#![cfg(…)]` attribute of `text` outside every brace block or of an inline `mod` block that
+    encloses them. Comments are stripped first. Every `{` and `}` outside string and char literals opens and
+    closes a brace block, on any line and at any indentation; a block opened by `mod foo {` is an inline `mod`
+    block. The attributes of an item are the outer `#[…]` attributes directly before it, separated by whitespace
+    only."""
+    code = strip_rust_comments(text)
+    decls: list[ModDecl] = []
+    stack: list[tuple[str, bool] | None] = []  # (name, gated) for an inline `mod` block, None for any other block
+    path: str | None = None
+    gated = False
+    file_gated = False
+    at_item = True
+    i, n = 0, len(code)
+    while i < n:
+        ch = code[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if at_item and code.startswith("#[", i):
+            j = attribute_end(code, i + 1)
+            attr = code[i:j]
+            pm = PATH_ATTR_RE.match(attr)
+            if pm:
+                path = pm.group(1)
+            elif CFG_ATTR_RE.match(attr):
+                gated = True
+            i = j
+            continue
+        m = MOD_ITEM_RE.match(code, i) if at_item else None
+        if m:
+            inside = all(s is not None for s in stack)
+            scope_gated = file_gated or any(s is not None and s[1] for s in stack)
+            if m.group(2) == "{":
+                stack.append((m.group(1), gated or scope_gated))
+            elif inside and not gated and not scope_gated:
+                decls.append(ModDecl(m.group(1), tuple(s[0] for s in stack if s is not None), path))
+            path, gated, at_item = None, False, True
+            i = m.end()
+            continue
+        if code.startswith("#![", i):
+            j = attribute_end(code, i + 2)
+            if INNER_CFG_ATTR_RE.match(code[i:j]):
+                if not stack:
+                    file_gated = True
+                elif stack[-1] is not None:
+                    stack[-1] = (stack[-1][0], True)
+            i = j
+            continue
+        path, gated = None, False
+        end = literal_end(code, i)
+        if end is not None:
+            at_item, i = False, end
+            continue
+        if ch == "{":
+            stack.append(None)
+        elif ch == "}" and stack:
+            stack.pop()
+        at_item = ch in "{};"
+        i += 1
+    return decls
+
+
+def mod_children(path: Path, base: Path) -> list[tuple[Path, Path]]:
+    """The (file, base) pairs of the `mod x;` declarations (`mod_decls`) of the file `path` whose `mod x;`
+    children resolve under `base`. Under the inline `mod` blocks `a`, …, `b`, a declaration resolves to `x.rs`,
+    else `x/mod.rs`, under `base/a/…/b`; with `#[path = "p"]` it resolves to `p` under the directory of `path`
+    outside any inline block and under `base/a/…/b` inside one. The base of a resolved `mod.rs` or `#[path]` file
+    is its directory and that of any other file `foo.rs` is `foo/`."""
+    children: list[tuple[Path, Path]] = []
+    for d in mod_decls(path.read_text(encoding="utf-8")):
+        scope = base.joinpath(*d.scopes)
+        if d.path is not None:
+            child = ((scope if d.scopes else path.parent) / d.path).resolve()
+            children.append((child, child.parent))
+        else:
+            flat = scope / f"{d.name}.rs"
+            child = (flat if flat.is_file() else scope / d.name / "mod.rs").resolve()
+            children.append((child, child.parent if child.name == "mod.rs" else child.with_suffix("")))
+    return children
+
+
+def module_tree(target: Path, cache: dict[tuple[Path, Path], list[tuple[Path, Path]]] | None = None) -> set[Path]:
+    """The resolved files of the module tree rooted at the crate root `target`, whose `mod x;` children resolve
+    under the directory of `target` and each file's under the base `mod_children` gives it. `cache` maps each
+    (file, base) pair already parsed to its `mod_children`, shared across calls that pass the same dict."""
+    cache = {} if cache is None else cache
+    reached: set[Path] = set()
+    stack: list[tuple[Path, Path]] = [(target, target.parent)]
+    while stack:
+        path, base = stack.pop()
+        if path in reached or not path.is_file():
+            continue
+        reached.add(path)
+        if (path, base) not in cache:
+            cache[(path, base)] = mod_children(path, base)
+        stack.extend(cache[(path, base)])
+    return reached
+
+
+def witness_target_failures(root: Path, tagged: set[Path]) -> list[str]:
+    """Failures of the test targets over the resolved files `tagged` holding a THEOREM_MAP tag: a missing or invalid
+    Cargo.toml; a target whose module tree holds a tagged file and that has a non-empty `required-features`,
+    `test = false` or `harness = false`; `autotests = false` with no `[[test]]` table whose tree holds a tagged
+    file; each tagged file that no target's module tree holds."""
+    cargo = root / "Cargo.toml"
+    if not cargo.is_file():
+        return [f"{cargo}: missing"]
+    try:
+        manifest = tomllib.loads(cargo.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        return [f"{cargo}: not valid TOML: {error}"]
+    failures: list[str] = []
+    targets, autotests = test_targets(root, manifest)
+    reached: set[Path] = set()
+    table_holds = False
+    cache: dict[tuple[Path, Path], list[tuple[Path, Path]]] = {}
+    for t in targets:
+        held = module_tree(t.root, cache) & tagged
+        if not held:
+            continue
+        reached |= held
+        if t.table is None:
+            continue
+        table_holds = True
+        features = t.table.get("required-features")
+        if features:
+            failures.append(
+                f"{cargo}: [[test]] `{t.name}` holds THEOREM_MAP witnesses and has required-features {features}"
+            )
+        for key in ("test", "harness"):
+            if t.table.get(key) is False:
+                failures.append(f"{cargo}: [[test]] `{t.name}` holds THEOREM_MAP witnesses and has {key} = false")
+    if tagged and not autotests and not table_holds:
+        failures.append(f"{cargo}: autotests = false and no [[test]] table holds the THEOREM_MAP witnesses")
+    for path in sorted(tagged - reached):
+        failures.append(f"{path}: holds a THEOREM_MAP tag and no mod declaration from a test target root reaches it")
+    return failures
+
+
+def check(root: Path) -> list[str]:
+    return report(root)[0]
+
+
+def report(root: Path) -> tuple[list[str], int, int]:
+    """The failures of the repo at `root`, the number of `theorem`/`lemma` declarations scanned in its library
+    and the number of rows of its THEOREM_MAP.md table."""
+    failures: list[str] = []
+    map_path = root / "THEOREM_MAP.md"
+    if not map_path.is_file():
+        return [f"{map_path}: missing"], 0, 0
+    rows, row_failures = map_rows(map_path)
+    failures.extend(row_failures)
+    tags, tagged, test_failures = tagged_tests(root / "tests" / "formalization_lean")
+    failures.extend(test_failures)
+    failures.extend(witness_target_failures(root, tagged))
+
+    lean_dir = root / "lean"
+    decls: list[Decl] = []
+    if not lean_dir.is_dir():
+        failures.append(f"{lean_dir}: not a directory")
+    elif not library_files(lean_dir):
+        failures.append(f"{lean_dir}: no library file (`Tendrel.lean` or a `.lean` file under `Tendrel/`)")
+    else:
+        try:
+            decls = library_decls(lean_dir)
+        except Unterminated as e:
+            failures.append(str(e))
+    for d in decls:
+        if d.opted_out:
+            continue
+        if d.qualified not in rows:
+            failures.append(
+                f"{d.path}:{d.line}: `{d.qualified}` has no THEOREM_MAP row and no `-- WITNESS: none (...)` opt-out"
+            )
+
+    for lean_id, (test_ref, row_line) in rows.items():
+        if lean_id.startswith("mathlib:"):
+            continue
+        m = TEST_REF_RE.match(test_ref)
+        if not m:
+            failures.append(f"THEOREM_MAP.md:{row_line}: test column `{test_ref}` is not `tests/formalization_lean/<file>.rs::<fn>`")
+            continue
+        test_path = root / "tests" / "formalization_lean" / m.group("file")
+        if not test_path.is_file():
+            failures.append(f"THEOREM_MAP.md:{row_line}: `{test_path}` does not exist")
+            continue
+        found = [(p, fn) for (p, fn) in tags.get(lean_id, []) if p == test_path]
+        if len(found) != 1:
+            failures.append(
+                f"THEOREM_MAP.md:{row_line}: `{test_path}` carries {len(found)} `/// THEOREM_MAP: {lean_id}` tags; expected exactly 1"
+            )
+            continue
+        if found[0][1] != m.group("fn"):
+            failures.append(
+                f"THEOREM_MAP.md:{row_line}: tag `{lean_id}` sits above fn `{found[0][1]}`, row names `{m.group('fn')}`"
+            )
+    return failures, len(decls), len(rows)
+
+
+def main(argv: list[str]) -> int:
+    root = Path(argv[1]).resolve() if len(argv) > 1 else Path(__file__).resolve().parent.parent
+    failures, theorems, rows = report(root)
+    for f in failures:
+        print(f)
+    if failures:
+        print(f"check_theorem_map: {len(failures)} failure(s)")
+        return 1
+    print(f"check_theorem_map: ok ({theorems} theorem(s), {rows} row(s))")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

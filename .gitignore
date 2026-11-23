@@ -1,3 +1,9 @@
 /target
 /.claude
 CLAUDE.local.md
+/lean/.lake
+/lean/.beam
+/lean/lake-packages
+__pycache__/
+/.vscode
+TODO.md
