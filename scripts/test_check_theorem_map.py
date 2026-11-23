@@ -760,12 +760,14 @@ class CheckTheoremMap(unittest.TestCase):
         failures = self.tree_failures({"crates/x/Cargo.toml": package + "\n[lints]\nworkspace = true\n"})
         self.assertEqual(failures, [], f"`workspace = true`: expected [], observed {failures}")
 
-    def unread_failures(self, where: str, *, dangling: bool) -> list[str]:
-        """The failures of the tree of `build` with, at the path `where` under the root, a file of the one byte
-        0xFF, or with `dangling` a symlink to a file that does not exist."""
+    def unread_failures(self, where: str, *, dangling: bool, files: dict[str, str] | None = None) -> list[str]:
+        """The failures of the tree of `build` with each text of `files` at its path under the root and, at the
+        path `where` under the root, a file of the one byte 0xFF, or with `dangling` a symlink to a file that
+        does not exist."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             build(root, lean=None, row=None, test=None)
+            write_tree(root, files or {})
             (root / where).parent.mkdir(parents=True, exist_ok=True)
             if dangling:
                 os.symlink("missing.rs", root / where)
@@ -787,12 +789,117 @@ class CheckTheoremMap(unittest.TestCase):
                 expected = [f"{where}: cannot be read (FileNotFoundError)"]
                 self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
 
+    def test_unread_file_of_a_test_target_fails_once(self) -> None:
+        witness = "crates/x/tests/formalization_lean"
+        for where, files in (
+            (f"{witness}/main.rs", {}),
+            (f"{witness}/bad.rs", {f"{witness}/main.rs": "mod bad;\n"}),
+            (f"{witness}/deep/bad.rs", {f"{witness}/main.rs": '#[path = "deep/bad.rs"]\nmod bad;\n'}),
+            (f"{witness}/data.txt", {f"{witness}/main.rs": '#[path = "data.txt"]\nmod data;\n'}),
+            ("crates/x/tests/other.rs", {}),
+            ("crates/x/tests/bad.rs", {"crates/x/tests/other.rs": "mod bad;\n"}),
+            ("crates/x/tests/other/main.rs", {}),
+        ):
+            with self.subTest(where=where, files=files):
+                failures = self.unread_failures(where, dangling=False, files=files)
+                expected = [f"{where}: is not UTF-8"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_file_of_a_test_target_that_cannot_be_read_fails_once(self) -> None:
+        """`Path.read_text` is patched to raise `PermissionError` on the one file of each row."""
+        witness = "crates/x/tests/formalization_lean"
+        real = Path.read_text
+        for where, files in (
+            (f"{witness}/main.rs", {}),
+            (f"{witness}/bad.rs", {f"{witness}/main.rs": "mod bad;\n"}),
+            (f"{witness}/data.txt", {f"{witness}/main.rs": '#[path = "data.txt"]\nmod data;\n'}),
+            ("crates/x/tests/other.rs", {}),
+        ):
+            with self.subTest(where=where, files=files), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                build(root, lean=None, row=None, test=None)
+                write_tree(root, files | {where: ""})
+                denied = root / where
+
+                def read_text(self: Path, *args: object, **kw: object) -> str:
+                    if self == denied:
+                        raise PermissionError(13, "Permission denied", str(self))
+                    return real(self, *args, **kw)
+
+                with mock.patch.object(Path, "read_text", read_text):
+                    failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                expected = [f"{where}: cannot be read (PermissionError)"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_cargo_toml_that_is_not_utf8_fails_once(self) -> None:
+        for where in ("crates/x/Cargo.toml", "Cargo.toml"):
+            with self.subTest(where=where), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                build(root, lean=None, row=None, test=None)
+                (root / where).write_bytes(b"\xff")
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                expected = [f"{where}: is not UTF-8"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_cargo_toml_that_cannot_be_read_fails_once(self) -> None:
+        """`Path.read_text` is patched to raise `PermissionError` on the one Cargo.toml of each row."""
+        real = Path.read_text
+        for where in ("crates/x/Cargo.toml", "Cargo.toml"):
+            with self.subTest(where=where), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                build(root, lean=None, row=None, test=None)
+                denied = root / where
+
+                def read_text(self: Path, *args: object, **kw: object) -> str:
+                    if self == denied:
+                        raise PermissionError(13, "Permission denied", str(self))
+                    return real(self, *args, **kw)
+
+                with mock.patch.object(Path, "read_text", read_text):
+                    failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                expected = [f"{where}: cannot be read (PermissionError)"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_crates_folder_that_cannot_be_listed_fails_under_the_star_entry(self) -> None:
+        """`Path.iterdir` is patched to raise `PermissionError` on the one folder `crates`."""
+        real = Path.iterdir
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root, lean=None, row=None, test=None, workspace='[workspace]\nmembers = ["crates/*"]\n')
+            denied = root / "crates"
+
+            def iterdir(self: Path) -> object:
+                if self == denied:
+                    raise PermissionError(13, "Permission denied", str(self))
+                return real(self)
+
+            with mock.patch.object(Path, "iterdir", iterdir):
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = ["crates: cannot be read (PermissionError)"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_folder_under_crates_with_no_cargo_toml_fails_as_missing_under_any_name(self) -> None:
+        workspace = '[workspace]\nmembers = ["crates/*"]\n'
+        for name in (".idea", "notes.d", "z"):
+            with self.subTest(name=name):
+                failures = self.tree_failures({f"crates/{name}/notes.txt": ""}, workspace=workspace)
+                expected = [f"crates/{name}/Cargo.toml: missing"]
+                self.assertEqual(failures, expected, f"folder {name!r}: expected {expected}, observed {failures}")
+
     def test_symlink_to_a_folder_fails_and_is_not_followed(self) -> None:
-        for link, reported in (("linked", True), ("crates/x/linked", True), (".linked", False), ("target", False)):
+        for link, reported in (
+            ("linked", True),
+            ("crates/x/linked", True),
+            ("crates/x/tests/formalization_lean/linked", True),
+            ("crates/x/tests/formalization_lean/deep/linked", True),
+            (".linked", False),
+            ("target", False),
+        ):
             with self.subTest(link=link), tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
                 root = Path(tmp)
                 build(root, lean=None, row=None, test=None)
                 write_tree(Path(other), {"w.rs": WITNESS})
+                (root / link).parent.mkdir(parents=True, exist_ok=True)
                 os.symlink(other, root / link, target_is_directory=True)
                 failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
                 expected = [f"{link}: is a symlink to a folder, which the tag search does not follow"] if reported else []
@@ -1022,9 +1129,9 @@ class CheckTheoremMap(unittest.TestCase):
         parsed: list[Path] = []
         real = ctm.mod_children
 
-        def counting(path: Path, base: Path) -> list[tuple[Path, Path]]:
+        def counting(path: Path, base: Path, text: str) -> list[tuple[Path, Path]]:
             parsed.append(path)
-            return real(path, base)
+            return real(path, base, text)
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ctm, "mod_children", counting):
             root = Path(tmp)
