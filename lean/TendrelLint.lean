@@ -183,9 +183,12 @@ def parseCommands (env : Environment) (path : System.FilePath) :
 /-- The module whose file runs `#lint`; the file that runs the audit imports it directly. -/
 def lintModule : Name := `TendrelTest.Lint
 
-/-- Whether the first token of the command `c` is `#lint`. -/
+/-- Whether the command `c` is `#lint in Tendrel`: the Batteries `#lint` command with no `+` or `-`
+modifier, no `*`, no `only`, no linter name, and the project `Tendrel`. -/
 def isLintCommand (c : Syntax) : Bool :=
-  c.getHead?.any (·.isToken "#lint")
+  match c with
+  | `(command| #lint in $project:ident) => project.getId.eraseMacroScopes == `Tendrel
+  | _ => false
 
 /-- Parses the source file `path` with `parseCommands` in `env` and logs an error at `stx` for
 each parser message and for each command after the header that is neither a module docstring
@@ -213,8 +216,9 @@ constant and its listed entries; every `.lean` file under `TendrelTest/Plant/` i
 parses without a parser message, and holds, after its header, only module docstrings and
 exactly one `#tendrel_test_audit` command; the running file imports `lintModule` directly, and
 the file of `lintModule` exists, parses without a parser message, and holds, after its header,
-only module docstrings and exactly one command whose first token is `#lint`. Each violation is
-an error; one info message states the number of files and of audited modules. -/
+only module docstrings and exactly one command that `isLintCommand` accepts, `#lint in Tendrel`;
+any other form of `#lint` there is an error. Each violation is an error; one info message states
+the number of files and of audited modules. -/
 def audit (stx : Syntax) : CommandElabM Unit := do
   let env ← getEnv
   let main := env.header.mainModule
@@ -250,7 +254,7 @@ def audit (stx : Syntax) : CommandElabM Unit := do
   if ← lintFile.pathExists then
     let lints ← countCommands stx env lintFile "the lint file" isLintCommand
     unless lints == 1 do
-      logErrorAt stx m!"tendrelTest audit: {lintFile}: {lints} `#lint` commands, not 1"
+      logErrorAt stx m!"tendrelTest audit: {lintFile}: {lints} `#lint in Tendrel` commands, not 1"
   else
     logErrorAt stx m!"tendrelTest audit: {lintFile} does not exist"
   let mut audited : Nat := 0

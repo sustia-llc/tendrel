@@ -10,7 +10,8 @@ instances, private and auxiliary declarations alike), prints the axioms
 `Lean.collectAxioms` reports and its declaration ranges, or a `SKIP` row when
 the environment does not hold the constant; and, for the Lean id of every
 THEOREM_MAP.md row prefixed `mathlib:`, prints whether the environment of the
-probe holds the constant of that name (the prefix removed). Every `lake` call
+probe holds the constant `String.toName` reads from the text after the prefix,
+guillemets included. Every `lake` call
 runs with lean/ as the working directory, so elan selects the toolchain in
 lean/lean-toolchain. Exit 0 when the builds are current, no library file ends
 inside a block comment, a string literal, a `{…}` hole or a raw string
@@ -24,7 +25,8 @@ library's source theorems, THEOREM_MAP.md exists and
 THEOREM_MAP.md row not prefixed `mathlib:` is the display name (a private
 constant's `_private.<module>.0.` prefix removed) of a constant of a `Tendrel`
 / `Tendrel.*` module, and the Lean id of every row prefixed `mathlib:` is,
-with the prefix removed, a Lean name that the probe reports as held; exit 1
+with the prefix removed, a Lean name with no tab (a guillemet component such
+as `«a.b»` is one component) that the probe reports as held; exit 1
 otherwise, printing each failure on its own line (a row failure names the id
 and its THEOREM_MAP.md line). On a stale build, a `lake` that cannot run and a
 probe that exits non-zero, it prints the THEOREM_MAP.md failures beside that
@@ -114,20 +116,29 @@ def display_name(name: str) -> str:
     return name.replace("«", "").replace("»", "")
 
 
-def mathlib_names(rows: dict[str, int]) -> dict[str, str]:
-    """Lean id → name, for each id of `rows` that has the prefix `mathlib:` and is, with the prefix and the
-    guillemets removed, a Lean name: the name the probe resolves for that row."""
+def mathlib_names(rows: dict[str, int]) -> tuple[dict[str, str], dict[str, str]]:
+    """Over the ids of `rows` (Lean id → line) that have the prefix `mathlib:`: Lean id → name, the text after
+    the prefix with its guillemets, for each id whose text holds no tab and is a Lean name (`ctm.NAME`, where
+    a guillemet component `«…»` holds any characters but `»` and a newline), which is the name the probe
+    resolves for that row; and Lean id → failure, naming the id and its line, for each id whose text holds a
+    tab."""
     names: dict[str, str] = {}
-    for lean_id in rows:
-        if lean_id.startswith(MATHLIB_PREFIX):
-            name = lean_id.removeprefix(MATHLIB_PREFIX)
-            if MATHLIB_NAME_RE.fullmatch(name):
-                names[lean_id] = name.replace("«", "").replace("»", "")
-    return names
+    rejected: dict[str, str] = {}
+    for lean_id, line in rows.items():
+        if not lean_id.startswith(MATHLIB_PREFIX):
+            continue
+        name = lean_id.removeprefix(MATHLIB_PREFIX)
+        if "\t" in name:
+            rejected[lean_id] = f"THEOREM_MAP.md:{line}: `{lean_id}`: print_axioms does not accept a tab in an id"
+        elif MATHLIB_NAME_RE.fullmatch(name):
+            names[lean_id] = name
+    return names, rejected
 
 
 def probe_source(names: list[str]) -> str:
-    """The probe: `PROBE`, then a loop that prints a `MATHLIB` row for each name of `names`."""
+    """The probe: `PROBE`, then a loop that prints a `MATHLIB` row for each name of `names`. Each name is a
+    Lean string literal, with a backslash before each backslash and each double quote of the name; the row
+    holds the name as given and whether the environment holds the constant `String.toName` reads from it."""
     literals = ", ".join('"' + n.replace("\\", "\\\\").replace('"', '\\"') + '"' for n in names)
     return PROBE + MATHLIB_PROBE.format(names=literals)
 
@@ -243,14 +254,17 @@ def unresolved_rows(result: ProbeResult, rows: dict[str, int]) -> list[str]:
 
 
 def unresolved_mathlib_rows(result: ProbeResult, rows: dict[str, int]) -> list[str]:
-    """A failure for each id of `rows` (Lean id → line) with the prefix `mathlib:` that has no name in
-    `mathlib_names`, or whose name has no `MATHLIB` row in `result` that reports it as held."""
-    names = mathlib_names(rows)
+    """A failure for each id of `rows` (Lean id → line) with the prefix `mathlib:`, in line order: the failure
+    `mathlib_names` gives it, else that it has no name in `mathlib_names`, else that its name has no `MATHLIB`
+    row in `result` that reports it as held."""
+    names, rejected = mathlib_names(rows)
     failures: list[str] = []
     for lean_id, line in sorted(rows.items(), key=lambda r: r[1]):
         if not lean_id.startswith(MATHLIB_PREFIX):
             continue
-        if lean_id not in names:
+        if lean_id in rejected:
+            failures.append(rejected[lean_id])
+        elif lean_id not in names:
             failures.append(f"THEOREM_MAP.md:{line}: `{lean_id}`: the text after `mathlib:` is not a Lean name")
         elif not result.mathlib.get(names[lean_id], False):
             failures.append(f"THEOREM_MAP.md:{line}: `{lean_id}` is not a constant of the environment of the probe")
@@ -292,7 +306,7 @@ def check(root: Path) -> tuple[int, list[str]]:
             ]
         with tempfile.TemporaryDirectory() as tmp:
             probe = Path(tmp) / "Probe.lean"
-            probe.write_text(probe_source(sorted(set(mathlib_names(rows).values()))), encoding="utf-8")
+            probe.write_text(probe_source(sorted(set(mathlib_names(rows)[0].values()))), encoding="utf-8")
             proc = run_lake(["env", "lean", str(probe)], lean_dir)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 0, [f"could not run `lake` in {lean_dir}: {e}", *map_failures]

@@ -8,8 +8,13 @@ Writes lean/Tendrel/ProbeSelfTest.lean (constants built with `sorry` and
 then restores lean/Tendrel.lean, deletes the fixture and runs
 `lake build Tendrel` again. Each of these restoring steps runs whether or not
 an earlier one failed, also when a step before them raises or the process
-receives SIGTERM, which raises `SystemExit` with status 143. Refuses to run
-when the fixture path already exists. Exit 0 when the probe reports a
+receives SIGTERM, which raises `SystemExit` with status 143; a SIGTERM
+received during the restoring steps raises it after the last of them. Each
+write of lean/Tendrel.lean goes to a temporary file in lean/ that
+`os.replace` moves onto it. When the run ends in an exception, each failed
+restoring step, and a failed restoring build when a step before the restoring
+steps raised or SIGTERM arrived during them, is a note on that exception.
+Refuses to run when the fixture path already exists. Exit 0 when the probe reports a
 disallowed-axiom failure for exactly the planted constants and nothing else,
 and the restoring build succeeds; exit 1 otherwise. Requires the Mathlib
 cache.
@@ -19,9 +24,12 @@ Usage: probe_selftest.py [REPO_ROOT]
 
 from __future__ import annotations
 
+import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -98,6 +106,21 @@ def terminate(signum: int, frame: object) -> None:
     raise SystemExit(128 + signum)
 
 
+def replace_text(path: Path, text: str) -> None:
+    """Writes `text` to the existing file `path`: to a temporary file in the directory of `path`, given the
+    permission bits of `path`, which `os.replace` then moves onto `path`. When a step raises, `path` keeps its
+    content and the temporary file is removed."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def build(lean_dir: Path, what: str, target: str = "Tendrel") -> list[str]:
     try:
         proc = pa.run_lake(["build", target], lean_dir)
@@ -129,20 +152,22 @@ def run(root: Path) -> list[str]:
         restored_build.extend(build(lean_dir, "after restoring"))
 
     raised: BaseException | None = None
+    deferred: list[int] = []
+    errors: list[BaseException] = []
     previous = signal.signal(signal.SIGTERM, terminate)
     try:
         fixture.parent.mkdir(exist_ok=True)
         fixture.write_text(FIXTURE, encoding="utf-8")
-        root_file.write_text(with_import(original), encoding="utf-8")
+        replace_text(root_file, with_import(original))
         planted_build = build(lean_dir, "with the fixture")
         failures = [] if planted_build else pa.check(root)[1]
     except BaseException as e:
         raised = e
         raise
     finally:
-        errors: list[BaseException] = []
+        signal.signal(signal.SIGTERM, lambda signum, frame: deferred.append(signum))
         for step in (
-            lambda: root_file.write_text(original, encoding="utf-8"),
+            lambda: replace_text(root_file, original),
             lambda: fixture.unlink(missing_ok=True),
             remove_created_dir,
             restoring_build,
@@ -152,9 +177,16 @@ def run(root: Path) -> list[str]:
                 step()
             except BaseException as e:
                 errors.append(e)
+        notes = [f"while restoring the tree: {e!r}" for e in errors]
+        notes.extend(f"while restoring the tree: {b}" for b in restored_build)
+        if deferred:
+            exit_ = SystemExit(128 + deferred[0])
+            for note in notes:
+                exit_.add_note(note)
+            raise exit_
         if raised is not None:
-            for e in errors:
-                raised.add_note(f"while restoring the tree: {e!r}")
+            for note in notes:
+                raised.add_note(note)
         elif errors:
             for e in errors[1:]:
                 errors[0].add_note(f"while restoring the tree: {e!r}")

@@ -15,9 +15,11 @@ block comment or a string literal is placed as follows: the line after it is
 `#[test]` or `#[<path>::test]` / `#[<path>::test(...)]` (a trailing `//`
 comment allowed), the first line after that which is not blank, a `//`/`///`
 comment other than a tag, or a single-line `#[...]` attribute is the `fn`, and
-no attribute line in between, and none in the run of blank, `//` comment and
-single-line attribute lines directly above the tag, is `#[ignore]` or
-`#[should_panic]`; a tag line that starts inside a block comment or a string
+no `#[…]` attribute on a line in between, and none on a line of the run
+directly above the tag of lines that hold only whitespace, `//` and `/* … */`
+comments and attributes (an attribute may span lines and a line may hold
+several), up to the nearest tag, is `#[ignore…]` or `#[should_panic…]`;
+a tag line that starts inside a block comment or a string
 literal is not a tag; and when no line of a `.rs` file under
 tests/formalization_lean/, comments included, contains the text `cfg` at the
 start of a word (which covers `cfg_attr`); and when THEOREM_MAP.md has a
@@ -83,8 +85,8 @@ MOD_ITEM_RE = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r#)?(\w+)\s*([;{
 PATH_ATTR_RE = re.compile(r'^#\[\s*path\s*=\s*"([^"]*)"\s*\]$')
 CFG_ATTR_RE = re.compile(r"^#\[\s*cfg\s*\(")
 INNER_CFG_ATTR_RE = re.compile(r"^#!\[\s*cfg\s*\(")
-RAW_STR_START_RE = re.compile(r'b?r(#*)"')
-STR_START_RE = re.compile(r'b?"')
+RAW_STR_START_RE = re.compile(r'[bc]?r(#*)"')
+STR_START_RE = re.compile(r'[bc]?"')
 CHAR_RE = re.compile(r"b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'\n])'")
 TEST_REF_RE = re.compile(r"^tests/formalization_lean/(?P<file>[\w/]+\.rs)::(?P<fn>\w+)$")
 TAG_RE = re.compile(r"^\s*///\s*THEOREM_MAP:\s*(\S+)\s*$")
@@ -94,7 +96,7 @@ TEST_FN_RE = re.compile(
 )
 TEST_ATTR_RE = re.compile(r"^\s*#\[(?:test|(?:\w+::)+test(?:\(.*\))?)\]\s*(?://.*)?$")
 BETWEEN_RE = re.compile(r"^\s*(?:#\[.*\]\s*(?://.*)?|//.*)?$")
-NOT_RUN_RE = re.compile(r"^\s*#\[\s*(?:ignore|should_panic)\b")
+NOT_RUN_RE = re.compile(r"#\[\s*(?:ignore|should_panic)\b")
 FORBIDDEN_RE = re.compile(r"\bcfg")
 
 
@@ -140,9 +142,10 @@ def attribute_lines(lines: list[str]) -> set[int]:
 
 
 def pop_scopes(stack: list[tuple[str, str]], name: str | None) -> bool:
-    """Pops the scopes that `end` (`name` is `None`) or `end <name>` closes from `stack` and returns whether it
-    popped one. `end` pops the top scope. `end <name>` pops, from the top, each named scope whose name equals
-    the trailing components of `name` that the scopes above it left, and stops at the first that does not."""
+    """Pops the scopes that `end` (`name` is `None`) or `end <name>` closes from `stack`, which holds one scope
+    per component of a dotted `namespace` or `section` name, and returns whether it popped one. `end` pops the
+    top scope. `end <name>` pops, from the top, one named scope per component of `name`, last component first,
+    while the name of the top scope is that component, and stops at the first that is not."""
     if not stack:
         return False
     if name is None:
@@ -150,11 +153,8 @@ def pop_scopes(stack: list[tuple[str, str]], name: str | None) -> bool:
         return True
     parts = name.split(".")
     popped = False
-    while parts and stack and stack[-1][1]:
-        top = stack[-1][1].split(".")
-        if parts[-len(top) :] != top:
-            break
-        del parts[-len(top) :]
+    while parts and stack and stack[-1][1] and stack[-1][1] == parts[-1]:
+        parts.pop()
         stack.pop()
         popped = True
     return popped
@@ -165,7 +165,8 @@ def lean_decls(paths: list[Path]) -> list[Decl]:
     a file ends inside a block comment, a string literal, a `{…}` hole or a raw string literal."""
     decls: list[Decl] = []
     for path in paths:
-        stack: list[tuple[str, str]] = []  # (kind, name); kind is "namespace", "section" or "mutual"
+        # (kind, name); kind is "namespace", "section" or "mutual"; one entry per component of a dotted name
+        stack: list[tuple[str, str]] = []
         source = path.read_text(encoding="utf-8")
         raw = source.splitlines()
         try:
@@ -176,11 +177,11 @@ def lean_decls(paths: list[Path]) -> list[Decl]:
         for i, line in enumerate(lines):
             m = NAMESPACE_RE.match(line)
             if m:
-                stack.append(("namespace", m.group(1)))
+                stack.extend(("namespace", part) for part in m.group(1).split("."))
                 continue
             m = SECTION_RE.match(line)
             if m:
-                stack.append(("section", m.group(1) or ""))
+                stack.extend(("section", part) for part in (m.group(1) or "").split("."))
                 continue
             if MUTUAL_RE.match(line):
                 stack.append(("mutual", ""))
@@ -267,11 +268,46 @@ def inert_lines(text: str) -> set[int]:
     return inert
 
 
+def line_attributes(text: str) -> tuple[list[str], list[list[int]], list[bool]]:
+    """Over the Rust source `text` with its comments blanked (`strip_rust_comments`): the outer `#[…]`
+    attributes that open outside a string or char literal, each with its whitespace runs joined; per line of
+    `text.splitlines()`, the indices of the attributes that hold a character of the line; and, per line,
+    whether every character of it is inside such an attribute or is whitespace outside a string literal."""
+    code = strip_rust_comments(text)
+    n = len(code)
+    in_attr, in_literal = bytearray(n), bytearray(n)
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        if code.startswith("#[", i):
+            j = attribute_end(code, i + 1)
+            spans.append((i, j))
+            in_attr[i:j] = b"\x01" * (j - i)
+        else:
+            end = literal_end(code, i)
+            j = i + 1 if end is None else end
+            if end is not None:
+                in_literal[i:j] = b"\x01" * (j - i)
+        i = j
+    bounds = [0, *itertools.accumulate(len(line) for line in text.splitlines(keepends=True))]
+    held: list[list[int]] = [[] for _ in bounds[1:]]
+    for index, (a, b) in enumerate(spans):
+        for k in range(bisect.bisect_right(bounds, a) - 1, bisect.bisect_right(bounds, b - 1)):
+            held[k].append(index)
+    skippable = [
+        all(in_attr[p] or (code[p].isspace() and not in_literal[p]) for p in range(bounds[k], bounds[k + 1]))
+        for k in range(len(held))
+    ]
+    return [" ".join(code[a:b].split()) for a, b in spans], held, skippable
+
+
 def tagged_tests(tests_root: Path) -> tuple[dict[str, list[tuple[Path, str]]], set[Path], list[str]]:
     """The placed tags (id → (file, fn)), the resolved files holding a tag, and the tag-placement and
     forbidden-text failures, over the `.rs` files under `tests_root`. A tag is a tag line that does not start
     inside a block comment or a string literal (`inert_lines`); the lines of a placement do not start inside
-    one either."""
+    one either. A tag whose test carries `#[ignore…]` or `#[should_panic…]` is a failure: among the attributes
+    (`line_attributes`) that hold a character of a line between `#[test]` and the `fn`, or of a line in the run
+    directly above the tag of lines that hold only whitespace, comments and attributes, up to the nearest tag."""
     tags: dict[str, list[tuple[Path, str]]] = {}
     tagged: set[Path] = set()
     failures: list[str] = []
@@ -281,6 +317,7 @@ def tagged_tests(tests_root: Path) -> tuple[dict[str, list[tuple[Path, str]]], s
         text = path.read_text(encoding="utf-8")
         lines = text.splitlines()
         inert = inert_lines(text)
+        attrs, held, skippable = line_attributes(text)
         for i, line in enumerate(lines):
             forbidden = list(dict.fromkeys(FORBIDDEN_RE.findall(line)))
             if forbidden:
@@ -290,19 +327,18 @@ def tagged_tests(tests_root: Path) -> tuple[dict[str, list[tuple[Path, str]]], s
                 continue
             tagged.add(path.resolve())
             fm = None
-            blocking: list[str] = []
+            near: list[int] = []
             if i + 1 < len(lines) and i + 1 not in inert and TEST_ATTR_RE.match(lines[i + 1]):
                 j = i + 2
                 while j < len(lines) and j not in inert and BETWEEN_RE.match(lines[j]) and not TAG_RE.match(lines[j]):
-                    if NOT_RUN_RE.match(lines[j]):
-                        blocking.append(lines[j].strip())
+                    near.extend(held[j])
                     j += 1
                 fm = TEST_FN_RE.match(lines[j]) if j < len(lines) and j not in inert else None
                 j = i - 1
-                while j >= 0 and j not in inert and BETWEEN_RE.match(lines[j]) and not TAG_RE.match(lines[j]):
-                    if NOT_RUN_RE.match(lines[j]):
-                        blocking.append(lines[j].strip())
+                while j >= 0 and skippable[j] and not (j not in inert and TAG_RE.match(lines[j])):
+                    near.extend(held[j])
                     j -= 1
+            blocking = [attrs[k] for k in dict.fromkeys(near) if NOT_RUN_RE.match(attrs[k])]
             if fm and blocking:
                 failures.append(
                     f"{path}:{i + 1}: `/// THEOREM_MAP: {m.group(1)}` sits on a test that does not run "
@@ -364,7 +400,8 @@ def test_targets(root: Path, manifest: dict[str, object]) -> tuple[list[Target],
 
 
 def literal_end(text: str, i: int) -> int | None:
-    """The end index of the Rust string, raw string, byte string or char literal starting at `i`, else `None`."""
+    """The end index of the Rust string, raw string, byte string (`b"…"`, `br"…"`), C string (`c"…"`, `cr"…"`)
+    or char literal starting at `i`, else `None`."""
     if i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_"):
         return None
     m = RAW_STR_START_RE.match(text, i)

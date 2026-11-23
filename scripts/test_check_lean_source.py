@@ -119,6 +119,15 @@ class Scan(unittest.TestCase):
                 got = (caught.exception.line, caught.exception.what)
                 self.assertEqual(got, (line, what), f"{src!r}: expected {(line, what)}, observed {got}")
 
+    def test_unclosed_raw_string_inside_a_hole_is_reported_at_its_own_line(self) -> None:
+        for src, line in (('def s := s!"a{\nr#"abc\n', 2), ('def s := s!"a{f "b"\n\nr"abc\n', 3)):
+            with self.subTest(src=src):
+                with self.assertRaises(cls.Unterminated) as caught:
+                    cls.scan(src)
+                got = (caught.exception.line, caught.exception.what)
+                expected = (line, "a raw string literal")
+                self.assertEqual(got, expected, f"{src!r}: expected {expected}, observed {got}")
+
     def test_closed_constructs_do_not_raise(self) -> None:
         src = '/- a /- b -/ c -/\ndef s := s!"a{f "b" {1}}c" ++ r#"d"# ++ "e"\n-- "open\n'
         self.assertEqual(cls.scan(src), [], f"observed {cls.scan(src)}")
@@ -182,6 +191,37 @@ class Check(unittest.TestCase):
             failures = cls.check(root)
         expected = ["lean/Tendrel/A.lean:2: ends inside a block comment", "lean/Tendrel/B.lean:1: sorry"]
         self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_hits_before_an_unclosed_construct_are_reported_with_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean" / "Tendrel").mkdir(parents=True)
+            src = "theorem t : False := sorry\n/- open\nsorry\n"
+            (root / "lean" / "Tendrel" / "A.lean").write_text(src, encoding="utf-8")
+            hole = 'theorem t : False := sorry\ndef s := s!"a{\nsorry\n'
+            (root / "lean" / "Tendrel" / "B.lean").write_text(hole, encoding="utf-8")
+            failures = cls.check(root)
+        expected = [
+            "lean/Tendrel/A.lean:1: sorry",
+            "lean/Tendrel/A.lean:2: ends inside a block comment",
+            "lean/Tendrel/B.lean:1: sorry",
+            "lean/Tendrel/B.lean:2: ends inside a `{…}` hole of an interpolated string",
+            "lean/Tendrel/B.lean:3: sorry",
+        ]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_lean_directory_with_no_source_fails(self) -> None:
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(out):
+            root = Path(tmp)
+            (root / "lean" / ".lake" / "packages").mkdir(parents=True)
+            (root / "lean" / ".lake" / "packages" / "X.lean").write_text("", encoding="utf-8")
+            (root / "lean" / "notes.txt").write_text("", encoding="utf-8")
+            failures = cls.check(root)
+            code = cls.main(["check_lean_source.py", str(root)])
+            expected = [f"{root / 'lean'}: no `.lean` file outside `.lake`"]
+        self.assertEqual((failures, code), (expected, 1), f"expected {(expected, 1)}, observed {(failures, code)}")
+        self.assertNotIn("ok (0 file(s))", out.getvalue(), f"main printed {out.getvalue()!r}")
 
     def test_missing_lean_directory_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

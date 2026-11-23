@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -68,6 +69,39 @@ class WithImport(unittest.TestCase):
     def test_root_with_no_import_line_and_no_module_line_raises(self) -> None:
         with self.assertRaisesRegex(ValueError, "no `public import` line and no `module` line"):
             ps.with_import("/-! doc -/\n")
+
+
+class ReplaceText(unittest.TestCase):
+    def test_text_goes_through_a_temporary_file_in_the_same_directory(self) -> None:
+        calls: list[tuple[Path, str, Path, str]] = []
+        real = os.replace
+
+        def replace(src: str, dst: Path) -> None:
+            calls.append((Path(src).parent, Path(src).read_text(encoding="utf-8"), Path(dst), Path(dst).read_text(encoding="utf-8")))
+            real(src, dst)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Tendrel.lean"
+            path.write_text("old\n", encoding="utf-8")
+            path.chmod(0o640)
+            with mock.patch.object(ps.os, "replace", replace):
+                ps.replace_text(path, "new\n")
+            after = (path.read_text(encoding="utf-8"), stat.S_IMODE(path.stat().st_mode), sorted(p.name for p in Path(tmp).iterdir()))
+            expected_calls = [(Path(tmp), "new\n", path, "old\n")]
+        self.assertEqual(calls, expected_calls, f"os.replace calls: expected {expected_calls}, observed {calls}")
+        expected = ("new\n", 0o640, ["Tendrel.lean"])
+        self.assertEqual(after, expected, f"text, mode and directory after: expected {expected}, observed {after}")
+
+    def test_failed_replace_keeps_the_file_and_removes_the_temporary_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Tendrel.lean"
+            path.write_text("old\n", encoding="utf-8")
+            with mock.patch.object(ps.os, "replace", side_effect=OSError("replace broke")):
+                with self.assertRaisesRegex(OSError, "replace broke"):
+                    ps.replace_text(path, "new\n")
+            after = (path.read_text(encoding="utf-8"), sorted(p.name for p in Path(tmp).iterdir()))
+        expected = ("old\n", ["Tendrel.lean"])
+        self.assertEqual(after, expected, f"text and directory after: expected {expected}, observed {after}")
 
 
 class Flagged(unittest.TestCase):
@@ -194,6 +228,63 @@ class Run(unittest.TestCase):
         self.assertIsInstance(outcome, SystemExit, f"run returned or raised {outcome!r}")
         self.assertEqual(outcome.code, 128 + signal.SIGTERM, f"run raised {outcome!r}")
         self.assertEqual(lake.calls[2:], [["build", "Tendrel"]], f"lake calls were {lake.calls}")
+        self.assert_restored(restored, leftovers, handler)
+
+    def killing_unlink(self) -> object:
+        """A `Path.unlink` that sends SIGTERM to this process before it unlinks the fixture."""
+        real_unlink = Path.unlink
+
+        def unlink(self: Path, missing_ok: bool = False) -> None:
+            if self.name == "ProbeSelfTest.lean":
+                os.kill(os.getpid(), signal.SIGTERM)
+            real_unlink(self, missing_ok=missing_ok)
+
+        return unlink
+
+    def test_sigterm_during_a_restoring_step_is_raised_after_the_steps(self) -> None:
+        lake = FakeLake(0)
+        check = mock.Mock(return_value=(0, PLANTED_FAILURES))
+        with mock.patch.object(Path, "unlink", self.killing_unlink()):
+            outcome, restored, leftovers, handler = self.run_in_tree(lake, check)
+        self.assertIsInstance(outcome, SystemExit, f"run returned or raised {outcome!r}")
+        self.assertEqual(outcome.code, 128 + signal.SIGTERM, f"run raised {outcome!r}")
+        self.assertEqual(lake.calls[2:], [["build", "Tendrel"]], f"lake calls were {lake.calls}")
+        self.assert_restored(restored, leftovers, handler)
+
+    def test_failed_restoring_build_is_a_note_on_the_deferred_sigterm_exit(self) -> None:
+        lake = FakeLake(0, {2: 1})
+        check = mock.Mock(return_value=(0, PLANTED_FAILURES))
+        with mock.patch.object(Path, "unlink", self.killing_unlink()):
+            outcome, restored, leftovers, handler = self.run_in_tree(lake, check)
+        self.assertIsInstance(outcome, SystemExit, f"run returned or raised {outcome!r}")
+        notes = getattr(outcome, "__notes__", [])
+        expected = ["while restoring the tree: lake build (after restoring) failed (1):\nouterr"]
+        self.assertEqual(notes, expected, f"notes on {outcome!r}: expected {expected}, observed {notes}")
+        self.assert_restored(restored, leftovers, handler)
+
+    def test_failed_restoring_build_is_a_note_on_the_raised_exception(self) -> None:
+        lake = FakeLake(0, {2: 1})
+        check = mock.Mock(side_effect=RuntimeError("probe broke"))
+        outcome, restored, leftovers, handler = self.run_in_tree(lake, check)
+        self.assertIsInstance(outcome, RuntimeError, f"run returned or raised {outcome!r}")
+        notes = getattr(outcome, "__notes__", [])
+        expected = ["while restoring the tree: lake build (after restoring) failed (1):\nouterr"]
+        self.assertEqual(notes, expected, f"notes on {outcome!r}: expected {expected}, observed {notes}")
+        self.assert_restored(restored, leftovers, handler)
+
+    def test_root_file_is_written_through_replace_text(self) -> None:
+        writes: list[tuple[str, str]] = []
+        real = ps.replace_text
+
+        def recording(path: Path, text: str) -> None:
+            writes.append((path.name, text))
+            real(path, text)
+
+        with mock.patch.object(ps, "replace_text", recording):
+            outcome, restored, leftovers, handler = self.run_in_tree(FakeLake(0), mock.Mock(return_value=(0, PLANTED_FAILURES)))
+        expected = [("Tendrel.lean", ROOT_SOURCE + ps.IMPORT), ("Tendrel.lean", ROOT_SOURCE)]
+        self.assertEqual(writes, expected, f"replace_text calls: expected {expected}, observed {writes}")
+        self.assertEqual(outcome, [], f"run returned or raised {outcome!r}")
         self.assert_restored(restored, leftovers, handler)
 
     def test_failed_restoring_step_does_not_skip_the_later_steps(self) -> None:

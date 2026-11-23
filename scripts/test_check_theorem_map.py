@@ -220,6 +220,61 @@ class CheckTheoremMap(unittest.TestCase):
         failures = self.run_case(lean=LEAN_FILE, row=ROW, test="#[ignore]\nfn other() {}\n" + TEST_FILE)
         self.assertEqual(failures, [], f"`#[ignore]` on the fn before the tag: expected [], observed {failures}")
 
+    def blocked(self, test: str) -> list[str]:
+        failures = self.run_case(lean=LEAN_FILE, row=ROW, test=test)
+        marker = "sits on a test that does not run or does not assert: "
+        got = [f.partition(marker)[2] for f in failures if marker in f]
+        others = [f for f in failures if marker not in f]
+        unplaced = ["THEOREM_MAP.md:5: carries 0 tags"] if got else []
+        self.assertEqual(
+            [f"{f.split(': ', 1)[0]}: carries 0 tags" if "carries 0" in f else f for f in others],
+            unplaced,
+            f"{test!r}: failures other than the blocked tag and its unplaced row: {failures}",
+        )
+        return got
+
+    def test_blocking_attr_above_a_block_comment_line_is_reported(self) -> None:
+        for above in ("#[ignore]\n/* note */\n", "#[ignore]\n/* a\n   b */\n", "#[ignore] /* a\n   b */\n"):
+            with self.subTest(above=above):
+                got = self.blocked(above + TEST_FILE)
+                self.assertEqual(got, ["`#[ignore]`"], f"{above!r} above the tag: expected [`#[ignore]`], observed {got}")
+
+    def test_multi_line_blocking_attr_above_the_tag_is_reported(self) -> None:
+        for above, expected in (
+            ('#[ignore =\n    "slow"]\n', '`#[ignore = "slow"]`'),
+            ('#[ignore]\n#[allow(\n    unused\n)]\n', "`#[ignore]`"),
+            ('#[should_panic(\n    expected = "x"\n)]\n// note\n', '`#[should_panic( expected = "x" )]`'),
+        ):
+            with self.subTest(above=above):
+                got = self.blocked(above + TEST_FILE)
+                self.assertEqual(got, [expected], f"{above!r} above the tag: expected {[expected]}, observed {got}")
+
+    def test_second_attr_of_a_line_above_the_tag_is_reported(self) -> None:
+        for above in ("#[allow(unused)] #[ignore]\n", "#[allow(unused)]#[ignore] // note\n"):
+            with self.subTest(above=above):
+                got = self.blocked(above + TEST_FILE)
+                self.assertEqual(got, ["`#[ignore]`"], f"{above!r} above the tag: expected [`#[ignore]`], observed {got}")
+
+    def test_second_attr_of_a_line_below_the_test_attr_is_reported(self) -> None:
+        for between in ("#[allow(unused)] #[ignore]\n", "#[allow(unused)] #[should_panic] // note\n"):
+            with self.subTest(between=between):
+                got = self.blocked(TAG + "#[test]\n" + between + "fn unique_as() {}\n")
+                expected = [f"`{between.split()[1]}`"]
+                self.assertEqual(got, expected, f"{between!r} below #[test]: expected {expected}, observed {got}")
+
+    def test_blocking_attr_text_that_is_not_an_attribute_passes(self) -> None:
+        for above in ("/* #[ignore] */\n", '#[doc = "#[ignore]"]\n', "// #[ignore]\n", "#[ignore]\nfn other() {}\n/* note */\n"):
+            with self.subTest(above=above):
+                got = self.blocked(above + TEST_FILE)
+                self.assertEqual(got, [], f"{above!r} above the tag: expected [], observed {got}")
+
+    def test_c_string_literal_is_a_literal(self) -> None:
+        for literal in ('c"a/"', 'cr"a/"'):
+            with self.subTest(literal=literal):
+                test = f"fn h() {{ let p = {literal}; }}\n" + TEST_FILE + '// "\n'
+                failures = self.run_case(lean=LEAN_FILE, row=ROW, test=test)
+                self.assertEqual(failures, [], f"{literal} before the tag: expected [], observed {failures}")
+
     def test_tag_inside_a_block_comment_or_a_string_is_not_a_tag(self) -> None:
         for test in (
             "/*\n" + TEST_FILE + "*/\n",
@@ -362,6 +417,19 @@ class CheckTheoremMap(unittest.TestCase):
             ("namespace E\nsection F\ntheorem x : True := trivial\nend E.F\ntheorem y : True := trivial\n", ["E.x", "y"]),
             ("namespace A\nnamespace B\nnamespace C\nend B.C\ntheorem w : True := trivial\nend A\n", ["A.w"]),
             ("namespace A.B\ntheorem v : True := trivial\nend A.B\ntheorem z : True := trivial\n", ["A.B.v", "z"]),
+        ):
+            with self.subTest(lean=lean):
+                names = self.names_in(lean)
+                self.assertEqual(names, expected, f"{lean!r}: expected {expected}, observed {names}")
+
+    def test_dotted_namespace_is_one_scope_per_component(self) -> None:
+        for lean, expected in (
+            ("namespace A.B\nnamespace C\nend B.C\ntheorem w : True := trivial\nend A\n", ["A.w"]),
+            ("namespace C.D\nend D\ntheorem w : True := trivial\nend C\n", ["C.w"]),
+            (
+                "namespace A\nsection S.T\nend T\nend S\ntheorem w : True := trivial\nend A\ntheorem z : True := trivial\n",
+                ["A.w", "z"],
+            ),
         ):
             with self.subTest(lean=lean):
                 names = self.names_in(lean)

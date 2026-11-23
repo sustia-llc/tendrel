@@ -7,11 +7,11 @@ Scans every `*.lean` file under lean/ outside lean/.lake, after blanking line
 comments (`--`), nested block comments and docstrings (`/- … -/`), string
 literals (`"…"`, raw `r"…"` / `r#"…"#`; the `{…}` holes of a string that
 directly follows an identifier ending in `!`, such as `s!`, `m!` or `f!`, stay
-code) and char literals. Exit 0 when lean/ is a directory, no hit occurs and
-no file ends inside a block comment, a string literal, a `{…}` hole or a raw
-string literal, printing the number of files scanned; exit 1 otherwise,
-printing `path:line: <kind>` per hit and per file that ends inside one of
-those, with the line where it opens.
+code) and char literals. Exit 0 when lean/ is a directory that holds such a
+file, no hit occurs and no file ends inside a block comment, a string
+literal, a `{…}` hole or a raw string literal, printing the number of files
+scanned; exit 1 otherwise, printing `path:line: <kind>` per hit and per file
+that ends inside one of those, with the line where the innermost one opens.
 
 Usage: check_lean_source.py [REPO_ROOT]
 """
@@ -124,13 +124,13 @@ def blank_code(src: str) -> tuple[str, tuple[int, str] | None]:
             out.append(c)
             i += 1
     still_open: tuple[int, str] | None = None
-    if depth > 0:
+    if raw_start is not None:
+        still_open = (raw_start, "a raw string literal")
+    elif depth > 0:
         still_open = (comment_start, "a block comment")
     elif len(frames) > 1:
         kind, _, start = frames[-1]
         still_open = (start, "a string literal" if kind == "str" else "a `{…}` hole of an interpolated string")
-    elif raw_start is not None:
-        still_open = (raw_start, "a raw string literal")
     if still_open is not None:
         still_open = (src.count("\n", 0, still_open[0]) + 1, still_open[1])
     return "".join(out), still_open
@@ -146,9 +146,10 @@ def strip_code(src: str) -> str:
     return text
 
 
-def scan(text: str) -> list[tuple[int, str]]:
+def code_hits(code: str) -> list[tuple[int, str]]:
+    """The (line, kind) hits in `code`, a Lean source that `blank_code` blanked."""
     hits: list[tuple[int, str]] = []
-    for lineno, line in enumerate(strip_code(text).splitlines(), start=1):
+    for lineno, line in enumerate(code.splitlines(), start=1):
         for m in SORRY_RE.finditer(line):
             hits.append((lineno, m.group(1)))
         for _ in NATIVE_RE.finditer(line):
@@ -156,6 +157,12 @@ def scan(text: str) -> list[tuple[int, str]]:
         if AXIOM_RE.match(line):
             hits.append((lineno, "axiom declaration"))
     return hits
+
+
+def scan(text: str) -> list[tuple[int, str]]:
+    """The (line, kind) hits of the Lean source `text`. Raises `Unterminated` when `text` ends inside a block
+    comment, a string literal, a `{…}` hole or a raw string literal."""
+    return code_hits(strip_code(text))
 
 
 def lean_sources(lean: Path) -> list[Path]:
@@ -167,15 +174,22 @@ def lean_sources(lean: Path) -> list[Path]:
 
 
 def check(root: Path) -> list[str]:
+    """The failures of the repo at `root`: `lean/` is not a directory, or holds no `.lean` file outside `.lake`;
+    else, per file in line order, each hit of its blanked source and, when the file ends inside a block comment,
+    a string literal, a `{…}` hole or a raw string literal, that construct at the line where it opens."""
     lean = root / "lean"
     if not lean.is_dir():
         return [f"{lean}: not a directory"]
+    sources = lean_sources(lean)
+    if not sources:
+        return [f"{lean}: no `.lean` file outside `.lake`"]
     failures: list[str] = []
-    for path in lean_sources(lean):
-        try:
-            hits = scan(path.read_text(encoding="utf-8"))
-        except Unterminated as e:
-            hits = [(e.line, f"ends inside {e.what}")]
+    for path in sources:
+        code, still_open = blank_code(path.read_text(encoding="utf-8"))
+        hits = code_hits(code)
+        if still_open is not None:
+            hits.append((still_open[0], f"ends inside {still_open[1]}"))
+            hits.sort(key=lambda hit: hit[0])
         for lineno, kind in hits:
             failures.append(f"{path.relative_to(root)}:{lineno}: {kind}")
     return failures

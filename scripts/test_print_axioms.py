@@ -172,13 +172,13 @@ class MapRows(unittest.TestCase):
         self.assertEqual(pa.unresolved_rows(probe(), {"mathlib:Foo.bar": 3}), [])
 
     def test_mathlib_row_resolves_through_its_probe_row(self) -> None:
-        rows = {"Tendrel.a": 3, "mathlib:Foo.bar": 4, "mathlib:Foo.«odd name»": 5}
-        held = probe("MATHLIB\tFoo.bar\ttrue", "MATHLIB\tFoo.odd name\ttrue")
+        rows = {"Tendrel.a": 3, "mathlib:Foo.bar": 4, "mathlib:Foo.baz'": 5}
+        held = probe("MATHLIB\tFoo.bar\ttrue", "MATHLIB\tFoo.baz'\ttrue")
         self.assertEqual(pa.unresolved_mathlib_rows(held, rows), [], "both names held")
         cases = (
-            (probe("MATHLIB\tFoo.bar\tfalse", "MATHLIB\tFoo.odd name\ttrue"), 4, "mathlib:Foo.bar"),
-            (probe("MATHLIB\tFoo.odd name\ttrue"), 4, "mathlib:Foo.bar"),
-            (probe("MATHLIB\tFoo.bar\ttrue"), 5, "mathlib:Foo.«odd name»"),
+            (probe("MATHLIB\tFoo.bar\tfalse", "MATHLIB\tFoo.baz'\ttrue"), 4, "mathlib:Foo.bar"),
+            (probe("MATHLIB\tFoo.baz'\ttrue"), 4, "mathlib:Foo.bar"),
+            (probe("MATHLIB\tFoo.bar\ttrue"), 5, "mathlib:Foo.baz'"),
         )
         for result, line, lean_id in cases:
             with self.subTest(mathlib=result.mathlib):
@@ -189,10 +189,107 @@ class MapRows(unittest.TestCase):
     def test_mathlib_row_that_is_not_a_lean_name_fails(self) -> None:
         for lean_id in ("mathlib:", "mathlib:Foo bar", 'mathlib:Foo."x', "mathlib:Foo..bar", "mathlib:1.x"):
             with self.subTest(lean_id=lean_id):
-                self.assertEqual(pa.mathlib_names({lean_id: 3}), {}, f"{lean_id!r} has a name")
+                self.assertEqual(pa.mathlib_names({lean_id: 3}), ({}, {}), f"{lean_id!r} has a name or a failure")
                 failures = pa.unresolved_mathlib_rows(probe(), {lean_id: 3})
                 expected = [f"THEOREM_MAP.md:3: `{lean_id}`: the text after `mathlib:` is not a Lean name"]
                 self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_mathlib_row_with_a_guillemet_component_resolves_through_the_row_of_its_written_name(self) -> None:
+        for name in ("Foo.«a.b»", "Foo.«odd name»", "«Foo»", 'Foo.«a"b»', "Foo.«a\\b»"):
+            with self.subTest(name=name):
+                lean_id = f"mathlib:{name}"
+                rows = {"mathlib:Foo.bar": 6, lean_id: 7}
+                got = pa.mathlib_names(rows)
+                self.assertEqual(got, ({"mathlib:Foo.bar": "Foo.bar", lean_id: name}, {}), f"{name!r}: observed {got}")
+                held = probe("MATHLIB\tFoo.bar\ttrue", f"MATHLIB\t{name}\ttrue")
+                failures = pa.unresolved_mathlib_rows(held, rows)
+                self.assertEqual(failures, [], f"{name!r} held: expected [], observed {failures}")
+                flattened = name.replace("«", "").replace("»", "")
+                expected = [f"THEOREM_MAP.md:7: `{lean_id}` {NOT_IN_PROBE_ENV}"]
+                for label, row in (("not held", f"MATHLIB\t{name}\tfalse"), ("flattened", f"MATHLIB\t{flattened}\ttrue")):
+                    failures = pa.unresolved_mathlib_rows(probe("MATHLIB\tFoo.bar\ttrue", row), rows)
+                    self.assertEqual(failures, expected, f"{name!r} {label}: expected {expected}, observed {failures}")
+
+    def test_mathlib_row_with_a_tab_is_rejected(self) -> None:
+        held = probe("MATHLIB\tFoo.bar\ttrue")
+        for lean_id in ("mathlib:Foo.«a\tb»", "mathlib:Foo.a\tb"):
+            with self.subTest(lean_id=lean_id):
+                rows = {"mathlib:Foo.bar": 6, lean_id: 7}
+                expected = f"THEOREM_MAP.md:7: `{lean_id}`: print_axioms does not accept a tab in an id"
+                got = pa.mathlib_names(rows)
+                self.assertEqual(
+                    got, ({"mathlib:Foo.bar": "Foo.bar"}, {lean_id: expected}), f"{lean_id!r}: observed {got}"
+                )
+                failures = pa.unresolved_mathlib_rows(held, rows)
+                self.assertEqual(failures, [expected], f"{lean_id!r}: expected {[expected]}, observed {failures}")
+
+    def test_check_sends_a_guillemet_mathlib_id_to_the_probe_unchanged(self) -> None:
+        table = (
+            "| Lean id | Rust test | anchor |\n|---|---|---|\n"
+            "| mathlib:Foo.bar | — | — |\n"
+            "| mathlib:Foo.«a.b» | — | — |\n"
+            "| mathlib:Foo.«odd name» | — | — |\n"
+            "| mathlib:Foo.«g.one» | — | — |\n"
+        )
+        output = (
+            f"{ALLOWED_ROW}\nMODULE\tTendrel\nMATHLIB\tFoo.bar\ttrue\nMATHLIB\tFoo.«a.b»\ttrue\n"
+            "MATHLIB\tFoo.«odd name»\ttrue\nMATHLIB\tFoo.g.one\ttrue\nMATHLIB\tFoo.«g.one»\tfalse\n"
+        )
+        probes: list[str] = []
+
+        def fake_run_lake(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+            if args[0] == "env":
+                probes.append(Path(args[2]).read_text(encoding="utf-8"))
+            return subprocess.CompletedProcess(["lake", *args], 0, output if args[0] == "env" else "", "")
+
+        with mock.patch.object(pa, "run_lake", fake_run_lake), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean").mkdir()
+            (root / "lean" / "Tendrel.lean").write_text("", encoding="utf-8")
+            (root / "THEOREM_MAP.md").write_text(table, encoding="utf-8")
+            _, failures = pa.check(root)
+        sent = (
+            pa.PROBE
+            + '  for s in (["Foo.bar", "Foo.«a.b»", "Foo.«g.one»", "Foo.«odd name»"] : List String) do\n'
+            + '    IO.println s!"MATHLIB\\t{s}\\t{env.contains s.toName}"\n'
+        )
+        self.assertEqual(probes, [sent], f"expected {[sent]}, probes elaborated: {probes}")
+        expected = [f"THEOREM_MAP.md:6: `mathlib:Foo.«g.one»` {NOT_IN_PROBE_ENV}"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_check_keeps_a_mathlib_id_with_a_tab_out_of_the_probe(self) -> None:
+        table = "| Lean id | Rust test | anchor |\n|---|---|---|\n| mathlib:Foo.bar | — | — |\n| mathlib:Foo.«a\tb» | — | — |\n"
+        output = f"{ALLOWED_ROW}\nMODULE\tTendrel\nMATHLIB\tFoo.bar\ttrue\n"
+        probes: list[str] = []
+
+        def fake_run_lake(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+            if args[0] == "env":
+                probes.append(Path(args[2]).read_text(encoding="utf-8"))
+            return subprocess.CompletedProcess(["lake", *args], 0, output if args[0] == "env" else "", "")
+
+        with mock.patch.object(pa, "run_lake", fake_run_lake), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean").mkdir()
+            (root / "lean" / "Tendrel.lean").write_text("", encoding="utf-8")
+            (root / "THEOREM_MAP.md").write_text(table, encoding="utf-8")
+            _, failures = pa.check(root)
+        self.assertEqual(probes, [pa.probe_source(["Foo.bar"])], f"probes elaborated: {probes}")
+        expected = ["THEOREM_MAP.md:4: `mathlib:Foo.«a\tb»`: print_axioms does not accept a tab in an id"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_probe_source_keeps_guillemets_and_escapes_a_quote_and_a_backslash(self) -> None:
+        row = '    IO.println s!"MATHLIB\\t{s}\\t{env.contains s.toName}"\n'
+        cases = (
+            (
+                ["Foo.missing", "Foo.«a.b»", "Foo.«odd name»"],
+                '  for s in (["Foo.missing", "Foo.«a.b»", "Foo.«odd name»"] : List String) do\n',
+            ),
+            (['Foo.«a"b»', "Foo.«a\\b»"], '  for s in (["Foo.«a\\"b»", "Foo.«a\\\\b»"] : List String) do\n'),
+        )
+        for names, loop in cases:
+            with self.subTest(names=names):
+                tail = pa.probe_source(names).removeprefix(pa.PROBE)
+                self.assertEqual(tail, loop + row, f"expected {loop + row!r}, observed {tail!r}")
 
     def test_probe_source_prints_a_mathlib_row_per_name(self) -> None:
         source = pa.probe_source(["Foo.bar", 'odd"\\name'])
