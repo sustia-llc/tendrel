@@ -47,7 +47,8 @@ root that is neither under the root target/ nor under a folder whose name
 starts with `.`, a second copy of the repo in a folder of another name
 included, and it does not read `.gitignore`. That search and the read of a
 witness folder each fail on a folder that they cannot list and on a symlink
-to a folder, which they do not follow. A `.rs`
+to a folder below their start folder (the repo root, the witness folder),
+which they do not follow. A `.rs`
 file of that search, of a witness folder or of the module tree of a test
 target that cannot be read or is not
 UTF-8 is a failure, printed once. And when, for each member, its Cargo.toml exists,
