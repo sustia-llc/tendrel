@@ -14,4 +14,7 @@ Changes to the copied files:
 - the pin at Lean `v4.36.0`, Mathlib `v4.36.0` and Rust `1.100.0`;
 - library roots with no declaration;
 - changes to the audit of `lean/TendrelLint.lean`;
-- changes to each file under `scripts/`, to `lean.yml` and to `rust.yml`.
+- changes to each copied file under `scripts/` and to each workflow.
+
+`scripts/check_lake_log.py` and `scripts/test_check_lake_log.py` are not
+copied files.

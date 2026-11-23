@@ -25,6 +25,8 @@ this release proves no statement about the engine.
   `sorry` and `native_decide` constants.
 - `scripts/check_lean_source.py`: `sorry`, `admit` and `native_decide` terms
   and `axiom` declarations in the sources under `lean/`.
+- `scripts/check_lake_log.py`: `warning:` lines and the count of audit lines
+  in a `lake build` log.
 
 ## Requirements
 
@@ -44,6 +46,7 @@ python3 -I scripts/test_check_theorem_map.py
 python3 -I scripts/test_print_axioms.py
 python3 -I scripts/test_check_lean_source.py
 python3 -I scripts/test_probe_selftest.py
+python3 -I scripts/test_check_lake_log.py
 python3 -I scripts/check_lean_source.py
 python3 -I scripts/check_theorem_map.py
 # Lean (each lake command runs with lean/ as the working directory)
@@ -51,8 +54,7 @@ env -C lean lake exe cache get
 env -C lean lake build --no-build Mathlib
 rm -f lean/.lake/build/lib/lean/TendrelTest/Audit.trace
 env -C lean lake build > lean/.lake/lake-build.log 2>&1   # must exit 0
-rg -c 'warning:' lean/.lake/lake-build.log                 # must print nothing and exit 1
-rg -c 'tendrelTest audit: [0-9]+ files' lean/.lake/lake-build.log   # must print 1
+python3 -I scripts/check_lake_log.py lean/.lake/lake-build.log   # must exit 0
 python3 -I scripts/print_axioms.py
 python3 -I scripts/probe_selftest.py
 ```

@@ -13,7 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `lean/TendrelLint.lean`, `lean/TendrelTest.lean` and `lean/TendrelTest/`:
   the linter, the `#lint` file, the audit file and three plant modules.
 - `scripts/`: `check_lean_source.py`, `check_theorem_map.py`,
-  `print_axioms.py`, `probe_selftest.py` and a unit test file for each.
+  `print_axioms.py`, `probe_selftest.py`, `check_lake_log.py` and a unit
+  test file for each.
 - `.github/workflows/`: `lean.yml`, `rust.yml` and `theorem-map.yml`.
 - `THEOREM_MAP.md` with no row.
 - `rust-toolchain.toml` at channel `1.100.0`.

@@ -24,16 +24,18 @@ Run each command in its own shell call, with its output in a log file.
 - Bridge gate: `python3 -I scripts/test_check_theorem_map.py`,
   `python3 -I scripts/test_print_axioms.py`,
   `python3 -I scripts/test_check_lean_source.py`,
-  `python3 -I scripts/test_probe_selftest.py`, then
+  `python3 -I scripts/test_probe_selftest.py`,
+  `python3 -I scripts/test_check_lake_log.py`, then
   `python3 -I scripts/check_theorem_map.py`.
 - Lean gates, in order:
   1. `env -C lean lake exe cache get`, then
      `env -C lean lake build --no-build Mathlib`. If one of the two exits
      non-zero, stop. Do not start a cold build of Mathlib.
   2. `rm -f lean/.lake/build/lib/lean/TendrelTest/Audit.trace`, then
-     `env -C lean lake build`, which must exit 0. `rg -c 'warning:' <log>`
-     must print nothing and exit 1.
-     `rg -c 'tendrelTest audit: [0-9]+ files' <log>` must print `1`.
+     `env -C lean lake build > <log> 2>&1`, which must exit 0. Then
+     `python3 -I scripts/check_lake_log.py <log>` must exit 0. It fails on
+     a line with `warning:`, and when the log does not hold exactly one
+     line `tendrelTest audit: <n> files`.
   3. `python3 -I scripts/check_lean_source.py`.
   4. `python3 -I scripts/print_axioms.py`. It needs the build of step 2.
   5. `python3 -I scripts/probe_selftest.py`.
