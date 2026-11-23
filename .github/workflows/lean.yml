@@ -10,7 +10,7 @@ on:
       - "scripts/check_lean_source.py"
       - "scripts/check_lake_log.py"
       - "THEOREM_MAP.md"
-      - "tests/formalization_lean/**"
+      - "crates/*/tests/formalization_lean/**"
       - ".github/workflows/lean.yml"
   pull_request:
     paths:
@@ -21,7 +21,7 @@ on:
       - "scripts/check_lean_source.py"
       - "scripts/check_lake_log.py"
       - "THEOREM_MAP.md"
-      - "tests/formalization_lean/**"
+      - "crates/*/tests/formalization_lean/**"
       - ".github/workflows/lean.yml"
 concurrency:
   group: lean-${{ github.ref }}

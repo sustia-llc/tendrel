@@ -1,10 +1,11 @@
 # CLAUDE.md
 
-`tendrel` is a Rust crate (`src/lib.rs`) for a message-passing inference
-engine, beside a Lean 4 library under `lean/`. `THEOREM_MAP.md` pairs each
-Lean theorem of the library with a Rust witness test. At `v0.1.0` the Lean
-library holds no declaration, the crate exports no item, and
-`THEOREM_MAP.md` has no row.
+`tendrel` is a Cargo workspace for a message-passing inference engine,
+beside a Lean 4 library under `lean/`. The root `Cargo.toml` has no
+package. Its one member is `crates/core`, the package `tendrel-core`.
+`THEOREM_MAP.md` pairs each Lean theorem of the library with a Rust witness
+test. At `v0.1.1` the Lean library holds no declaration, `tendrel-core`
+exports no item, and `THEOREM_MAP.md` has no row.
 
 ## Build & Test
 
@@ -13,14 +14,20 @@ Run each command in its own shell call, with its output in a log file.
 - Rust gates:
   `cargo metadata --locked --format-version 1`,
   `cargo fmt --all --check`,
-  `cargo clippy --all-targets -- -D warnings`,
-  `cargo clippy --all-targets --all-features -- -D warnings`,
+  `cargo clippy --all-targets -- -D warnings > <log1> 2>&1`,
+  `cargo clippy --all-targets --all-features -- -D warnings > <log2> 2>&1`,
+  `rg -n 'missing_lints_inheritance' <log1> <log2>` (must print nothing
+  and exit 1),
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`,
-  ``rg -n '^\s*(///|//!).*`{3}' src/`` (must print nothing and exit 1),
+  ``rg -n --hidden --no-ignore '^\s*(///|//!).*`{3}' crates/`` (must print
+  nothing and exit 1),
   `cargo tree --duplicates --all-features` (must exit 0 and print nothing
   on stdout),
   `cargo nextest run --no-tests=warn` and
   `cargo nextest run --all-features --no-tests=warn`.
+- Wasm gate:
+  `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`
+  and `cargo check --locked --lib -p tendrel-core --target wasm32-wasip1`.
 - Bridge gate: `python3 -I scripts/test_check_theorem_map.py`,
   `python3 -I scripts/test_print_axioms.py`,
   `python3 -I scripts/test_check_lean_source.py`,
@@ -43,7 +50,8 @@ Run each command in its own shell call, with its output in a log file.
   `lean/lakefile.lean` requires Mathlib at `v4.36.0`.
   `lean/lake-manifest.json` holds the Mathlib rev
   `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`.
-- Rust toolchain: `rust-toolchain.toml`, channel `1.100.0`.
+- Rust toolchain: `rust-toolchain.toml`, channel `1.100.0`, with the
+  targets `wasm32-unknown-unknown` and `wasm32-wasip1`.
 
 ## What each Lean gate inspects
 
@@ -61,16 +69,24 @@ Run each command in its own shell call, with its output in a log file.
 1. Write the Lean statement and proof under `lean/Tendrel/`, and import the
    file from `lean/Tendrel.lean`.
 2. Add a `THEOREM_MAP.md` row: the fully qualified Lean id, then
-   `tests/formalization_lean/<file>.rs::<fn>`, then the anchor.
-3. Write the Rust test with `/// THEOREM_MAP: <id>` on the line above
-   `#[test]`.
+   `crates/<dir>/tests/formalization_lean/<file>.rs::<fn>`, then the
+   anchor. `crates/<dir>` is a member of the workspace.
+3. Write the Rust test in that file, with `/// THEOREM_MAP: <id>` on the
+   line above `#[test]`.
 4. Falsify the witness: change the engine, see the test fail, restore.
 5. Run the bridge gate and the Lean gates.
 
 ## Conventions
 
 - Library code returns a `thiserror` error type. `anyhow` is for examples and
-  tests. `src/` has no `unwrap()`.
+  tests. `[workspace.lints.clippy]` denies `unwrap_used` in each target.
+  With `clippy.toml`, clippy accepts `unwrap()` in a `#[test]` fn and in a
+  `#[cfg(test)]` module. It rejects `unwrap()` in a helper fn of an
+  integration test and in an example.
+- Each package has `[lints] workspace = true`
+  (`scripts/check_theorem_map.py`).
+- Each external dependency has one entry in `[workspace.dependencies]`. A
+  member takes it with `workspace = true`.
 - Docstrings hold no code block (`[lib] doctest = false`).
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run
