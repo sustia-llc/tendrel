@@ -4,6 +4,7 @@ Released under the MIT license as described in the file LICENSE.
 -/
 import TendrelLint
 import TendrelTest
+import TendrelTest.Instances
 import TendrelTest.Lint
 import TendrelTest.Plant.Axiom
 import TendrelTest.Plant.ModuleTheorem

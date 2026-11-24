@@ -4,6 +4,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-24
+
+### Added
+
+- `lean/Tendrel/FactorGraph.lean`: `FactorGraph`, `FactorGraph.marginal`,
+  `FactorGraph.eliminate` and the theorem `FactorGraph.marginal_eliminate`.
+- `lean/Tendrel/Fixtures.lean`: the graphs `pair` and `chain`, three scope
+  equivalences and six theorems on `chain`.
+- `lean/Tendrel/SumProduct.lean`: `FactorGraph.Messages`, `FactorGraph.step`,
+  `FactorGraph.iterate`, three theorems on `step` and three on `iterate`.
+- `lean/TendrelTest/Instances.lean`: one `example` for each of the six
+  instances of the library.
+- `tendrel-rules`: `variable_to_factor` and `factor_to_variable`.
+- `crates/rules/tests/messages.rs` and the witness folder
+  `crates/rules/tests/formalization_lean/`.
+- `THEOREM_MAP.md`: 8 rows.
+
+### Changed
+
+- `RulesError` gains the variants `UnknownFactor`, `NotInScope`,
+  `InputCount` and `MessageLength`. The text of `Allocation` names "a
+  result" in place of "a marginal".
+- `lean/Tendrel.lean` imports the three modules of `lean/Tendrel/`.
+
 ## [0.2.0] - 2026-11-24
 
 ### Added

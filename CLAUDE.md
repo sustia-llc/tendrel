@@ -5,8 +5,8 @@ beside a Lean 4 library under `lean/`. The root `Cargo.toml` has no
 package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/graph` (`tendrel-graph`) and `crates/rules` (`tendrel-rules`).
 `THEOREM_MAP.md` pairs each Lean theorem of the library with a Rust witness
-test. At `v0.2.0` the Lean library holds no declaration, and
-`THEOREM_MAP.md` has no row.
+test. At `v0.3.0` the Lean library holds 13 theorems, and
+`THEOREM_MAP.md` has 8 rows.
 
 ## Build & Test
 

@@ -4,12 +4,16 @@ A message-passing inference engine in Rust, beside a Lean 4 library over
 Mathlib under `lean/`. `THEOREM_MAP.md` pairs each Lean theorem of the
 library with a Rust witness test.
 
-## State at `v0.2.0`
+## State at `v0.3.0`
 
-This release holds a semiring trait with an exact rational carrier, a
-factor graph with a tree test, and a brute-force marginal. The Lean library
-`Tendrel` holds no declaration. `THEOREM_MAP.md` has no row, so this
-release proves no statement about the engine.
+This release holds a semiring trait with an exact rational carrier and a
+factor graph with a tree test. It also holds a brute-force marginal and two
+synchronous sum-product rules. The Lean library `Tendrel` holds 13 theorems. They are
+about a factor graph, its marginal, the elimination of a variable and the
+messages after `n` rounds. `THEOREM_MAP.md` has 8 rows. Each row pairs one
+theorem with a Rust test that calls the rules at worked values. Five
+theorems are scope facts of a Lean fixture, with an opt-out line and no
+row.
 
 ## Layout
 
@@ -18,8 +22,11 @@ release proves no statement about the engine.
   the carrier `Exact`.
 - `crates/graph`: the package `tendrel-graph`, with `FactorGraph` and its
   tree test `is_tree`.
-- `crates/rules`: the package `tendrel-rules`, with `brute_force_marginal`.
-- `lean/`: the Lake project. `lean/Tendrel.lean` is the library root.
+- `crates/rules`: the package `tendrel-rules`, with `brute_force_marginal`,
+  `variable_to_factor` and `factor_to_variable`.
+- `lean/`: the Lake project. `lean/Tendrel.lean` is the library root, and
+  `lean/Tendrel/` holds the modules `FactorGraph`, `Fixtures` and
+  `SumProduct`.
   `lean/TendrelLint.lean` is a build-time linter for the test library
   `lean/TendrelTest/`.
 - `THEOREM_MAP.md`: Lean theorem, Rust test, anchor.
