@@ -1,4 +1,4 @@
-//! The brute-force marginal on an unknown variable, a variable with the cardinality 0, a result that cannot be reserved, a graph with no factor, and a factor with an empty scope.
+//! The brute-force marginal on an unknown variable, a variable with the cardinality 0, an assignment count that overflows, a result that cannot be reserved, a graph with no factor, a factor with an empty scope, and two inputs that pin the order of the checks.
 
 use std::collections::TryReserveError;
 

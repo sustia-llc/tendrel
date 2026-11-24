@@ -1,4 +1,4 @@
-//! The four inputs that `FactorGraph::new` rejects, one for each variant of `GraphError`.
+//! Inputs that `FactorGraph::new` rejects: one for each variant of `GraphError`, and four that each hold two defects and pin the order of the checks.
 
 use tendrel_graph::{FactorGraph, GraphError};
 

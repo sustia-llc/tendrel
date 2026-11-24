@@ -19,13 +19,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Cargo.toml`: the table `[workspace.dependencies]`, with one entry for
   each dependency and for each member that another member takes.
 - `.github/workflows/rust.yml`: a step that fails when a clippy log holds
-  `unused dependency`. cargo prints that text for an unused entry of a
-  `[dependencies]` table.
+  `unused dependency`.
+- `THIRD-PARTY.md`: a row for `crates/core/src/lib.rs`.
 
 ### Changed
 
 - The two `cargo nextest run` gates carry no `--no-tests=warn` flag.
-- `THIRD-PARTY.md`: a row for `crates/core/src/lib.rs`.
 
 ## [0.1.1] - 2026-11-23
 
