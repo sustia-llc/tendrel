@@ -9,10 +9,12 @@ library with a Rust witness test. A theorem with no row has the line
 
 This release holds a semiring trait with an exact rational carrier and a
 factor graph with a tree test. It also holds a brute-force marginal and two
-synchronous sum-product rules. The Lean library `Tendrel` holds 13 theorems. One is
-about the elimination of a variable that is in the scope of one factor.
-Twelve are about the two graphs `pair` and `chain`: scope facts, one round
-of messages, and the messages after one round and after three rounds.
+synchronous sum-product rules. The Lean library `Tendrel` holds 13 theorems. Two are
+about the elimination of a variable. One is an equality for a variable in
+the scope of one factor, and one is a countermodel on the graph `chain`.
+Eleven are about the graphs `pair` and `chain`. Five of them are scope
+facts, and three are about one round of messages. Three are about the
+messages after one round and after three rounds.
 `THEOREM_MAP.md` has 8 rows. Each row pairs one
 theorem with a Rust test that calls the rules at worked values. Five
 theorems are scope facts of a Lean fixture, with an opt-out line and no

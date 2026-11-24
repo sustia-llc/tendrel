@@ -434,6 +434,12 @@ fn edge_message_from_an_empty_table() -> anyhow::Result<()> {
 }
 
 #[test]
+#[should_panic(expected = "dropped with no finish")]
+fn report_dropped_with_no_finish_panics() {
+    drop(Report::default());
+}
+
+#[test]
 fn rules_error_texts() -> anyhow::Result<()> {
     let cases = [
         (

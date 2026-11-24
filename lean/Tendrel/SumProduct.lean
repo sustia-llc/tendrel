@@ -17,7 +17,7 @@ from the unit messages.
 
 @[expose] public section
 
-universe u v w x
+universe u v w
 
 namespace Tendrel
 

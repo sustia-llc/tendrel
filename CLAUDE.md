@@ -64,7 +64,8 @@ Run each command in its own shell call, with its output in a log file.
 - `lean/TendrelTest/Lint.lean` runs `#lint in Tendrel`.
 - `lean/TendrelTest/Audit.lean` runs `#tendrel_test_audit`.
 - `lean/TendrelTest/Instances.lean` holds one `example` for each instance
-  of the library. `TendrelLint` and the audit read it.
+  of the library. It imports `TendrelLint`, so Check A and Check B run on
+  it. `lean/TendrelTest/Audit.lean` imports it.
 - `lean/TendrelTest/Plant/` holds three plant modules. Each one holds a
   linter error under `#guard_msgs`.
 - The module docstring of each script under `scripts/` states its exit rule.

@@ -1,7 +1,7 @@
 //! The witnesses of the two elimination rows: the star with variable 0 eliminated, and the indicator chain with variable 1 eliminated.
 
 use tendrel_core::Exact;
-use tendrel_graph::FactorGraph;
+use tendrel_graph::{FactorGraph, GraphError};
 use tendrel_rules::{brute_force_marginal, factor_to_variable};
 
 use crate::common::{Report, fac, q, star, var};
@@ -28,20 +28,20 @@ fn marginal_eliminate_on_the_star() -> anyhow::Result<()> {
         vec![q(13493, 90), q(60353, 120)],
     ];
     let table0 = factor_to_variable(&g, f0, v1, &[&unit2]);
-    let eliminated = match &table0 {
-        Ok(table0) => {
-            let graph: FactorGraph<Exact> = FactorGraph::new(
-                vec![2, 3, 2],
-                vec![
-                    (vec![0], table0.clone()),
-                    (vec![1, 0], table1),
-                    (vec![0, 2], table2),
-                ],
-            )?;
-            let variables = [var(&graph, 0)?, var(&graph, 1)?, var(&graph, 2)?];
-            Some((graph, variables))
-        }
+    let built: Option<Result<FactorGraph<Exact>, GraphError>> = match &table0 {
+        Ok(table0) => Some(FactorGraph::new(
+            vec![2, 3, 2],
+            vec![
+                (vec![0], table0.clone()),
+                (vec![1, 0], table1),
+                (vec![0, 2], table2),
+            ],
+        )),
         Err(_) => None,
+    };
+    let eliminated = match &built {
+        Some(Ok(graph)) => Some((graph, [var(graph, 0)?, var(graph, 1)?, var(graph, 2)?])),
+        _ => None,
     };
     let mut report = Report::default();
     report.value(
@@ -49,6 +49,9 @@ fn marginal_eliminate_on_the_star() -> anyhow::Result<()> {
         &table0,
         &[q(3, 1), q(7, 1)],
     );
+    if let Some(built) = &built {
+        report.built("the eliminated star", built);
+    }
     if let Some((eliminated, variables)) = &eliminated {
         for (variable, expected) in expected.iter().enumerate() {
             let observed = brute_force_marginal(eliminated, variables[variable]);
@@ -88,15 +91,15 @@ fn eliminate_of_a_variable_in_two_scopes() -> anyhow::Result<()> {
     let unit2 = [q(1, 1), q(1, 1)];
     let table0 = factor_to_variable(&g, f0, v0, &[&unit2]);
     let table1 = factor_to_variable(&g, f1, v2, &[&unit2]);
-    let eliminated = match (&table0, &table1) {
-        (Ok(table0), Ok(table1)) => {
-            let graph: FactorGraph<Exact> = FactorGraph::new(
-                vec![2, 2],
-                vec![(vec![0], table0.clone()), (vec![1], table1.clone())],
-            )?;
-            let variable = var(&graph, 0)?;
-            Some((graph, variable))
-        }
+    let built: Option<Result<FactorGraph<Exact>, GraphError>> = match (&table0, &table1) {
+        (Ok(table0), Ok(table1)) => Some(FactorGraph::new(
+            vec![2, 2],
+            vec![(vec![0], table0.clone()), (vec![1], table1.clone())],
+        )),
+        _ => None,
+    };
+    let eliminated = match &built {
+        Some(Ok(graph)) => Some((graph, var(graph, 0)?)),
         _ => None,
     };
     let mut report = Report::default();
@@ -110,6 +113,9 @@ fn eliminate_of_a_variable_in_two_scopes() -> anyhow::Result<()> {
         &table1,
         &[q(1, 1), q(1, 1)],
     );
+    if let Some(built) = &built {
+        report.built("the eliminated indicator chain", built);
+    }
     if let Some((eliminated, variable)) = &eliminated {
         report.value(
             "eliminated indicator chain, variable 0",

@@ -1,7 +1,7 @@
 //! The helpers that the test targets `messages` and `formalization_lean` share: `Exact` values, the identifiers of a fixture graph, the star, and the report that collects the mismatches of one test.
 
 use tendrel_core::Exact;
-use tendrel_graph::{FactorGraph, FactorId, VarId};
+use tendrel_graph::{FactorGraph, FactorId, GraphError, VarId};
 use tendrel_rules::RulesError;
 
 pub fn q(numer: i64, denom: i64) -> Exact {
@@ -59,6 +59,17 @@ impl Report {
                 "{what}: observed {}, expected Err({expected:?})",
                 show_result(observed)
             ));
+        }
+    }
+
+    #[allow(
+        dead_code,
+        reason = "one of the two test targets that include this file calls no `built`"
+    )]
+    pub fn built<R>(&mut self, what: &str, observed: &Result<FactorGraph<R>, GraphError>) {
+        if let Err(error) = observed {
+            self.failures
+                .push(format!("{what}: observed Err({error:?}), expected Ok"));
         }
     }
 
