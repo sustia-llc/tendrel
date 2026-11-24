@@ -2,10 +2,11 @@
 
 `tendrel` is a Cargo workspace for a message-passing inference engine,
 beside a Lean 4 library under `lean/`. The root `Cargo.toml` has no
-package. Its one member is `crates/core`, the package `tendrel-core`.
+package. Its members are `crates/core` (the package `tendrel-core`),
+`crates/graph` (`tendrel-graph`) and `crates/rules` (`tendrel-rules`).
 `THEOREM_MAP.md` pairs each Lean theorem of the library with a Rust witness
-test. At `v0.1.1` the Lean library holds no declaration, `tendrel-core`
-exports no item, and `THEOREM_MAP.md` has no row.
+test. At `v0.2.0` the Lean library holds no declaration, and
+`THEOREM_MAP.md` has no row.
 
 ## Build & Test
 
@@ -18,13 +19,14 @@ Run each command in its own shell call, with its output in a log file.
   `cargo clippy --all-targets --all-features -- -D warnings > <log2> 2>&1`,
   `rg -n 'missing_lints_inheritance' <log1> <log2>` (must print nothing
   and exit 1),
+  `rg -n 'unused dependency' <log1> <log2>` (must print nothing and
+  exit 1),
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`,
   ``rg -n --hidden --no-ignore '^\s*(///|//!).*`{3}' crates/`` (must print
   nothing and exit 1),
   `cargo tree --duplicates --all-features` (must exit 0 and print nothing
   on stdout),
-  `cargo nextest run --no-tests=warn` and
-  `cargo nextest run --all-features --no-tests=warn`.
+  `cargo nextest run` and `cargo nextest run --all-features`.
 - Wasm gate:
   `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`
   and `cargo check --locked --lib -p tendrel-core --target wasm32-wasip1`.
@@ -85,8 +87,9 @@ Run each command in its own shell call, with its output in a log file.
   integration test and in an example.
 - Each package has `[lints] workspace = true`
   (`scripts/check_theorem_map.py`).
-- Each external dependency has one entry in `[workspace.dependencies]`. A
-  member takes it with `workspace = true`.
+- Each dependency that a member takes has one entry in
+  `[workspace.dependencies]`, also when it is another member. A member
+  takes it with `workspace = true`.
 - Docstrings hold no code block (`[lib] doctest = false`).
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run

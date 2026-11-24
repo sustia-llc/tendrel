@@ -42,6 +42,16 @@ jobs:
             echo "$matches"
             exit 1
           fi
+      - name: unused dependency guard
+        run: |
+          rc=0
+          matches=$(rg -n 'unused dependency' "$RUNNER_TEMP/clippy.log" "$RUNNER_TEMP/clippy-all-features.log") || rc=$?
+          [ "$rc" -le 1 ] || exit "$rc"
+          if [ -n "$matches" ]; then
+            echo "::error::cargo reports an unused dependency:"
+            echo "$matches"
+            exit 1
+          fi
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
       - name: docstring code-block guard
         run: |
@@ -61,8 +71,8 @@ jobs:
             echo "$dups"
             exit 1
           fi
-      - run: cargo nextest run --no-tests=warn
-      - run: cargo nextest run --all-features --no-tests=warn
+      - run: cargo nextest run
+      - run: cargo nextest run --all-features
   wasm-check:
     runs-on: ubuntu-latest
     steps:

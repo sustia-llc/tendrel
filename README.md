@@ -4,17 +4,21 @@ A message-passing inference engine in Rust, beside a Lean 4 library over
 Mathlib under `lean/`. `THEOREM_MAP.md` pairs each Lean theorem of the
 library with a Rust witness test.
 
-## State at `v0.1.1`
+## State at `v0.2.0`
 
-This release holds the engineering shell and the Cargo workspace. The Lean
-library `Tendrel` holds no declaration. The package `tendrel-core` exports
-no item. `THEOREM_MAP.md` has no row, so this release proves no statement
-about the engine.
+This release holds a semiring trait with an exact rational carrier, a
+factor graph with a tree test, and a brute-force marginal. The Lean library
+`Tendrel` holds no declaration. `THEOREM_MAP.md` has no row, so this
+release proves no statement about the engine.
 
 ## Layout
 
 - `Cargo.toml`: the workspace root, with no package.
-- `crates/core`: the package `tendrel-core`, the one member.
+- `crates/core`: the package `tendrel-core`, with the trait `Semiring` and
+  the carrier `Exact`.
+- `crates/graph`: the package `tendrel-graph`, with `FactorGraph` and its
+  tree test `is_tree`.
+- `crates/rules`: the package `tendrel-rules`, with `brute_force_marginal`.
 - `lean/`: the Lake project. `lean/Tendrel.lean` is the library root.
   `lean/TendrelLint.lean` is a build-time linter for the test library
   `lean/TendrelTest/`.
@@ -43,7 +47,7 @@ about the engine.
 # Rust
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
-cargo nextest run --no-tests=warn
+cargo nextest run
 cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
 cargo check --locked --lib -p tendrel-core --target wasm32-wasip1
 # scripts and bridge (no Lean needed)
