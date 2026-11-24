@@ -54,7 +54,7 @@ pub struct FactorGraph<R> {
 }
 
 impl<R> FactorGraph<R> {
-    /// Builds a graph from one cardinality for each variable and one pair of a scope and a table for each factor. The table size of a factor is 0 when a variable of its scope has the cardinality 0, and the product of the cardinalities of its scope in other cases, which is 1 for an empty scope. The checks run for each factor in order, and the first failure returns. For one factor the order is: each scope position in order, with `UnknownVariable` before `RepeatedVariable`; then `TableSizeOverflow`; then `TableLength`.
+    /// Builds a graph from one cardinality for each variable and one pair of a scope and a table for each factor. The table size of a factor is 0 when a variable of its scope has the cardinality 0, and the product of the cardinalities of its scope in other cases, which is 1 for an empty scope. The checks run for each factor in order, and the first failure returns. For one factor the order is: each scope position in order, where a position fails with `UnknownVariable` or with `RepeatedVariable`; then `TableSizeOverflow`; then `TableLength`.
     pub fn new(
         cardinalities: Vec<usize>,
         factors: Vec<(Vec<usize>, Vec<R>)>,

@@ -60,6 +60,23 @@ fn pair_marginals() -> anyhow::Result<()> {
 }
 
 #[test]
+fn reversed_scope_marginals() -> anyhow::Result<()> {
+    let table = vec![q(0, 1), q(1, 1), q(2, 1), q(3, 1), q(4, 1), q(5, 1)];
+    let graph = FactorGraph::new(vec![2, 3], vec![(vec![1, 0], table)])?;
+    check(
+        "scope [1, 0], variable 0",
+        &brute_force_marginal(&graph, var(&graph, 0)?)?,
+        &[q(6, 1), q(9, 1)],
+    );
+    check(
+        "scope [1, 0], variable 1",
+        &brute_force_marginal(&graph, var(&graph, 1)?)?,
+        &[q(1, 1), q(5, 1), q(9, 1)],
+    );
+    Ok(())
+}
+
+#[test]
 fn chain_marginals() -> anyhow::Result<()> {
     let graph = chain()?;
     let expected = [

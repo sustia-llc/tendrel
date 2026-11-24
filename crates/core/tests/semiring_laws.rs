@@ -27,18 +27,32 @@ fn semiring_laws_on_exact() {
     check("(1/2 + -2/3) + 5/7", &a.add(b).add(c), &q(23, 42));
     check("(1/2 * -2/3) * 5/7", &a.mul(b).mul(c), &q(-5, 21));
 
-    check("add is associative", &a.add(b).add(c), &a.add(&b.add(c)));
-    check("mul is associative", &a.mul(b).mul(c), &a.mul(&b.mul(c)));
-    check(
-        "left distributive",
-        &a.mul(&b.add(c)),
-        &a.mul(b).add(&a.mul(c)),
-    );
-    check(
-        "right distributive",
-        &a.add(b).mul(c),
-        &a.mul(c).add(&b.mul(c)),
-    );
+    for x in &samples {
+        for y in &samples {
+            for z in &samples {
+                check(
+                    &format!("add is associative at {x}, {y}, {z}"),
+                    &x.add(y).add(z),
+                    &x.add(&y.add(z)),
+                );
+                check(
+                    &format!("mul is associative at {x}, {y}, {z}"),
+                    &x.mul(y).mul(z),
+                    &x.mul(&y.mul(z)),
+                );
+                check(
+                    &format!("left distributive at {x}, {y}, {z}"),
+                    &x.mul(&y.add(z)),
+                    &x.mul(y).add(&x.mul(z)),
+                );
+                check(
+                    &format!("right distributive at {x}, {y}, {z}"),
+                    &x.add(y).mul(z),
+                    &x.mul(z).add(&y.mul(z)),
+                );
+            }
+        }
+    }
 
     for x in &samples {
         for y in &samples {

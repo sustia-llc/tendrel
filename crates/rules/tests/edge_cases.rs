@@ -50,6 +50,23 @@ fn edge_unknown_variable() -> anyhow::Result<()> {
 }
 
 #[test]
+fn check_order_is_pinned() -> anyhow::Result<()> {
+    let three = no_factor(vec![1, 1, 1])?;
+    let observed = brute_force_marginal(&no_factor(vec![2, usize::MAX])?, var(&three, 2)?);
+    assert!(
+        observed == Err(RulesError::UnknownVariable { variable: 2 }),
+        "cardinalities [2, usize::MAX], variable 2: observed {observed:?}, expected Err(UnknownVariable {{ variable: 2 }})"
+    );
+    let graph = no_factor(vec![usize::MAX, 2])?;
+    let observed = brute_force_marginal(&graph, var(&graph, 0)?);
+    assert!(
+        observed == Err(RulesError::AssignmentCountOverflow),
+        "cardinalities [usize::MAX, 2], variable 0: observed {observed:?}, expected Err(AssignmentCountOverflow)"
+    );
+    Ok(())
+}
+
+#[test]
 fn assignment_count_is_zero_with_a_zero_cardinality() -> anyhow::Result<()> {
     let graph = no_factor(vec![2, usize::MAX, 0])?;
     let observed = brute_force_marginal(&graph, var(&graph, 0)?);

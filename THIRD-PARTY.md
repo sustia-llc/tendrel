@@ -7,6 +7,7 @@ declare. Their licenses travel with the packages (Mathlib: Apache-2.0).
 | item | from | license | where |
 |---|---|---|---|
 | the Lake project files, the lint, the test shell, the gate scripts and the workflows | `sustia-llc/peluang` at `v0.5.0` | MIT | `lean/lakefile.lean`, `lean/lean-toolchain`, `lean/lake-manifest.json`, `lean/Tendrel.lean`, `lean/TendrelLint.lean`, `lean/TendrelTest.lean`, `lean/TendrelTest/`, `scripts/`, `.github/workflows/`, `rust-toolchain.toml` |
+| the supertrait list of the trait `Semiring`, and the alias `Exact` | `sustia-llc/peluang` at `v0.5.1`, `src/prob.rs` | MIT | `crates/core/src/lib.rs` |
 
 Changes to the copied files:
 

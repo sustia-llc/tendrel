@@ -48,7 +48,7 @@ jobs:
           matches=$(rg -n 'unused dependency' "$RUNNER_TEMP/clippy.log" "$RUNNER_TEMP/clippy-all-features.log") || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           if [ -n "$matches" ]; then
-            echo "::error::a manifest entry that no code uses:"
+            echo "::error::an unused entry of a [dependencies] table:"
             echo "$matches"
             exit 1
           fi

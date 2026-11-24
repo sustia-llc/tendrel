@@ -87,8 +87,9 @@ Run each command in its own shell call, with its output in a log file.
   integration test and in an example.
 - Each package has `[lints] workspace = true`
   (`scripts/check_theorem_map.py`).
-- Each dependency, a workspace member included, has one entry in
-  `[workspace.dependencies]`. A member takes it with `workspace = true`.
+- Each dependency that a member takes has one entry in
+  `[workspace.dependencies]`, also when it is another member. A member
+  takes it with `workspace = true`.
 - Docstrings hold no code block (`[lib] doctest = false`).
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run

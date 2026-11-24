@@ -1,4 +1,4 @@
-//! The graph on a graph with no factor, a variable in no scope, a factor with an empty scope, a variable with the cardinality 0, and the table entry at an assignment.
+//! The tree test, the constructor, `entry` and the accessors on the fixtures of this file: a graph with no factor, a variable in no scope, a factor with an empty scope, a variable with the cardinality 0, a scope that is not ascending, and a chain.
 
 use tendrel_graph::{FactorGraph, FactorId, GraphError, VarId};
 
@@ -108,8 +108,9 @@ fn edge_entry_is_row_major_and_checked() -> anyhow::Result<()> {
         graph.entry(known, &[2, 0]).copied(),
         graph.entry(known, &[1]).copied(),
         graph.entry(unknown, &[0, 0]).copied(),
+        graph.entry(known, &[0, 3]).copied(),
     ];
-    let expected = [Some(3), Some(2), Some(5), None, None, None];
+    let expected = [Some(3), Some(2), Some(5), None, None, None, None];
     assert!(
         observed == expected,
         "cardinalities [2, 3]: observed {observed:?}, expected {expected:?}"
@@ -132,19 +133,56 @@ fn edge_entry_is_row_major_and_checked() -> anyhow::Result<()> {
 }
 
 #[test]
+fn edge_entry_follows_the_scope_order() -> anyhow::Result<()> {
+    let graph = FactorGraph::new(vec![2, 3], vec![(vec![1, 0], vec![0u8, 1, 2, 3, 4, 5])])?;
+    let known = factor(&graph, 0)?;
+    let observed = [
+        graph.entry(known, &[0, 0]).copied(),
+        graph.entry(known, &[1, 0]).copied(),
+        graph.entry(known, &[0, 1]).copied(),
+        graph.entry(known, &[1, 1]).copied(),
+        graph.entry(known, &[0, 2]).copied(),
+        graph.entry(known, &[1, 2]).copied(),
+    ];
+    let expected = [Some(0), Some(1), Some(2), Some(3), Some(4), Some(5)];
+    assert!(
+        observed == expected,
+        "scope [1, 0]: observed {observed:?}, expected {expected:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn edge_table_length_with_a_zero_cardinality() {
+    let observed: Built = FactorGraph::new(vec![0, 2], vec![(vec![0, 1], vec![1u8])]);
+    let expected = GraphError::TableLength {
+        factor: 0,
+        expected: 0,
+        found: 1,
+    };
+    assert!(
+        observed.as_ref().err() == Some(&expected),
+        "cardinalities [0, 2], table of 1 entry: observed {observed:?}, expected Err({expected:?})"
+    );
+}
+
+#[test]
 fn edge_accessors_on_the_chain() -> anyhow::Result<()> {
     let graph = FactorGraph::new(
-        vec![2, 2, 2],
+        vec![2, 3, 4],
         vec![
-            (vec![0, 1], vec![1u8, 2, 3, 4]),
-            (vec![1, 2], vec![5u8, 6, 7, 8]),
+            (vec![0, 1], vec![1u8, 2, 3, 4, 5, 6]),
+            (
+                vec![1, 2],
+                vec![7u8, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+            ),
         ],
     )?;
 
     let cardinalities = graph.cardinalities();
     assert!(
-        cardinalities == [2, 2, 2],
-        "cardinalities: observed {cardinalities:?}, expected [2, 2, 2]"
+        cardinalities == [2, 3, 4],
+        "cardinalities: observed {cardinalities:?}, expected [2, 3, 4]"
     );
     let factor_count = graph.factor_count();
     assert!(
@@ -171,7 +209,10 @@ fn edge_accessors_on_the_chain() -> anyhow::Result<()> {
         "scopes: observed {scopes:?}, expected {expected:?}"
     );
     let tables = [graph.table(first), graph.table(second)];
-    let expected: [Option<&[u8]>; 2] = [Some(&[1, 2, 3, 4]), Some(&[5, 6, 7, 8])];
+    let expected: [Option<&[u8]>; 2] = [
+        Some(&[1, 2, 3, 4, 5, 6]),
+        Some(&[7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]),
+    ];
     assert!(
         tables == expected,
         "tables: observed {tables:?}, expected {expected:?}"

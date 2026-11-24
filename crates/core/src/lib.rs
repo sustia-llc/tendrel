@@ -2,7 +2,7 @@
 
 use num_traits::{One, Zero};
 
-/// A commutative semiring, the type of a factor-table entry.
+/// A commutative semiring.
 pub trait Semiring: Clone + PartialEq + core::fmt::Debug + Send + Sync {
     /// The additive identity.
     fn zero() -> Self;
@@ -14,7 +14,7 @@ pub trait Semiring: Clone + PartialEq + core::fmt::Debug + Send + Sync {
     fn mul(&self, other: &Self) -> Self;
 }
 
-/// The exact carrier: a rational number, positive, zero or negative, with a numerator and a denominator of any size.
+/// The exact carrier: a rational number, positive, zero or negative.
 pub type Exact = num_rational::Ratio<num_bigint::BigInt>;
 
 impl Semiring for Exact {
