@@ -1,13 +1,22 @@
 [workspace]
 resolver = "3"
-members = ["crates/core"]
+members = ["crates/core", "crates/graph", "crates/rules"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 publish = false
 rust-version = "1.100.0"
+
+[workspace.dependencies]
+anyhow = "1.0.104"
+num-bigint = "0.4"
+num-rational = "0.4.2"
+num-traits = "0.2.19"
+tendrel-core = { path = "crates/core" }
+tendrel-graph = { path = "crates/graph" }
+thiserror = "2.0.21"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

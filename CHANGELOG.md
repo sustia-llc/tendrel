@@ -4,6 +4,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-24
+
+### Added
+
+- `tendrel-core`: the trait `Semiring` and the carrier `Exact`, an alias of
+  `num_rational::Ratio<num_bigint::BigInt>`.
+- `crates/graph`: the package `tendrel-graph`, with `FactorGraph`, `VarId`,
+  `FactorId`, `GraphError` and the tree test `FactorGraph::is_tree`.
+- `crates/rules`: the package `tendrel-rules`, with `brute_force_marginal`
+  and `RulesError`.
+- Integration tests under `crates/core/tests/`, `crates/graph/tests/` and
+  `crates/rules/tests/`.
+- `Cargo.toml`: the table `[workspace.dependencies]`, with one entry for
+  each dependency and for each member that another member takes.
+- `.github/workflows/rust.yml`: a step that fails when a clippy log holds
+  `unused dependency`.
+
+### Changed
+
+- The two `cargo nextest run` gates carry no `--no-tests=warn` flag.
+
 ## [0.1.1] - 2026-11-23
 
 ### Added
