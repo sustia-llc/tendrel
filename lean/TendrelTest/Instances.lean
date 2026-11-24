@@ -1,0 +1,44 @@
+/-
+Copyright (c) 2026-present all contributors.
+Released under the MIT license as described in the file LICENSE.
+-/
+import Tendrel
+import TendrelLint
+
+/-!
+# Instances
+
+One `example` for each instance of the `Tendrel` library: the `Fintype` and `DecidableEq`
+instances on the domains of `FactorGraph.eliminate`, of `pair` and of `chain`. Each one is
+found by instance search.
+-/
+
+universe u v w x
+
+open Tendrel
+
+example {V : Type u} {F : Type v} {R : Type w} (G : FactorGraph V F R) [DecidableEq V]
+    [AddCommMonoid R] (v : V) [∀ u, Fintype (G.dom u)] :
+    ∀ u, Fintype ((G.eliminate v).dom u) :=
+  inferInstance
+
+example {V : Type u} {F : Type v} {R : Type w} (G : FactorGraph V F R) [DecidableEq V]
+    [AddCommMonoid R] (v : V) [∀ u, Fintype (G.dom u)] [∀ u, DecidableEq (G.dom u)] :
+    ∀ u, DecidableEq ((G.eliminate v).dom u) :=
+  inferInstance
+
+example {R : Type w} {α β : Type x} (φ : α → β → R) [Fintype α] [Fintype β] :
+    ∀ b, Fintype ((pair φ).dom b) :=
+  inferInstance
+
+example {R : Type w} {α β : Type x} (φ : α → β → R) [DecidableEq α] [DecidableEq β] :
+    ∀ b, DecidableEq ((pair φ).dom b) :=
+  inferInstance
+
+example {R : Type w} {α β γ : Type x} (φ : α → β → R) (ψ : β → γ → R) [Fintype α] [Fintype β]
+    [Fintype γ] : ∀ i, Fintype ((chain φ ψ).dom i) :=
+  inferInstance
+
+example {R : Type w} {α β γ : Type x} (φ : α → β → R) (ψ : β → γ → R) [DecidableEq α]
+    [DecidableEq β] [DecidableEq γ] : ∀ i, DecidableEq ((chain φ ψ).dom i) :=
+  inferInstance

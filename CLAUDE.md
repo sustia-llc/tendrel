@@ -4,9 +4,10 @@
 beside a Lean 4 library under `lean/`. The root `Cargo.toml` has no
 package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/graph` (`tendrel-graph`) and `crates/rules` (`tendrel-rules`).
-`THEOREM_MAP.md` pairs each Lean theorem of the library with a Rust witness
-test. At `v0.2.0` the Lean library holds no declaration, and
-`THEOREM_MAP.md` has no row.
+`THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
+test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
+above it. At `v0.3.0` the Lean library holds 13 theorems, and
+`THEOREM_MAP.md` has 8 rows.
 
 ## Build & Test
 
@@ -62,6 +63,9 @@ Run each command in its own shell call, with its output in a log file.
   Check B, the plant list and the command `#tendrel_test_audit`.
 - `lean/TendrelTest/Lint.lean` runs `#lint in Tendrel`.
 - `lean/TendrelTest/Audit.lean` runs `#tendrel_test_audit`.
+- `lean/TendrelTest/Instances.lean` holds one `example` for each instance
+  of the library. It imports `TendrelLint`, so Check A and Check B run on
+  it. `lean/TendrelTest/Audit.lean` imports it.
 - `lean/TendrelTest/Plant/` holds three plant modules. Each one holds a
   linter error under `#guard_msgs`.
 - The module docstring of each script under `scripts/` states its exit rule.

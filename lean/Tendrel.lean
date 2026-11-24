@@ -5,9 +5,12 @@ Released under the MIT license as described in the file LICENSE.
 module
 
 public import Mathlib.Init
+public import Tendrel.FactorGraph
+public import Tendrel.Fixtures
+public import Tendrel.SumProduct
 
 /-!
 # Tendrel
 
-Root of the `Tendrel` library, with no declaration.
+Root of the `Tendrel` library.
 -/
