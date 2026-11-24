@@ -2,16 +2,18 @@
 
 use tendrel_rules::{factor_to_variable, variable_to_factor};
 
-use crate::fixtures::{Report, chain, fac, pair, q, var};
+use crate::common::{Report, fac, q, var};
+use crate::fixtures::{chain, pair};
 
 /// THEOREM_MAP: Tendrel.toVar_step_chain_zero_one
 #[test]
 fn factor_rule_on_chain_factor_zero() -> anyhow::Result<()> {
     let g = chain()?;
+    let (f0, v1) = (fac(&g, 0)?, var(&g, 1)?);
     let mut report = Report::default();
     report.value(
         "chain, f0→v1, [5, 1/3] from variable 0",
-        &factor_to_variable(&g, fac(&g, 0)?, var(&g, 1)?, &[&[q(5, 1), q(1, 3)]]),
+        &factor_to_variable(&g, f0, v1, &[&[q(5, 1), q(1, 3)]]),
         &[q(6, 1), q(34, 3)],
     );
     report.finish();
@@ -22,10 +24,11 @@ fn factor_rule_on_chain_factor_zero() -> anyhow::Result<()> {
 #[test]
 fn factor_rule_on_chain_factor_one() -> anyhow::Result<()> {
     let g = chain()?;
+    let (f1, v2) = (fac(&g, 1)?, var(&g, 2)?);
     let mut report = Report::default();
     report.value(
         "chain, f1→v2, [4, 6] from variable 1",
-        &factor_to_variable(&g, fac(&g, 1)?, var(&g, 2)?, &[&[q(4, 1), q(6, 1)]]),
+        &factor_to_variable(&g, f1, v2, &[&[q(4, 1), q(6, 1)]]),
         &[q(16, 5), q(46, 21)],
     );
     report.finish();
@@ -36,10 +39,11 @@ fn factor_rule_on_chain_factor_one() -> anyhow::Result<()> {
 #[test]
 fn variable_rule_on_chain_variable_one() -> anyhow::Result<()> {
     let g = chain()?;
+    let (v1, f1) = (var(&g, 1)?, fac(&g, 1)?);
     let mut report = Report::default();
     report.value(
         "chain, v1→f1, [4, 6] from factor 0",
-        &variable_to_factor(&g, var(&g, 1)?, fac(&g, 1)?, &[&[q(4, 1), q(6, 1)]]),
+        &variable_to_factor(&g, v1, f1, &[&[q(4, 1), q(6, 1)]]),
         &[q(4, 1), q(6, 1)],
     );
     report.finish();
@@ -72,10 +76,11 @@ fn one_round_on_the_pair() -> anyhow::Result<()> {
 #[test]
 fn one_round_on_the_chain() -> anyhow::Result<()> {
     let g = chain()?;
+    let (f1, v2) = (fac(&g, 1)?, var(&g, 2)?);
     let mut report = Report::default();
     report.value(
         "chain, f1→v2, the unit message from variable 1",
-        &factor_to_variable(&g, fac(&g, 1)?, var(&g, 2)?, &[&[q(1, 1), q(1, 1)]]),
+        &factor_to_variable(&g, f1, v2, &[&[q(1, 1), q(1, 1)]]),
         &[q(7, 10), q(10, 21)],
     );
     report.finish();

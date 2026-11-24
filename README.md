@@ -1,16 +1,19 @@
 # tendrel
 
 A message-passing inference engine in Rust, beside a Lean 4 library over
-Mathlib under `lean/`. `THEOREM_MAP.md` pairs each Lean theorem of the
-library with a Rust witness test.
+Mathlib under `lean/`. `THEOREM_MAP.md` pairs a Lean theorem of the
+library with a Rust witness test. A theorem with no row has the line
+`-- WITNESS: none (<reason>)` above it.
 
 ## State at `v0.3.0`
 
 This release holds a semiring trait with an exact rational carrier and a
 factor graph with a tree test. It also holds a brute-force marginal and two
-synchronous sum-product rules. The Lean library `Tendrel` holds 13 theorems. They are
-about a factor graph, its marginal, the elimination of a variable and the
-messages after `n` rounds. `THEOREM_MAP.md` has 8 rows. Each row pairs one
+synchronous sum-product rules. The Lean library `Tendrel` holds 13 theorems. One is
+about the elimination of a variable that is in the scope of one factor.
+Twelve are about the two graphs `pair` and `chain`: scope facts, one round
+of messages, and the messages after one round and after three rounds.
+`THEOREM_MAP.md` has 8 rows. Each row pairs one
 theorem with a Rust test that calls the rules at worked values. Five
 theorems are scope facts of a Lean fixture, with an opt-out line and no
 row.

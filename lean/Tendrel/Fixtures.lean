@@ -5,15 +5,16 @@ Released under the MIT license as described in the file LICENSE.
 module
 
 public import Mathlib.Tactic.FinCases
-public import Tendrel.FactorGraph
+public import Tendrel.SumProduct
 
 /-!
-# Two factor graphs: one factor on two variables, and two factors on three variables
+# Messages on the graph of one factor and on the graph of two factors
 
-`pair φ` is the graph of one factor on the variables of `Bool`. `chain φ ψ` is the graph of two
-factors on the variables of `Fin 3`. `pairScopeEquiv`, `chainScopeZeroEquiv` and
-`chainScopeOneEquiv` send an assignment of the scope of a factor of these graphs to a pair of
-values.
+`pair φ` is the graph of one factor on the variables of `Bool`. `pairScopeEquiv`,
+`chainScopeZeroEquiv` and `chainScopeOneEquiv` send an assignment of the scope of a factor of
+`pair φ` or of `chain φ ψ` to a pair of values. The theorems of the section `Rules` give
+messages of `FactorGraph.step` and of `FactorGraph.iterate` on `pair φ` and on `chain φ ψ`,
+over a commutative semiring and finite domains with decidable equality.
 -/
 
 @[expose] public section
@@ -40,49 +41,12 @@ instance (φ : α → β → R) [DecidableEq α] [DecidableEq β] : ∀ b, Decid
   | false => ‹DecidableEq α›
   | true => ‹DecidableEq β›
 
-/-- The graph of the factors `φ` and `ψ` on three variables with the domains `α`, `β`
-and `γ`. -/
-def chain (φ : α → β → R) (ψ : β → γ → R) : FactorGraph (Fin 3) (Fin 2) R where
-  dom
-    | 0 => α
-    | 1 => β
-    | 2 => γ
-  scope
-    | 0 => {0, 1}
-    | 1 => {1, 2}
-  factor
-    | 0 => fun a => φ (a ⟨0, by decide⟩) (a ⟨1, by decide⟩)
-    | 1 => fun a => ψ (a ⟨1, by decide⟩) (a ⟨2, by decide⟩)
-
-instance (φ : α → β → R) (ψ : β → γ → R) [Fintype α] [Fintype β] [Fintype γ] :
-    ∀ i, Fintype ((chain φ ψ).dom i)
-  | 0 => ‹Fintype α›
-  | 1 => ‹Fintype β›
-  | 2 => ‹Fintype γ›
-
-instance (φ : α → β → R) (ψ : β → γ → R) [DecidableEq α] [DecidableEq β] [DecidableEq γ] :
-    ∀ i, DecidableEq ((chain φ ψ).dom i)
-  | 0 => ‹DecidableEq α›
-  | 1 => ‹DecidableEq β›
-  | 2 => ‹DecidableEq γ›
-
 -- WITNESS: none (a scope fact of a Lean fixture)
 /-- In `chain φ ψ`, the variable `0` is in the scope of the factor `0` and of no other
 factor. -/
 theorem chain_scope_zero (φ : α → β → R) (ψ : β → γ → R) (g : Fin 2) :
     (0 : Fin 3) ∈ (chain φ ψ).scope g ↔ g = 0 := by
   fin_cases g <;> simp [chain]
-
-/-- In a chain over `ℕ` with two indicator factors, the variable `1` is in two scopes,
-and the marginal of the eliminated graph at the variable `0` is not the marginal of the
-chain. -/
-theorem marginal_eliminate_chain_one_ne :
-    ((chain (fun a b : Bool => if a = b then (1 : ℕ) else 0)
-        (fun a b : Bool => if a = b then (1 : ℕ) else 0)).eliminate 1).marginal
-        ⟨0, by decide⟩ true ≠
-      (chain (fun a b : Bool => if a = b then (1 : ℕ) else 0)
-        (fun a b : Bool => if a = b then (1 : ℕ) else 0)).marginal 0 true := by
-  decide
 
 /-- An assignment of the scope of the factor of `pair φ` is a pair of values. -/
 def pairScopeEquiv (φ : α → β → R) :
@@ -151,5 +115,116 @@ def chainScopeOneEquiv (φ : α → β → R) (ψ : β → γ → R) :
     | 1, _ => rfl
     | 2, _ => rfl
   right_inv _ := rfl
+
+section Rules
+
+variable [CommSemiring R] [Fintype α] [DecidableEq α] [Fintype β] [DecidableEq β]
+  [Fintype γ] [DecidableEq γ]
+
+/-- In `pair φ`, the message from the factor to the variable `false` after one round. -/
+theorem toVar_iterate_one_pair_false (φ : α → β → R) (x : α) :
+    ((pair φ).iterate 1).toVar () ⟨false, Finset.mem_univ _⟩ x = ∑ y, φ x y := by
+  change ∑ a : ((u : (pair φ).scope ()) → (pair φ).dom u) with a ⟨false, Finset.mem_univ _⟩ = x,
+    φ (a ⟨false, Finset.mem_univ _⟩) (a ⟨true, Finset.mem_univ _⟩) *
+      ∏ _u : {u : (pair φ).scope () // u ≠ ⟨false, Finset.mem_univ _⟩}, (1 : R) = _
+  rw [Finset.sum_filter]
+  refine (Fintype.sum_equiv (pairScopeEquiv φ) _ (fun p => if p.1 = x then φ p.1 p.2 else 0)
+    fun a => ?_).trans ?_
+  · rw [Finset.prod_const_one, mul_one]
+    rfl
+  · simp [Fintype.sum_prod_type]
+
+/-- In `chain φ ψ`, one round gives the message from the factor `0` to the variable `1` as a
+sum over the values of the variable `0`. -/
+theorem toVar_step_chain_zero_one (φ : α → β → R) (ψ : β → γ → R)
+    (m : (chain φ ψ).Messages) (y : β) :
+    ((chain φ ψ).step m).toVar 0 ⟨1, one_mem_scope_chain_zero φ ψ⟩ y =
+      ∑ x, φ x y * m.toFactor 0 ⟨0, zero_mem_scope_chain_zero φ ψ⟩ x := by
+  change ∑ a : ((u : (chain φ ψ).scope 0) → (chain φ ψ).dom u)
+      with a ⟨1, one_mem_scope_chain_zero φ ψ⟩ = y,
+    φ (a ⟨0, zero_mem_scope_chain_zero φ ψ⟩) (a ⟨1, one_mem_scope_chain_zero φ ψ⟩) *
+      ∏ u : {u : (chain φ ψ).scope 0 // u ≠ ⟨1, one_mem_scope_chain_zero φ ψ⟩},
+        m.toFactor 0 u (a u) = _
+  rw [Finset.sum_filter]
+  refine (Fintype.sum_equiv (chainScopeZeroEquiv φ ψ) _
+    (fun p => if p.2 = y then
+      φ p.1 p.2 * m.toFactor 0 ⟨0, zero_mem_scope_chain_zero φ ψ⟩ p.1 else 0)
+    fun a => ?_).trans ?_
+  · rw [Fintype.prod_eq_single (⟨⟨0, zero_mem_scope_chain_zero φ ψ⟩, by simp⟩ :
+      {u : (chain φ ψ).scope 0 // u ≠ ⟨1, one_mem_scope_chain_zero φ ψ⟩})]
+    · rfl
+    · rintro ⟨⟨i, hi⟩, hne⟩ h
+      match i, hi, hne, h with
+      | 0, _, _, h => exact (h rfl).elim
+      | 1, _, hne, _ => exact (hne rfl).elim
+      | 2, hi, _, _ => exact absurd hi (by decide : (2 : Fin 3) ∉ ({0, 1} : Finset (Fin 3)))
+  · rw [Fintype.sum_prod_type]
+    simp
+
+/-- In `chain φ ψ`, one round gives the message from the factor `1` to the variable `2` as a
+sum over the values of the variable `1`. -/
+theorem toVar_step_chain_one_two (φ : α → β → R) (ψ : β → γ → R)
+    (m : (chain φ ψ).Messages) (z : γ) :
+    ((chain φ ψ).step m).toVar 1 ⟨2, two_mem_scope_chain_one φ ψ⟩ z =
+      ∑ y, ψ y z * m.toFactor 1 ⟨1, one_mem_scope_chain_one φ ψ⟩ y := by
+  change ∑ a : ((u : (chain φ ψ).scope 1) → (chain φ ψ).dom u)
+      with a ⟨2, two_mem_scope_chain_one φ ψ⟩ = z,
+    ψ (a ⟨1, one_mem_scope_chain_one φ ψ⟩) (a ⟨2, two_mem_scope_chain_one φ ψ⟩) *
+      ∏ u : {u : (chain φ ψ).scope 1 // u ≠ ⟨2, two_mem_scope_chain_one φ ψ⟩},
+        m.toFactor 1 u (a u) = _
+  rw [Finset.sum_filter]
+  refine (Fintype.sum_equiv (chainScopeOneEquiv φ ψ) _
+    (fun p => if p.2 = z then
+      ψ p.1 p.2 * m.toFactor 1 ⟨1, one_mem_scope_chain_one φ ψ⟩ p.1 else 0)
+    fun a => ?_).trans ?_
+  · rw [Fintype.prod_eq_single (⟨⟨1, one_mem_scope_chain_one φ ψ⟩, by simp⟩ :
+      {u : (chain φ ψ).scope 1 // u ≠ ⟨2, two_mem_scope_chain_one φ ψ⟩})]
+    · rfl
+    · rintro ⟨⟨i, hi⟩, hne⟩ h
+      match i, hi, hne, h with
+      | 0, hi, _, _ => exact absurd hi (by decide : (0 : Fin 3) ∉ ({1, 2} : Finset (Fin 3)))
+      | 1, _, _, h => exact (h rfl).elim
+      | 2, _, hne, _ => exact (hne rfl).elim
+  · rw [Fintype.sum_prod_type]
+    simp
+
+/-- In `chain φ ψ`, one round gives the message from the variable `1` to the factor `1` as the
+message from the factor `0` to the variable `1`. -/
+theorem toFactor_step_chain_one_one (φ : α → β → R) (ψ : β → γ → R)
+    (m : (chain φ ψ).Messages) (y : β) :
+    ((chain φ ψ).step m).toFactor 1 ⟨1, one_mem_scope_chain_one φ ψ⟩ y =
+      m.toVar 0 ⟨1, one_mem_scope_chain_zero φ ψ⟩ y := by
+  change ∏ g : {g : Fin 2 // g ≠ 1 ∧ (1 : Fin 3) ∈ (chain φ ψ).scope g},
+    m.toVar g ⟨1, g.2.2⟩ y = _
+  refine Fintype.prod_eq_single (⟨0, by decide, one_mem_scope_chain_zero φ ψ⟩ :
+    {g : Fin 2 // g ≠ 1 ∧ (1 : Fin 3) ∈ (chain φ ψ).scope g}) ?_
+  rintro ⟨g, hg⟩ h
+  match g, hg, h with
+  | 0, _, h => exact (h rfl).elim
+  | 1, hg, _ => exact (hg.1 rfl).elim
+
+/-- In `chain φ ψ`, the message from the factor `1` to the variable `2` after three
+rounds. -/
+theorem toVar_iterate_three_chain_two (φ : α → β → R) (ψ : β → γ → R) (z : γ) :
+    ((chain φ ψ).iterate 3).toVar 1
+      ⟨2, (by decide : (2 : Fin 3) ∈ ({1, 2} : Finset (Fin 3)))⟩ z =
+      ∑ y, (∑ x, φ x y) * ψ y z := by
+  change ((chain φ ψ).step ((chain φ ψ).step ((chain φ ψ).step
+    (FactorGraph.Messages.unit _)))).toVar 1 ⟨2, two_mem_scope_chain_one φ ψ⟩ z = _
+  rw [toVar_step_chain_one_two]
+  simp only [toFactor_step_chain_one_one, toVar_step_chain_zero_one]
+  simp [FactorGraph.Messages.unit, mul_comm]
+
+/-- In `chain φ ψ`, the message from the factor `1` to the variable `2` after one
+round. -/
+theorem toVar_iterate_one_chain_two (φ : α → β → R) (ψ : β → γ → R) (z : γ) :
+    ((chain φ ψ).iterate 1).toVar 1
+      ⟨2, (by decide : (2 : Fin 3) ∈ ({1, 2} : Finset (Fin 3)))⟩ z = ∑ y, ψ y z := by
+  change ((chain φ ψ).step (FactorGraph.Messages.unit _)).toVar 1
+    ⟨2, two_mem_scope_chain_one φ ψ⟩ z = _
+  rw [toVar_step_chain_one_two]
+  simp [FactorGraph.Messages.unit]
+
+end Rules
 
 end Tendrel

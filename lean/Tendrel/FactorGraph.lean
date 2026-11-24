@@ -14,6 +14,10 @@ public import Mathlib.Data.Fintype.BigOperators
 `FactorGraph V F R` has a domain for each variable of `V`, and each factor of `F` reads an
 assignment of its scope. `FactorGraph.marginal` is the marginal of a graph at a value of a
 variable. `FactorGraph.eliminate` is the graph on the variables other than one variable.
+`FactorGraph.marginal_eliminate` states that the two marginals are equal when one factor has
+the eliminated variable in its scope. `chain φ ψ` is the graph of two factors on the variables
+of `Fin 3`. `marginal_eliminate_chain_one_ne` states that the two marginals differ in a chain
+over `ℕ` where two factors have the eliminated variable in their scopes.
 -/
 
 @[expose] public section
@@ -105,5 +109,44 @@ theorem marginal_eliminate (G : FactorGraph V F R) [Fintype V] [DecidableEq V] [
   rw [hsplit _ _ u.2]
 
 end FactorGraph
+
+variable {R : Type w} {α β γ : Type x}
+
+/-- The graph of the factors `φ` and `ψ` on three variables with the domains `α`, `β`
+and `γ`. -/
+def chain (φ : α → β → R) (ψ : β → γ → R) : FactorGraph (Fin 3) (Fin 2) R where
+  dom
+    | 0 => α
+    | 1 => β
+    | 2 => γ
+  scope
+    | 0 => {0, 1}
+    | 1 => {1, 2}
+  factor
+    | 0 => fun a => φ (a ⟨0, by decide⟩) (a ⟨1, by decide⟩)
+    | 1 => fun a => ψ (a ⟨1, by decide⟩) (a ⟨2, by decide⟩)
+
+instance (φ : α → β → R) (ψ : β → γ → R) [Fintype α] [Fintype β] [Fintype γ] :
+    ∀ i, Fintype ((chain φ ψ).dom i)
+  | 0 => ‹Fintype α›
+  | 1 => ‹Fintype β›
+  | 2 => ‹Fintype γ›
+
+instance (φ : α → β → R) (ψ : β → γ → R) [DecidableEq α] [DecidableEq β] [DecidableEq γ] :
+    ∀ i, DecidableEq ((chain φ ψ).dom i)
+  | 0 => ‹DecidableEq α›
+  | 1 => ‹DecidableEq β›
+  | 2 => ‹DecidableEq γ›
+
+/-- In a chain over `ℕ` with two indicator factors, the variable `1` is in two scopes,
+and the marginal of the eliminated graph at the variable `0` is not the marginal of the
+chain. -/
+theorem marginal_eliminate_chain_one_ne :
+    ((chain (fun a b : Bool => if a = b then (1 : ℕ) else 0)
+        (fun a b : Bool => if a = b then (1 : ℕ) else 0)).eliminate 1).marginal
+        ⟨0, by decide⟩ true ≠
+      (chain (fun a b : Bool => if a = b then (1 : ℕ) else 0)
+        (fun a b : Bool => if a = b then (1 : ℕ) else 0)).marginal 0 true := by
+  decide
 
 end Tendrel

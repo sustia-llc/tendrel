@@ -126,6 +126,21 @@ impl<R> FactorGraph<R> {
         self.tables.get(factor.0).map(Vec::as_slice)
     }
 
+    /// The scope of `factor` as a list of variable positions and its table in row-major order of that scope, as one pair, or `None` when the graph has no factor at the position of `factor`.
+    pub fn factor(&self, factor: FactorId) -> Option<(&[usize], &[R])> {
+        let scope = self.scopes.get(factor.0)?;
+        let table = self.tables.get(factor.0)?;
+        Some((scope, table))
+    }
+
+    /// The identifier of each factor of the graph with the scope of that factor as a list of variable positions, in the order of the factor positions.
+    pub fn scopes(&self) -> impl Iterator<Item = (FactorId, &[usize])> {
+        self.scopes
+            .iter()
+            .enumerate()
+            .map(|(position, scope)| (FactorId(position), scope.as_slice()))
+    }
+
     /// The table entry of `factor` at `assignment`, which holds one value for each variable of the graph in the order of the variable positions. The result is `None` when the graph has no factor at the position of `factor`, when the length of `assignment` is not the number of variables of the graph, and when the value of a variable of the graph, in the scope of `factor` or not, is not below its cardinality.
     pub fn entry(&self, factor: FactorId, assignment: &[usize]) -> Option<&R> {
         let scope = self.scopes.get(factor.0)?;

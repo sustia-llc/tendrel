@@ -1,102 +1,20 @@
-//! The two sum-product rules on the star and the ternary factor, with `==` on `Exact`: each message value, each input error, each adjacent pair of checks, a result that cannot be reserved, a variable with the cardinality 0 and an empty table.
+//! The two sum-product rules on the star and the ternary factor, with `==` on `Exact`: each message value, each input error, each adjacent pair of checks, a result that cannot be reserved, a variable with the cardinality 0 and an empty table. Also the text of each `RulesError` variant.
 
 use std::collections::TryReserveError;
 
 use tendrel_core::Exact;
-use tendrel_graph::{FactorGraph, FactorId, VarId};
+use tendrel_graph::FactorGraph;
 use tendrel_rules::{RulesError, factor_to_variable, variable_to_factor};
 
-fn q(numer: i64, denom: i64) -> Exact {
-    Exact::new(numer.into(), denom.into())
-}
+mod common;
 
-fn show(values: &[Exact]) -> String {
-    let parts: Vec<String> = values.iter().map(ToString::to_string).collect();
-    format!("[{}]", parts.join(", "))
-}
-
-fn show_result(observed: &Result<Vec<Exact>, RulesError>) -> String {
-    match observed {
-        Ok(values) => format!("Ok({})", show(values)),
-        Err(error) => format!("Err({error:?})"),
-    }
-}
-
-/// The mismatches of one test. `finish` fails the test with each of them.
-#[derive(Default)]
-struct Report {
-    failures: Vec<String>,
-}
-
-impl Report {
-    fn value(&mut self, what: &str, observed: &Result<Vec<Exact>, RulesError>, expected: &[Exact]) {
-        let equal = matches!(observed, Ok(values) if values.as_slice() == expected);
-        if !equal {
-            self.failures.push(format!(
-                "{what}: observed {}, expected Ok({})",
-                show_result(observed),
-                show(expected)
-            ));
-        }
-    }
-
-    fn error(
-        &mut self,
-        what: &str,
-        observed: &Result<Vec<Exact>, RulesError>,
-        expected: &RulesError,
-    ) {
-        if observed.as_ref() != Err(expected) {
-            self.failures.push(format!(
-                "{what}: observed {}, expected Err({expected:?})",
-                show_result(observed)
-            ));
-        }
-    }
-
-    fn finish(self) {
-        assert!(
-            self.failures.is_empty(),
-            "{} mismatch(es):\n{}",
-            self.failures.len(),
-            self.failures.join("\n")
-        );
-    }
-}
-
-fn var<R>(graph: &FactorGraph<R>, index: usize) -> anyhow::Result<VarId> {
-    graph
-        .variables()
-        .nth(index)
-        .ok_or_else(|| anyhow::anyhow!("fixture graph has no variable {index}"))
-}
-
-fn fac<R>(graph: &FactorGraph<R>, index: usize) -> anyhow::Result<FactorId> {
-    graph
-        .factors()
-        .nth(index)
-        .ok_or_else(|| anyhow::anyhow!("fixture graph has no factor {index}"))
-}
+use common::{Report, fac, q, star, var};
 
 fn reservation_failure() -> anyhow::Result<TryReserveError> {
     match Vec::<Exact>::new().try_reserve_exact(usize::MAX) {
         Err(source) => Ok(source),
         Ok(()) => anyhow::bail!("the reservation of usize::MAX entries succeeded"),
     }
-}
-
-fn star() -> anyhow::Result<FactorGraph<Exact>> {
-    Ok(FactorGraph::new(
-        vec![2, 2, 3, 2],
-        vec![
-            (vec![1, 0], vec![q(1, 1), q(2, 1), q(3, 1), q(4, 1)]),
-            (
-                vec![2, 1],
-                vec![q(1, 2), q(1, 3), q(1, 5), q(1, 7), q(5, 1), q(6, 1)],
-            ),
-            (vec![1, 3], vec![q(7, 1), q(1, 4), q(2, 3), q(11, 1)]),
-        ],
-    )?)
 }
 
 fn ternary() -> anyhow::Result<FactorGraph<Exact>> {
@@ -184,23 +102,24 @@ fn star_messages() -> anyhow::Result<()> {
 fn ternary_messages() -> anyhow::Result<()> {
     let g = ternary()?;
     let f0 = fac(&g, 0)?;
+    let (v0, v1, v2) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?);
     let m0 = [q(7, 1), q(1, 5)];
     let m1 = [q(2, 1), q(1, 3), q(5, 1)];
     let m2 = [q(1, 2), q(3, 1)];
     let mut report = Report::default();
     report.value(
         "ternary, to variable 0, incoming [m2, m1]",
-        &factor_to_variable(&g, f0, var(&g, 0)?, &[&m2, &m1]),
+        &factor_to_variable(&g, f0, v0, &[&m2, &m1]),
         &[q(1163, 6), q(1625, 6)],
     );
     report.value(
         "ternary, to variable 1, incoming [m2, m0]",
-        &factor_to_variable(&g, f0, var(&g, 1)?, &[&m2, &m0]),
+        &factor_to_variable(&g, f0, v1, &[&m2, &m0]),
         &[q(1569, 10), q(1821, 10), q(2073, 10)],
     );
     report.value(
         "ternary, to variable 2, incoming [m0, m1]",
-        &factor_to_variable(&g, f0, var(&g, 2)?, &[&m0, &m1]),
+        &factor_to_variable(&g, f0, v2, &[&m0, &m1]),
         &[q(658, 5), q(2242, 5)],
     );
     report.finish();
@@ -210,10 +129,11 @@ fn ternary_messages() -> anyhow::Result<()> {
 #[test]
 fn unit_message_of_a_leaf() -> anyhow::Result<()> {
     let g = star()?;
+    let (v0, f0) = (var(&g, 0)?, fac(&g, 0)?);
     let mut report = Report::default();
     report.value(
         "star, v0→f0, no message",
-        &variable_to_factor(&g, var(&g, 0)?, fac(&g, 0)?, &[]),
+        &variable_to_factor(&g, v0, f0, &[]),
         &[q(1, 1), q(1, 1)],
     );
     report.finish();
@@ -224,22 +144,24 @@ fn unit_message_of_a_leaf() -> anyhow::Result<()> {
 fn variable_rule_errors() -> anyhow::Result<()> {
     let g = star()?;
     let w = wide()?;
+    let (v0, v1, v9) = (var(&g, 0)?, var(&g, 1)?, var(&w, 9)?);
+    let (f0, f1, f7) = (fac(&g, 0)?, fac(&g, 1)?, fac(&w, 7)?);
     let f1_v1 = [q(57, 10), q(136, 21)];
     let three = [q(1, 1), q(2, 1), q(3, 1)];
     let mut report = Report::default();
     report.error(
         "star, variable 9 to factor 0, no message",
-        &variable_to_factor(&g, var(&w, 9)?, fac(&g, 0)?, &[]),
+        &variable_to_factor(&g, v9, f0, &[]),
         &RulesError::UnknownVariable { variable: 9 },
     );
     report.error(
         "star, variable 1 to factor 7, no message",
-        &variable_to_factor(&g, var(&g, 1)?, fac(&w, 7)?, &[]),
+        &variable_to_factor(&g, v1, f7, &[]),
         &RulesError::UnknownFactor { factor: 7 },
     );
     report.error(
         "star, variable 0 to factor 1, no message",
-        &variable_to_factor(&g, var(&g, 0)?, fac(&g, 1)?, &[]),
+        &variable_to_factor(&g, v0, f1, &[]),
         &RulesError::NotInScope {
             factor: 1,
             variable: 0,
@@ -247,7 +169,7 @@ fn variable_rule_errors() -> anyhow::Result<()> {
     );
     report.error(
         "star, variable 1 to factor 0, one message of 2 entries",
-        &variable_to_factor(&g, var(&g, 1)?, fac(&g, 0)?, &[&f1_v1]),
+        &variable_to_factor(&g, v1, f0, &[&f1_v1]),
         &RulesError::InputCount {
             expected: 2,
             found: 1,
@@ -255,9 +177,18 @@ fn variable_rule_errors() -> anyhow::Result<()> {
     );
     report.error(
         "star, variable 1 to factor 0, messages of 2 and 3 entries",
-        &variable_to_factor(&g, var(&g, 1)?, fac(&g, 0)?, &[&f1_v1, &three]),
+        &variable_to_factor(&g, v1, f0, &[&f1_v1, &three]),
         &RulesError::MessageLength {
             input: 1,
+            expected: 2,
+            found: 3,
+        },
+    );
+    report.error(
+        "star, variable 1 to factor 0, messages of 3 and 3 entries",
+        &variable_to_factor(&g, v1, f0, &[&three, &three]),
+        &RulesError::MessageLength {
+            input: 0,
             expected: 2,
             found: 3,
         },
@@ -271,22 +202,26 @@ fn factor_rule_errors() -> anyhow::Result<()> {
     let g = star()?;
     let t = ternary()?;
     let w = wide()?;
+    let (g_v0, g_v1, v9) = (var(&g, 0)?, var(&g, 1)?, var(&w, 9)?);
+    let (g_f0, g_f1, f7) = (fac(&g, 0)?, fac(&g, 1)?, fac(&w, 7)?);
+    let (t_f0, t_v1) = (fac(&t, 0)?, var(&t, 1)?);
     let m2 = [q(1, 2), q(3, 1)];
     let three = [q(1, 1), q(2, 1), q(3, 1)];
+    let five = [q(1, 1), q(2, 1), q(3, 1), q(4, 1), q(5, 1)];
     let mut report = Report::default();
     report.error(
         "star, factor 7 to variable 1, no message",
-        &factor_to_variable(&g, fac(&w, 7)?, var(&g, 1)?, &[]),
+        &factor_to_variable(&g, f7, g_v1, &[]),
         &RulesError::UnknownFactor { factor: 7 },
     );
     report.error(
         "star, factor 0 to variable 9, no message",
-        &factor_to_variable(&g, fac(&g, 0)?, var(&w, 9)?, &[]),
+        &factor_to_variable(&g, g_f0, v9, &[]),
         &RulesError::UnknownVariable { variable: 9 },
     );
     report.error(
         "star, factor 1 to variable 0, no message",
-        &factor_to_variable(&g, fac(&g, 1)?, var(&g, 0)?, &[]),
+        &factor_to_variable(&g, g_f1, g_v0, &[]),
         &RulesError::NotInScope {
             factor: 1,
             variable: 0,
@@ -294,7 +229,7 @@ fn factor_rule_errors() -> anyhow::Result<()> {
     );
     report.error(
         "ternary, factor 0 to variable 1, one message of 2 entries",
-        &factor_to_variable(&t, fac(&t, 0)?, var(&t, 1)?, &[&m2]),
+        &factor_to_variable(&t, t_f0, t_v1, &[&m2]),
         &RulesError::InputCount {
             expected: 2,
             found: 1,
@@ -302,9 +237,18 @@ fn factor_rule_errors() -> anyhow::Result<()> {
     );
     report.error(
         "ternary, factor 0 to variable 1, messages of 2 and 3 entries",
-        &factor_to_variable(&t, fac(&t, 0)?, var(&t, 1)?, &[&m2, &three]),
+        &factor_to_variable(&t, t_f0, t_v1, &[&m2, &three]),
         &RulesError::MessageLength {
             input: 1,
+            expected: 2,
+            found: 3,
+        },
+    );
+    report.error(
+        "ternary, factor 0 to variable 1, messages of 3 and 5 entries",
+        &factor_to_variable(&t, t_f0, t_v1, &[&three, &five]),
+        &RulesError::MessageLength {
+            input: 0,
             expected: 2,
             found: 3,
         },
@@ -318,28 +262,26 @@ fn variable_rule_check_order() -> anyhow::Result<()> {
     let g = star()?;
     let w = wide()?;
     let h = huge()?;
+    let (g_v0, g_v1, v9) = (var(&g, 0)?, var(&g, 1)?, var(&w, 9)?);
+    let (g_f0, g_f1, f7) = (fac(&g, 0)?, fac(&g, 1)?, fac(&w, 7)?);
+    let (h_v0, h_f0) = (var(&h, 0)?, fac(&h, 0)?);
     let unit2 = [q(1, 1), q(1, 1)];
     let one = [q(1, 1)];
     let three = [q(1, 1), q(2, 1), q(3, 1)];
     let mut report = Report::default();
     report.error(
         "checks 1 and 2: star, variable 9 to factor 7",
-        &variable_to_factor(&g, var(&w, 9)?, fac(&w, 7)?, &[]),
+        &variable_to_factor(&g, v9, f7, &[]),
         &RulesError::UnknownVariable { variable: 9 },
     );
     report.error(
         "checks 2 and 3: star, variable 1 to factor 7",
-        &variable_to_factor(&g, var(&g, 1)?, fac(&w, 7)?, &[]),
+        &variable_to_factor(&g, g_v1, f7, &[]),
         &RulesError::UnknownFactor { factor: 7 },
     );
     report.error(
         "checks 3 and 4: star, variable 0 to factor 1, five messages",
-        &variable_to_factor(
-            &g,
-            var(&g, 0)?,
-            fac(&g, 1)?,
-            &[&unit2, &unit2, &unit2, &unit2, &unit2],
-        ),
+        &variable_to_factor(&g, g_v0, g_f1, &[&unit2, &unit2, &unit2, &unit2, &unit2]),
         &RulesError::NotInScope {
             factor: 1,
             variable: 0,
@@ -347,7 +289,7 @@ fn variable_rule_check_order() -> anyhow::Result<()> {
     );
     report.error(
         "checks 4 and 5: star, variable 1 to factor 0, one message of 3 entries",
-        &variable_to_factor(&g, var(&g, 1)?, fac(&g, 0)?, &[&three]),
+        &variable_to_factor(&g, g_v1, g_f0, &[&three]),
         &RulesError::InputCount {
             expected: 2,
             found: 1,
@@ -355,7 +297,7 @@ fn variable_rule_check_order() -> anyhow::Result<()> {
     );
     report.error(
         "checks 5 and 6: cardinalities [usize::MAX, 0], two factors, variable 0 to factor 0, one message of 1 entry",
-        &variable_to_factor(&h, var(&h, 0)?, fac(&h, 0)?, &[&one]),
+        &variable_to_factor(&h, h_v0, h_f0, &[&one]),
         &RulesError::MessageLength {
             input: 0,
             expected: usize::MAX,
@@ -372,28 +314,27 @@ fn factor_rule_check_order() -> anyhow::Result<()> {
     let t = ternary()?;
     let w = wide()?;
     let h = huge()?;
+    let (g_v0, v9) = (var(&g, 0)?, var(&w, 9)?);
+    let (g_f0, g_f1, f7) = (fac(&g, 0)?, fac(&g, 1)?, fac(&w, 7)?);
+    let (t_f0, t_v1) = (fac(&t, 0)?, var(&t, 1)?);
+    let (h_f0, h_v0) = (fac(&h, 0)?, var(&h, 0)?);
     let unit2 = [q(1, 1), q(1, 1)];
     let one = [q(1, 1)];
     let five = [q(1, 1), q(2, 1), q(3, 1), q(4, 1), q(5, 1)];
     let mut report = Report::default();
     report.error(
         "checks 1 and 2: star, factor 7 to variable 9",
-        &factor_to_variable(&g, fac(&w, 7)?, var(&w, 9)?, &[]),
+        &factor_to_variable(&g, f7, v9, &[]),
         &RulesError::UnknownFactor { factor: 7 },
     );
     report.error(
         "checks 2 and 3: star, factor 0 to variable 9",
-        &factor_to_variable(&g, fac(&g, 0)?, var(&w, 9)?, &[]),
+        &factor_to_variable(&g, g_f0, v9, &[]),
         &RulesError::UnknownVariable { variable: 9 },
     );
     report.error(
         "checks 3 and 4: star, factor 1 to variable 0, five messages",
-        &factor_to_variable(
-            &g,
-            fac(&g, 1)?,
-            var(&g, 0)?,
-            &[&unit2, &unit2, &unit2, &unit2, &unit2],
-        ),
+        &factor_to_variable(&g, g_f1, g_v0, &[&unit2, &unit2, &unit2, &unit2, &unit2]),
         &RulesError::NotInScope {
             factor: 1,
             variable: 0,
@@ -401,7 +342,7 @@ fn factor_rule_check_order() -> anyhow::Result<()> {
     );
     report.error(
         "checks 4 and 5: ternary, factor 0 to variable 1, one message of 5 entries",
-        &factor_to_variable(&t, fac(&t, 0)?, var(&t, 1)?, &[&five]),
+        &factor_to_variable(&t, t_f0, t_v1, &[&five]),
         &RulesError::InputCount {
             expected: 2,
             found: 1,
@@ -409,7 +350,7 @@ fn factor_rule_check_order() -> anyhow::Result<()> {
     );
     report.error(
         "checks 5 and 6: cardinalities [usize::MAX, 0], two factors, factor 0 to variable 0, one message of 1 entry",
-        &factor_to_variable(&h, fac(&h, 0)?, var(&h, 0)?, &[&one]),
+        &factor_to_variable(&h, h_f0, h_v0, &[&one]),
         &RulesError::MessageLength {
             input: 0,
             expected: 0,
@@ -423,13 +364,15 @@ fn factor_rule_check_order() -> anyhow::Result<()> {
 #[test]
 fn variable_rule_allocation_failure() -> anyhow::Result<()> {
     let h = huge_one()?;
+    let (v0, f0) = (var(&h, 0)?, fac(&h, 0)?);
+    let source = reservation_failure()?;
     let mut report = Report::default();
     report.error(
         "cardinalities [usize::MAX, 0], one factor, variable 0 to factor 0, no message",
-        &variable_to_factor(&h, var(&h, 0)?, fac(&h, 0)?, &[]),
+        &variable_to_factor(&h, v0, f0, &[]),
         &RulesError::Allocation {
             cardinality: usize::MAX,
-            source: reservation_failure()?,
+            source,
         },
     );
     report.finish();
@@ -439,14 +382,16 @@ fn variable_rule_allocation_failure() -> anyhow::Result<()> {
 #[test]
 fn factor_rule_allocation_failure() -> anyhow::Result<()> {
     let h = huge_one()?;
+    let (f0, v0) = (fac(&h, 0)?, var(&h, 0)?);
+    let source = reservation_failure()?;
     let empty: [Exact; 0] = [];
     let mut report = Report::default();
     report.error(
         "cardinalities [usize::MAX, 0], one factor, factor 0 to variable 0, one empty message",
-        &factor_to_variable(&h, fac(&h, 0)?, var(&h, 0)?, &[&empty]),
+        &factor_to_variable(&h, f0, v0, &[&empty]),
         &RulesError::Allocation {
             cardinality: usize::MAX,
-            source: reservation_failure()?,
+            source,
         },
     );
     report.finish();
@@ -456,16 +401,17 @@ fn factor_rule_allocation_failure() -> anyhow::Result<()> {
 #[test]
 fn edge_message_to_a_zero_cardinality_variable() -> anyhow::Result<()> {
     let g = zero()?;
+    let (f0, v1) = (fac(&g, 0)?, var(&g, 1)?);
     let unit2 = [q(1, 1), q(1, 1)];
     let mut report = Report::default();
     report.value(
         "cardinalities [2, 0], factor 0 to variable 1, incoming [[1, 1]]",
-        &factor_to_variable(&g, fac(&g, 0)?, var(&g, 1)?, &[&unit2]),
+        &factor_to_variable(&g, f0, v1, &[&unit2]),
         &[],
     );
     report.value(
         "cardinalities [2, 0], variable 1 to factor 0, no message",
-        &variable_to_factor(&g, var(&g, 1)?, fac(&g, 0)?, &[]),
+        &variable_to_factor(&g, v1, f0, &[]),
         &[],
     );
     report.finish();
@@ -475,13 +421,78 @@ fn edge_message_to_a_zero_cardinality_variable() -> anyhow::Result<()> {
 #[test]
 fn edge_message_from_an_empty_table() -> anyhow::Result<()> {
     let g = zero()?;
+    let (f0, v0) = (fac(&g, 0)?, var(&g, 0)?);
     let empty: [Exact; 0] = [];
     let mut report = Report::default();
     report.value(
         "cardinalities [2, 0], factor 0 to variable 0, one empty message",
-        &factor_to_variable(&g, fac(&g, 0)?, var(&g, 0)?, &[&empty]),
+        &factor_to_variable(&g, f0, v0, &[&empty]),
         &[q(0, 1), q(0, 1)],
     );
     report.finish();
+    Ok(())
+}
+
+#[test]
+fn rules_error_texts() -> anyhow::Result<()> {
+    let cases = [
+        (
+            RulesError::UnknownVariable { variable: 9 },
+            "the graph has no variable 9",
+        ),
+        (
+            RulesError::UnknownFactor { factor: 7 },
+            "the graph has no factor 7",
+        ),
+        (
+            RulesError::NotInScope {
+                factor: 1,
+                variable: 0,
+            },
+            "the scope of factor 1 does not hold the variable 0",
+        ),
+        (
+            RulesError::InputCount {
+                expected: 2,
+                found: 1,
+            },
+            "1 incoming messages, expected 2",
+        ),
+        (
+            RulesError::MessageLength {
+                input: 0,
+                expected: 2,
+                found: 3,
+            },
+            "the incoming message 0 has 3 entries, expected 2",
+        ),
+        (
+            RulesError::AssignmentCountOverflow,
+            "the assignment count of the graph overflows usize",
+        ),
+        (
+            RulesError::Allocation {
+                cardinality: 5,
+                source: reservation_failure()?,
+            },
+            "no memory for a result of 5 entries",
+        ),
+    ];
+    let failures: Vec<String> = cases
+        .iter()
+        .filter(|(error, expected)| error.to_string() != *expected)
+        .map(|(error, expected)| {
+            format!(
+                "{error:?}: observed {:?}, expected {expected:?}",
+                error.to_string()
+            )
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} mismatch(es):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
     Ok(())
 }

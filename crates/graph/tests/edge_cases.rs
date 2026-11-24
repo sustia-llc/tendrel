@@ -239,3 +239,67 @@ fn edge_accessors_on_the_chain() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// Three variables with the cardinalities `[2, 3, 4]`, and three factors with the scopes `[0, 1]`, `[2, 1]` and `[]`.
+fn three_scopes() -> anyhow::Result<FactorGraph<u8>> {
+    Ok(FactorGraph::new(
+        vec![2, 3, 4],
+        vec![
+            (vec![0, 1], vec![1u8, 2, 3, 4, 5, 6]),
+            (
+                vec![2, 1],
+                vec![7u8, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+            ),
+            (vec![], vec![19u8]),
+        ],
+    )?)
+}
+
+#[test]
+fn factor_accessor_gives_scope_and_table() -> anyhow::Result<()> {
+    let graph = three_scopes()?;
+    let four_factors = FactorGraph::new(vec![], (0..4).map(|_| (vec![], vec![0u8])).collect())?;
+    let unknown = factor(&four_factors, 3)?;
+    let observed = [
+        graph.factor(factor(&graph, 0)?),
+        graph.factor(factor(&graph, 1)?),
+        graph.factor(factor(&graph, 2)?),
+        graph.factor(unknown),
+    ];
+    let expected: [Option<(&[usize], &[u8])>; 4] = [
+        Some((&[0, 1], &[1, 2, 3, 4, 5, 6])),
+        Some((&[2, 1], &[7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18])),
+        Some((&[], &[19])),
+        None,
+    ];
+    assert!(
+        observed == expected,
+        "factor at the positions 0, 1, 2 and 3: observed {observed:?}, expected {expected:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn scopes_accessor_gives_each_factor_in_order() -> anyhow::Result<()> {
+    let graph = three_scopes()?;
+    let observed: Vec<(usize, &[usize])> = graph
+        .scopes()
+        .map(|(id, scope)| (id.index(), scope))
+        .collect();
+    let expected: [(usize, &[usize]); 3] = [(0, &[0, 1]), (1, &[2, 1]), (2, &[])];
+    assert!(
+        observed == expected,
+        "three factors: observed {observed:?}, expected {expected:?}"
+    );
+
+    let empty: FactorGraph<u8> = FactorGraph::new(vec![2, 2], vec![])?;
+    let observed: Vec<(usize, &[usize])> = empty
+        .scopes()
+        .map(|(id, scope)| (id.index(), scope))
+        .collect();
+    assert!(
+        observed.is_empty(),
+        "no factor: observed {observed:?}, expected []"
+    );
+    Ok(())
+}

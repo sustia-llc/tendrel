@@ -9,15 +9,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `lean/Tendrel/FactorGraph.lean`: `FactorGraph`, `FactorGraph.marginal`,
-  `FactorGraph.eliminate` and the theorem `FactorGraph.marginal_eliminate`.
-- `lean/Tendrel/Fixtures.lean`: the graphs `pair` and `chain`, three scope
-  equivalences and six theorems on `chain`.
-- `lean/Tendrel/SumProduct.lean`: `FactorGraph.Messages`, `FactorGraph.step`,
-  `FactorGraph.iterate`, three theorems on `step` and three on `iterate`.
+  `FactorGraph.eliminate`, the theorem `FactorGraph.marginal_eliminate`,
+  the graph `chain` and the theorem `marginal_eliminate_chain_one_ne`.
+- `lean/Tendrel/SumProduct.lean`: `FactorGraph.Messages`, `FactorGraph.step`
+  and `FactorGraph.iterate`.
+- `lean/Tendrel/Fixtures.lean`: the graph `pair`, three scope equivalences,
+  five scope theorems on `chain`, three theorems on `step` and three on
+  `iterate`.
 - `lean/TendrelTest/Instances.lean`: one `example` for each of the six
   instances of the library.
 - `tendrel-rules`: `variable_to_factor` and `factor_to_variable`.
-- `crates/rules/tests/messages.rs` and the witness folder
+- `tendrel-graph`: `FactorGraph::factor` and `FactorGraph::scopes`.
+- `crates/rules/tests/messages.rs`, the helper module
+  `crates/rules/tests/common/` and the witness folder
   `crates/rules/tests/formalization_lean/`.
 - `THEOREM_MAP.md`: 8 rows.
 

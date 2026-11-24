@@ -108,13 +108,8 @@ pub fn variable_to_factor<R: Semiring>(
         });
     }
     let expected = graph
-        .factors()
-        .filter(|&other| other != factor)
-        .filter(|&other| {
-            graph
-                .scope(other)
-                .is_some_and(|scope| scope.contains(&position))
-        })
+        .scopes()
+        .filter(|&(other, other_scope)| other != factor && other_scope.contains(&position))
         .count();
     if incoming.len() != expected {
         return Err(RulesError::InputCount {
@@ -155,13 +150,9 @@ pub fn factor_to_variable<R: Semiring>(
 ) -> Result<Vec<R>, RulesError> {
     let cardinalities = graph.cardinalities();
     let position = variable.index();
-    let (scope, table) =
-        graph
-            .scope(factor)
-            .zip(graph.table(factor))
-            .ok_or(RulesError::UnknownFactor {
-                factor: factor.index(),
-            })?;
+    let (scope, table) = graph.factor(factor).ok_or(RulesError::UnknownFactor {
+        factor: factor.index(),
+    })?;
     let cardinality = *cardinalities
         .get(position)
         .ok_or(RulesError::UnknownVariable { variable: position })?;
@@ -185,6 +176,7 @@ pub fn factor_to_variable<R: Semiring>(
         .filter(|&(place, _)| place != target);
     let mut slots: Vec<(usize, &[R])> = Vec::with_capacity(incoming.len());
     for (input, ((place, &other), &message)) in others.zip(incoming.iter()).enumerate() {
+        // In bounds: `FactorGraph::new` accepts a scope only when the graph has a variable at each position that it names.
         let expected = cardinalities[other];
         if message.len() != expected {
             return Err(RulesError::MessageLength {
@@ -206,13 +198,16 @@ pub fn factor_to_variable<R: Semiring>(
     for (index, entry) in table.iter().enumerate() {
         let mut rest = index;
         for (value, &other) in values.iter_mut().zip(scope).rev() {
+            // In bounds: `FactorGraph::new` accepts a scope only when the graph has a variable at each position that it names. Not zero: `FactorGraph::new` accepts only an empty table when a variable of the scope has the cardinality 0, and this loop has a table entry.
             *value = rest % cardinalities[other];
             rest /= cardinalities[other];
         }
         let mut term = entry.clone();
         for &(place, message) in &slots {
+            // In bounds: `place` is a position of the scope, and `values` holds one value for each. `FactorGraph::new` accepts a table only when its length is the product of the cardinalities of the scope, so `index` is below that product and each value is below the cardinality of its variable, which is the length of `message` after the `MessageLength` check.
             term = term.mul(&message[values[place]]);
         }
+        // In bounds: `target` is a position of the scope. By the table length that `FactorGraph::new` accepts, the value of `variable` is below its cardinality, which is the length of `out`.
         let x = values[target];
         out[x] = out[x].add(&term);
     }
