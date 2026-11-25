@@ -1,16 +1,17 @@
 //! The belief at a variable against the marginal, with `==` on `Exact`: the belief in level order on the star, the chain and T3, with the twelve messages of T3, and the first round count at which each belief is the marginal, from a start of ones and from a start of sevens.
 
 use tendrel_core::Exact;
-use tendrel_graph::FactorGraph;
+use tendrel_graph::{FactorGraph, VarId};
 use tendrel_rules::{brute_force_marginal, factor_to_variable, variable_to_factor};
 
 mod common;
 
 use common::{
-    Belief, Report, Rule, apply, belief, chain, fac, ints, q, rounds_from, star, t3, var,
+    Belief, Report, Rule, apply, belief, chain, chain_marginals, fac, ints, q, rounds_from, star,
+    star_marginals, t3, t3_marginals, var,
 };
 
-/// Adds to `report`, for each variable of `graph`, the comparison of its entry of `beliefs` with its entry of `expected` and with `brute_force_marginal`.
+/// Adds to `report` the comparison of the count of cardinalities of `graph` with the count of entries of `expected`. For each position of `expected`, it adds the comparison of the entry of `beliefs` at that position with the entry of `expected`, the comparison of the position of the identifier that `variables()` of `graph` yields at that position with the position, and, with such an identifier, the comparison of the entry of `beliefs` with `brute_force_marginal`.
 fn check_beliefs(
     report: &mut Report,
     name: &str,
@@ -19,23 +20,30 @@ fn check_beliefs(
     expected: &[Vec<Exact>],
 ) {
     report.same(
-        &format!("{name}, count of hand marginals"),
-        &expected.len(),
+        &format!("{name}, count of variables"),
         &graph.cardinalities().len(),
+        &expected.len(),
     );
-    for (variable, hand) in graph.variables().zip(expected) {
-        let position = variable.index();
+    for (position, hand) in expected.iter().enumerate() {
         let observed = beliefs.get(position);
         report.belief(
             &format!("{name}, variable {position}, belief against the hand marginal"),
             observed,
             hand,
         );
-        report.belief_is_marginal(
-            &format!("{name}, variable {position}, belief against brute force"),
-            observed,
-            &brute_force_marginal(graph, variable),
+        let variable = graph.variables().nth(position);
+        report.same(
+            &format!("{name}, variable {position}, position of the identifier from `variables()`"),
+            &variable.map(VarId::index),
+            &Some(position),
         );
+        if let Some(variable) = variable {
+            report.belief_is_marginal(
+                &format!("{name}, variable {position}, belief against brute force"),
+                observed,
+                &brute_force_marginal(graph, variable),
+            );
+        }
     }
 }
 
@@ -119,14 +127,8 @@ fn star_beliefs() -> anyhow::Result<()> {
         belief(&g, 2, &[("f1→v2", &f1_v2)]),
         belief(&g, 3, &[("f2→v3", &f2_v3)]),
     ];
-    let expected = [
-        vec![q(32159, 120), q(69277, 180)],
-        vec![q(4959, 40), q(4760, 9)],
-        vec![q(2743, 72), q(961, 60), q(2395, 4)],
-        vec![q(13493, 90), q(60353, 120)],
-    ];
     let mut report = Report::default();
-    check_beliefs(&mut report, "star", &g, &beliefs, &expected);
+    check_beliefs(&mut report, "star", &g, &beliefs, &star_marginals());
     report.finish();
     Ok(())
 }
@@ -149,13 +151,8 @@ fn chain_beliefs() -> anyhow::Result<()> {
         belief(&g, 1, &[("f0→v1", &f0_v1), ("f1→v1", &f1_v1)]),
         belief(&g, 2, &[("f1→v2", &f1_v2)]),
     ];
-    let expected = [
-        vec![q(319, 210), q(271, 70)],
-        vec![q(10, 3), q(72, 35)],
-        vec![q(16, 5), q(46, 21)],
-    ];
     let mut report = Report::default();
-    check_beliefs(&mut report, "chain", &g, &beliefs, &expected);
+    check_beliefs(&mut report, "chain", &g, &beliefs, &chain_marginals());
     report.finish();
     Ok(())
 }
@@ -232,13 +229,7 @@ fn t3_beliefs() -> anyhow::Result<()> {
         belief(&g, 2, &[("f0→v2", &f0_v2)]),
         belief(&g, 3, &[("f1→v3", &f1_v3)]),
     ];
-    let expected = [
-        ints(&[402, 1060]),
-        ints(&[282, 550, 630]),
-        ints(&[419, 1043]),
-        ints(&[676, 786]),
-    ];
-    check_beliefs(&mut report, "T3", &g, &beliefs, &expected);
+    check_beliefs(&mut report, "T3", &g, &beliefs, &t3_marginals());
     report.finish();
     Ok(())
 }

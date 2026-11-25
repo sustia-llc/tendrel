@@ -28,8 +28,8 @@ round, and one is in the graph `apart` after each count of rounds. Two are
 graph facts of `apart`: its incidence graph has no cycle, and it is not
 connected. Eighteen are steps of the proof of the tree statement.
 
-`THEOREM_MAP.md` has 15 rows. Each row pairs one theorem with a Rust test
-that calls the rules at worked values. Twenty-four theorems have an opt-out
+`THEOREM_MAP.md` has 15 rows. Each row pairs one theorem with a Rust test.
+Twenty-four theorems have an opt-out
 line and no row. Five are scope facts of a Lean fixture, one is a graph fact
 of a Lean fixture, and eighteen are the proof steps.
 

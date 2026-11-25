@@ -8,8 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `lean/Tendrel/Belief.lean`: `FactorGraph.incidence`,
-  `FactorGraph.Messages.belief` and the graph `apart`, with 26 theorems.
+- `lean/Tendrel/Belief.lean`: 14 definitions, 6 instances and 26 theorems.
+  Thirteen definitions are in `FactorGraph`, and the graph `apart` is the
+  other one.
+  - The graph and the belief: `incidence` and `Messages.belief`.
+  - With weights: `stepWith`, `Messages.beliefWith`, `marginalWith` and
+    `weightErase`.
+  - Smaller graphs: `eliminateWith`, `erase`, `Messages.eliminate` and
+    `Messages.erase`.
+  - Scopes: `extendScope`, `scopeSplitEquiv` and `scopeSubtypeEquiv`.
+
   `FactorGraph.belief_iterate_step_eq_marginal` and
   `FactorGraph.belief_iterate_eq_marginal` are about a graph whose incidence
   graph is a tree.
@@ -24,13 +32,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   tests.
 - `crates/rules/tests/beliefs.rs`: five tests of the belief in level order
   and after a count of rounds.
-- `crates/rules/tests/common/mod.rs`: the test helpers `rounds_from` and
-  `belief`, and the fixtures `chain` and `t3`.
+- `crates/rules/tests/common/mod.rs`: the test helpers `rounds_from`,
+  `belief`, `apply` and `ints`, and the types `Rule` and `Belief`.
+  `Report` gains `same`, `belief`, `belief_is_marginal` and `call`.
+  The fixture `t3` is new, with the hand marginals `star_marginals`,
+  `chain_marginals` and `t3_marginals`.
+- `crates/rules/tests/formalization_lean/fixtures.rs`: the fixtures
+  `apart_with_weights` and `chain_with_weights`.
 - `THEOREM_MAP.md`: 7 rows, for 15 rows in total.
 
 ### Changed
 
 - `lean/Tendrel.lean` imports `Tendrel.Belief`.
+- The test fixture `chain` is in `crates/rules/tests/common/mod.rs`.
+  `formalization_lean/fixtures.rs` exports it again.
 
 ## [0.3.0] - 2026-11-24
 

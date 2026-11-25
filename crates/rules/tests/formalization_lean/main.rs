@@ -1,4 +1,4 @@
-//! The witness tests of the `THEOREM_MAP.md` rows of this crate: each one calls the rules of `tendrel-rules` on a fixture, with `==` on `Exact`.
+//! The witness tests of the `THEOREM_MAP.md` rows of this crate: the six message rows in `sum_product_tests`, the two elimination rows in `factor_graph_tests` and the seven belief rows in `belief_tests`.
 
 mod belief_tests;
 #[path = "../common/mod.rs"]

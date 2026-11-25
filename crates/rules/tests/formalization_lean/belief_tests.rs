@@ -1,42 +1,16 @@
 //! The witnesses of the seven belief rows: the beliefs after fixed round counts on the chain, the star and T3, from a start of ones and from a start of sevens, the tree test of the chain and of apart with weights, and two beliefs that are not marginals.
 
 use tendrel_core::Exact;
-use tendrel_graph::FactorGraph;
+use tendrel_graph::{FactorGraph, VarId};
 use tendrel_rules::{brute_force_marginal, factor_to_variable};
 
-use crate::common::{Report, apply, belief, chain, fac, ints, q, rounds_from, star, t3, var};
+use crate::common::{
+    Report, apply, belief, chain, chain_marginals, fac, ints, q, rounds_from, star, star_marginals,
+    t3, t3_marginals, var,
+};
 use crate::fixtures::{apart_with_weights, chain_with_weights};
 
-/// The hand marginal of each variable of the chain.
-fn chain_marginals() -> [Vec<Exact>; 3] {
-    [
-        vec![q(319, 210), q(271, 70)],
-        vec![q(10, 3), q(72, 35)],
-        vec![q(16, 5), q(46, 21)],
-    ]
-}
-
-/// The hand marginal of each variable of the star.
-fn star_marginals() -> [Vec<Exact>; 4] {
-    [
-        vec![q(32159, 120), q(69277, 180)],
-        vec![q(4959, 40), q(4760, 9)],
-        vec![q(2743, 72), q(961, 60), q(2395, 4)],
-        vec![q(13493, 90), q(60353, 120)],
-    ]
-}
-
-/// The hand marginal of each variable of T3.
-fn t3_marginals() -> [Vec<Exact>; 4] {
-    [
-        ints(&[402, 1060]),
-        ints(&[282, 550, 630]),
-        ints(&[419, 1043]),
-        ints(&[676, 786]),
-    ]
-}
-
-/// Adds to `report`, for each variable of `graph`, the comparison of its belief after `n` rounds from `start` with its entry of `expected`. With `against_brute_force`, it also adds the comparison of that belief with `brute_force_marginal`.
+/// Adds to `report` the comparison of the count of beliefs after `n` rounds from `start` on `graph` with the count of entries of `expected`. For each position of `expected`, it adds the comparison of the belief at that position with the entry of `expected`, the comparison of the position of the identifier that `variables()` of `graph` yields at that position with the position, and, with such an identifier, the comparison of the belief with `brute_force_marginal`.
 fn check_rounds(
     report: &mut Report,
     name: &str,
@@ -44,7 +18,6 @@ fn check_rounds(
     start: &Exact,
     n: usize,
     expected: &[Vec<Exact>],
-    against_brute_force: bool,
 ) {
     let beliefs = rounds_from(graph, start, n);
     report.same(
@@ -52,8 +25,7 @@ fn check_rounds(
         &beliefs.len(),
         &expected.len(),
     );
-    for (variable, hand) in graph.variables().zip(expected) {
-        let position = variable.index();
+    for (position, hand) in expected.iter().enumerate() {
         let observed = beliefs.get(position);
         let what = format!("{name}, start {start}, variable {position}, belief after {n} rounds");
         report.belief(
@@ -61,7 +33,15 @@ fn check_rounds(
             observed,
             hand,
         );
-        if against_brute_force {
+        let variable = graph.variables().nth(position);
+        report.same(
+            &format!(
+                "{name}, {n} rounds, variable {position}, position of the identifier from `variables()`"
+            ),
+            &variable.map(VarId::index),
+            &Some(position),
+        );
+        if let Some(variable) = variable {
             report.belief_is_marginal(
                 &format!("{what}, against brute force"),
                 observed,
@@ -85,20 +65,11 @@ fn beliefs_after_rounds_from_a_start_of_sevens() -> anyhow::Result<()> {
             &seven,
             n,
             &chain_marginals(),
-            true,
         );
     }
     for n in [6, 7] {
-        check_rounds(
-            &mut report,
-            "star",
-            &g_star,
-            &seven,
-            n,
-            &star_marginals(),
-            true,
-        );
-        check_rounds(&mut report, "T3", &g_t3, &seven, n, &t3_marginals(), true);
+        check_rounds(&mut report, "star", &g_star, &seven, n, &star_marginals());
+        check_rounds(&mut report, "T3", &g_t3, &seven, n, &t3_marginals());
     }
     report.finish();
     Ok(())
@@ -111,16 +82,8 @@ fn beliefs_after_rounds_on_the_star_and_t3() -> anyhow::Result<()> {
     let (g_star, g_t3) = (star()?, t3()?);
     let mut report = Report::default();
     for n in [6, 7] {
-        check_rounds(
-            &mut report,
-            "star",
-            &g_star,
-            &one,
-            n,
-            &star_marginals(),
-            true,
-        );
-        check_rounds(&mut report, "T3", &g_t3, &one, n, &t3_marginals(), true);
+        check_rounds(&mut report, "star", &g_star, &one, n, &star_marginals());
+        check_rounds(&mut report, "T3", &g_t3, &one, n, &t3_marginals());
     }
     report.finish();
     Ok(())
@@ -133,7 +96,7 @@ fn beliefs_after_rounds_on_the_chain() -> anyhow::Result<()> {
     let g = chain()?;
     let mut report = Report::default();
     for n in [4, 5] {
-        check_rounds(&mut report, "chain", &g, &one, n, &chain_marginals(), false);
+        check_rounds(&mut report, "chain", &g, &one, n, &chain_marginals());
     }
     report.finish();
     Ok(())
@@ -181,6 +144,13 @@ fn belief_on_apart_with_weights() -> anyhow::Result<()> {
         Some(&belief(&g, 0, &[("f0→v0", &f0_v0)])),
         &ints(&[1, 1]),
     );
+    for n in [0, 1, 2, 5] {
+        report.belief(
+            &format!("apart with weights, start 1, variable 0, belief after {n} rounds"),
+            rounds_from(&g, &q(1, 1), n).first(),
+            &ints(&[1, 1]),
+        );
+    }
     report.value(
         "apart with weights, variable 0, brute_force_marginal",
         &brute_force_marginal(&g, v0),

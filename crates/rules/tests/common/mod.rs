@@ -1,4 +1,4 @@
-//! The helpers that the test targets `messages`, `formalization_lean` and `beliefs` share: `Exact` values, the identifiers of a fixture graph, the star, the chain and T3, the report that collects the mismatches of one test, one rule call on held messages, the belief at a variable, and the beliefs after a count of rounds.
+//! The helpers that the test targets `messages`, `formalization_lean` and `beliefs` share: `Exact` values, the identifiers of a fixture graph, the star, the chain and T3 with the hand marginals of each one, the report that collects the mismatches of one test, one rule call on held messages, the belief at a variable, and the beliefs after a count of rounds.
 
 use std::fmt::Debug;
 
@@ -211,6 +211,20 @@ pub fn star() -> anyhow::Result<FactorGraph<Exact>> {
     )?)
 }
 
+/// The hand marginal of each variable of the star, in the order of the variable positions.
+#[allow(
+    dead_code,
+    reason = "the test target `messages` calls no `star_marginals`"
+)]
+pub fn star_marginals() -> [Vec<Exact>; 4] {
+    [
+        vec![q(32159, 120), q(69277, 180)],
+        vec![q(4959, 40), q(4760, 9)],
+        vec![q(2743, 72), q(961, 60), q(2395, 4)],
+        vec![q(13493, 90), q(60353, 120)],
+    ]
+}
+
 /// Three variables of cardinality 2, factor 0 on `[0, 1]` and factor 1 on `[1, 2]`.
 #[allow(dead_code, reason = "the test target `messages` calls no `chain`")]
 pub fn chain() -> anyhow::Result<FactorGraph<Exact>> {
@@ -220,6 +234,19 @@ pub fn chain() -> anyhow::Result<FactorGraph<Exact>> {
         vec![2, 2, 2],
         vec![(vec![0, 1], first), (vec![1, 2], second)],
     )?)
+}
+
+/// The hand marginal of each variable of the chain, in the order of the variable positions.
+#[allow(
+    dead_code,
+    reason = "the test target `messages` calls no `chain_marginals`"
+)]
+pub fn chain_marginals() -> [Vec<Exact>; 3] {
+    [
+        vec![q(319, 210), q(271, 70)],
+        vec![q(10, 3), q(72, 35)],
+        vec![q(16, 5), q(46, 21)],
+    ]
 }
 
 /// T3: four variables with the cardinalities `[2, 3, 2, 2]`, factor 0 on `[2, 0, 1]`, factor 1 on `[3, 1]` and factor 2 on `[0]`.
@@ -236,6 +263,20 @@ pub fn t3() -> anyhow::Result<FactorGraph<Exact>> {
             (vec![0], ints(&[3, 5])),
         ],
     )?)
+}
+
+/// The hand marginal of each variable of T3, in the order of the variable positions.
+#[allow(
+    dead_code,
+    reason = "the test target `messages` calls no `t3_marginals`"
+)]
+pub fn t3_marginals() -> [Vec<Exact>; 4] {
+    [
+        ints(&[402, 1060]),
+        ints(&[282, 550, 630]),
+        ints(&[419, 1043]),
+        ints(&[676, 786]),
+    ]
 }
 
 /// `Some` of the result of `rule` on the values of `inputs` when each input is `Some(Ok(_))`. In other cases the result is `None`, with no call of `rule`.
@@ -258,15 +299,35 @@ pub fn belief(
     variable: usize,
     messages: &[(&str, &Option<Rule>)],
 ) -> Belief {
+    let entries: Vec<(&str, Result<&[Exact], String>)> = messages
+        .iter()
+        .map(|&(name, message)| {
+            let values = match message {
+                Some(Ok(values)) => Ok(values.as_slice()),
+                Some(Err(error)) => Err(format!("the message {name} is Err({error:?})")),
+                None => Err(format!("the message {name} was not computed")),
+            };
+            (name, values)
+        })
+        .collect();
+    product(graph, variable, &entries)
+}
+
+/// The entry-wise product, with `Semiring::mul`, of `messages` at the variable at the position `variable` of `graph`, which is 1 at each entry when `messages` is empty. Each message has a name, and is `Ok` of its entries or `Err` of a text. The result is `Err` when the graph has no variable at that position, `Err` of the text of the first message that is `Err`, and `Err` of a text with the name of the first message that does not hold one entry for each value of the variable.
+#[allow(dead_code, reason = "the test target `messages` calls no `product`")]
+fn product(
+    graph: &FactorGraph<Exact>,
+    variable: usize,
+    messages: &[(&str, Result<&[Exact], String>)],
+) -> Belief {
     let Some(&cardinality) = graph.cardinalities().get(variable) else {
         return Err(format!("the graph has no variable {variable}"));
     };
     let mut out = vec![<Exact as Semiring>::one(); cardinality];
-    for &(name, message) in messages {
+    for (name, message) in messages {
         let values = match message {
-            Some(Ok(values)) => values,
-            Some(Err(error)) => return Err(format!("the message {name} is Err({error:?})")),
-            None => return Err(format!("the message {name} was not computed")),
+            Ok(values) => *values,
+            Err(reason) => return Err(reason.clone()),
         };
         if values.len() != cardinality {
             return Err(format!(
@@ -281,50 +342,118 @@ pub fn belief(
     Ok(out)
 }
 
-/// The messages of one round, in two families. For the factor at the position `f` and the position `p` of its scope, `to_factor[f][p]` is the message from the variable at `p` to the factor, and `to_variable[f][p]` is the message from the factor to that variable. A message is `None` when an input of its rule call was not `Some(Ok(_))`.
+/// The first failure behind a message of a round that has no entries: the count of the round where it happened, and a text that says what failed.
+#[allow(dead_code, reason = "the test target `messages` uses no `Cause`")]
+#[derive(Clone)]
+struct Cause {
+    round: usize,
+    text: String,
+}
+
+/// A message of a round: its entries, or the first failure behind it.
+#[allow(dead_code, reason = "the test target `messages` uses no `Held`")]
+type Held = Result<Vec<Exact>, Cause>;
+
+/// The messages of the round with the count `number`, in two families. For the factor at the position `f` and the position `p` of its scope, `to_factor[f][p]` is the message from the variable at `p` to the factor, and `to_variable[f][p]` is the message from the factor to that variable. A message is `Err` from four sources. In round 0, `start_round` found no cardinality for the variable of the message. In a later round, `step` found no identifier for the variable of the message, or the rule call of the message returned `Err`, or an input of that rule call was `Err` in the round before or had no slot there. In the last case the message holds the `Cause` of that input.
 #[allow(dead_code, reason = "the test target `messages` uses no `Round`")]
 struct Round {
-    to_factor: Vec<Vec<Option<Rule>>>,
-    to_variable: Vec<Vec<Option<Rule>>>,
+    number: usize,
+    to_factor: Vec<Vec<Held>>,
+    to_variable: Vec<Vec<Held>>,
 }
 
+/// The message of `family`, a family of the round with the count `round`, at the position `factor` and the place `place` of its scope: `Ok` of its entries, or `Err` of its `Cause`. When the family holds no message there, the result is `Err` of a `Cause` at `round` with a text that names `direction`, `place` and `factor`.
 #[allow(dead_code, reason = "the test target `messages` calls no `slot`")]
-fn slot(family: &[Vec<Option<Rule>>], factor: usize, place: usize) -> &Option<Rule> {
-    family
-        .get(factor)
-        .and_then(|row| row.get(place))
-        .unwrap_or(&None)
+fn slot<'a>(
+    family: &'a [Vec<Held>],
+    round: usize,
+    direction: &str,
+    factor: usize,
+    place: usize,
+) -> Result<&'a [Exact], Cause> {
+    match family.get(factor).and_then(|row| row.get(place)) {
+        Some(Ok(values)) => Ok(values),
+        Some(Err(cause)) => Err(cause.clone()),
+        None => Err(Cause {
+            round,
+            text: format!(
+                "round {round} holds no message {direction} at the place {place} of the scope of factor {factor}"
+            ),
+        }),
+    }
 }
 
-/// Round 0: each message, in both families, holds `start` at each entry.
+/// The message `name` of the round with the count `round`, from one rule call. With each input `Ok`, it is the result of `rule` on the inputs, and a rule result `Err` gives `Err` of a `Cause` at `round` with a text that holds `name`, `round` and the `RulesError`. With an input `Err`, it makes no call and returns `Err` of the `Cause` with the least round count among the inputs, the first one of them in the order of `inputs`.
+#[allow(dead_code, reason = "the test target `messages` calls no `held`")]
+fn held(
+    name: &str,
+    round: usize,
+    inputs: Vec<Result<&[Exact], Cause>>,
+    rule: impl FnOnce(&[&[Exact]]) -> Rule,
+) -> Held {
+    let mut values: Vec<&[Exact]> = Vec::with_capacity(inputs.len());
+    let mut first: Option<Cause> = None;
+    for input in inputs {
+        match input {
+            Ok(message) => values.push(message),
+            Err(cause) => {
+                if first
+                    .as_ref()
+                    .is_none_or(|earlier| cause.round < earlier.round)
+                {
+                    first = Some(cause);
+                }
+            }
+        }
+    }
+    if let Some(cause) = first {
+        return Err(cause);
+    }
+    rule(&values).map_err(|error| Cause {
+        round,
+        text: format!("the message {name} of round {round} is Err({error:?})"),
+    })
+}
+
+/// Round 0: each message, in both families, holds `start` at each entry. A message of a variable position for which the graph has no cardinality is `Err` of a `Cause` at round 0 with a text that names the position, the factor and the place.
 #[allow(
     dead_code,
     reason = "the test target `messages` calls no `start_round`"
 )]
 fn start_round(graph: &FactorGraph<Exact>, start: &Exact) -> Round {
-    let family: Vec<Vec<Option<Rule>>> = graph
+    let family: Vec<Vec<Held>> = graph
         .scopes()
-        .map(|(_, scope)| {
+        .map(|(factor, scope)| {
             scope
                 .iter()
-                .map(|&position| {
+                .enumerate()
+                .map(|(place, &position)| {
                     graph
                         .cardinalities()
                         .get(position)
-                        .map(|&cardinality| Ok(vec![start.clone(); cardinality]))
+                        .map(|&cardinality| vec![start.clone(); cardinality])
+                        .ok_or_else(|| Cause {
+                            round: 0,
+                            text: format!(
+                                "round 0: the graph has no cardinality for the variable {position}, at the place {place} of the scope of factor {}",
+                                factor.index()
+                            ),
+                        })
                 })
                 .collect()
         })
         .collect();
     Round {
+        number: 0,
         to_factor: family.clone(),
         to_variable: family,
     }
 }
 
-/// One round: each message of the result is one call of `variable_to_factor` or of `factor_to_variable` on the messages of `old`.
+/// The round after `old`, with the count of `old` plus 1: each message of the result is `held` of one call of `variable_to_factor` or of `factor_to_variable` on the messages of `old`, which `slot` reads. When `variables()` of the graph yields no identifier at a position that a scope names, the two messages of that place are `Err` of a `Cause` at the new round with a text that names the position, the factor and the place.
 #[allow(dead_code, reason = "the test target `messages` calls no `step`")]
 fn step(graph: &FactorGraph<Exact>, old: &Round) -> Round {
+    let number = old.number + 1;
     let variables: Vec<VarId> = graph.variables().collect();
     let mut to_factor = Vec::new();
     let mut to_variable = Vec::new();
@@ -333,41 +462,71 @@ fn step(graph: &FactorGraph<Exact>, old: &Round) -> Round {
         let mut row_to_variable = Vec::new();
         for (place, &position) in scope.iter().enumerate() {
             let Some(&variable) = variables.get(position) else {
-                row_to_factor.push(None);
-                row_to_variable.push(None);
+                let cause = Cause {
+                    round: number,
+                    text: format!(
+                        "round {number}: `variables()` of the graph yields no identifier for the variable {position}, at the place {place} of the scope of factor {}",
+                        factor.index()
+                    ),
+                };
+                row_to_factor.push(Err(cause.clone()));
+                row_to_variable.push(Err(cause));
                 continue;
             };
-            let from_factors: Vec<&Option<Rule>> = graph
+            let from_factors: Vec<Result<&[Exact], Cause>> = graph
                 .scopes()
                 .filter(|&(other, _)| other != factor)
                 .filter_map(|(other, other_scope)| {
                     other_scope
                         .iter()
                         .position(|&w| w == position)
-                        .map(|other_place| slot(&old.to_variable, other.index(), other_place))
+                        .map(|other_place| {
+                            slot(
+                                &old.to_variable,
+                                old.number,
+                                "from the factor",
+                                other.index(),
+                                other_place,
+                            )
+                        })
                 })
                 .collect();
-            row_to_factor.push(apply(&from_factors, |incoming| {
-                variable_to_factor(graph, variable, factor, incoming)
-            }));
-            let from_variables: Vec<&Option<Rule>> = (0..scope.len())
+            row_to_factor.push(held(
+                &format!("v{position}→f{}", factor.index()),
+                number,
+                from_factors,
+                |incoming| variable_to_factor(graph, variable, factor, incoming),
+            ));
+            let from_variables: Vec<Result<&[Exact], Cause>> = (0..scope.len())
                 .filter(|&other_place| other_place != place)
-                .map(|other_place| slot(&old.to_factor, factor.index(), other_place))
+                .map(|other_place| {
+                    slot(
+                        &old.to_factor,
+                        old.number,
+                        "to the factor",
+                        factor.index(),
+                        other_place,
+                    )
+                })
                 .collect();
-            row_to_variable.push(apply(&from_variables, |incoming| {
-                factor_to_variable(graph, factor, variable, incoming)
-            }));
+            row_to_variable.push(held(
+                &format!("f{}→v{position}", factor.index()),
+                number,
+                from_variables,
+                |incoming| factor_to_variable(graph, factor, variable, incoming),
+            ));
         }
         to_factor.push(row_to_factor);
         to_variable.push(row_to_variable);
     }
     Round {
+        number,
         to_factor,
         to_variable,
     }
 }
 
-/// The belief at each variable of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. The result has one entry for each variable, in the order of the variable positions. The belief at a variable is `belief` of each message from a factor to it, in the order of the factor positions.
+/// The belief at each variable of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. The result has one entry for each variable, in the order of the variable positions. The belief at a variable is `product` of each message from a factor to it, in the order of the factor positions. For a message that is `Err` in round `n`, or that has no slot there, the belief is `Err` of a text that holds the name of the message, `n`, the round count of its `Cause` and the text of its `Cause`.
 #[allow(
     dead_code,
     reason = "the test target `messages` calls no `rounds_from`"
@@ -379,22 +538,33 @@ pub fn rounds_from(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Vec<B
     }
     (0..graph.cardinalities().len())
         .map(|position| {
-            let into: Vec<(String, &Option<Rule>)> = graph
+            let into: Vec<(String, Result<&[Exact], String>)> = graph
                 .scopes()
                 .filter_map(|(factor, scope)| {
                     scope.iter().position(|&w| w == position).map(|place| {
-                        (
-                            format!("f{}→v{position}", factor.index()),
-                            slot(&round.to_variable, factor.index(), place),
+                        let name = format!("f{}→v{position}", factor.index());
+                        let message = slot(
+                            &round.to_variable,
+                            round.number,
+                            "from the factor",
+                            factor.index(),
+                            place,
                         )
+                        .map_err(|cause| {
+                            format!(
+                                "the message {name} has no entries after {n} rounds; the first failure is in round {}: {}",
+                                cause.round, cause.text
+                            )
+                        });
+                        (name, message)
                     })
                 })
                 .collect();
-            let named: Vec<(&str, &Option<Rule>)> = into
+            let named: Vec<(&str, Result<&[Exact], String>)> = into
                 .iter()
-                .map(|(name, message)| (name.as_str(), *message))
+                .map(|(name, message)| (name.as_str(), message.clone()))
                 .collect();
-            belief(graph, position, &named)
+            product(graph, position, &named)
         })
         .collect()
 }
