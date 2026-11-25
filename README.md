@@ -5,20 +5,33 @@ Mathlib under `lean/`. `THEOREM_MAP.md` pairs a Lean theorem of the
 library with a Rust witness test. A theorem with no row has the line
 `-- WITNESS: none (<reason>)` above it.
 
-## State at `v0.3.0`
+## State at `v0.3.1`
 
 This release holds a semiring trait with an exact rational carrier and a
 factor graph with a tree test. It also holds a brute-force marginal and two
-synchronous sum-product rules. The Lean library `Tendrel` holds 13 theorems. Two are
-about the elimination of a variable. One is an equality for a variable in
-the scope of one factor, and one is a countermodel on the graph `chain`.
-Eleven are about the graphs `pair` and `chain`. Five of them are scope
-facts, and three are about one round of messages. Three are about the
+synchronous sum-product rules. The Lean library `Tendrel` holds 39 theorems.
+
+Two are about the elimination of a variable. One is an equality for a
+variable in the scope of one factor, and one is a countermodel on the graph
+`chain`. Eleven are about the graphs `pair` and `chain`. Five of them are
+scope facts, and three are about one round of messages. Three are about the
 messages after one round and after three rounds.
-`THEOREM_MAP.md` has 8 rows. Each row pairs one
-theorem with a Rust test that calls the rules at worked values. Five
-theorems are scope facts of a Lean fixture, with an opt-out line and no
-row.
+
+Twenty-six are in the module `Belief`. Two are about a graph whose incidence
+graph is a tree. They state that the belief after `n` rounds is the
+marginal, for `n + 1` the count of the nodes or more. One states it for the
+graph `chain` after four or more rounds. One states that the incidence graph
+of `chain` is a tree.
+
+Two give a belief that is not the marginal. One is in a chain after one
+round, and one is in the graph `apart` after each count of rounds. Two are
+graph facts of `apart`: its incidence graph has no cycle, and it is not
+connected. Eighteen are steps of the proof of the tree statement.
+
+`THEOREM_MAP.md` has 15 rows. Each row pairs one theorem with a Rust test.
+Twenty-four theorems have an opt-out
+line and no row. Five are scope facts of a Lean fixture, one is a graph fact
+of a Lean fixture, and eighteen are the proof steps.
 
 ## Layout
 
@@ -30,8 +43,8 @@ row.
 - `crates/rules`: the package `tendrel-rules`, with `brute_force_marginal`,
   `variable_to_factor` and `factor_to_variable`.
 - `lean/`: the Lake project. `lean/Tendrel.lean` is the library root, and
-  `lean/Tendrel/` holds the modules `FactorGraph`, `Fixtures` and
-  `SumProduct`.
+  `lean/Tendrel/` holds the modules `Belief`, `FactorGraph`, `Fixtures`
+  and `SumProduct`.
   `lean/TendrelLint.lean` is a build-time linter for the test library
   `lean/TendrelTest/`.
 - `THEOREM_MAP.md`: Lean theorem, Rust test, anchor.
