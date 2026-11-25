@@ -9,8 +9,9 @@ import TendrelLint
 # Instances
 
 One `example` for each instance of the `Tendrel` library: the `Fintype` and `DecidableEq`
-instances on the domains of `FactorGraph.eliminate`, of `pair` and of `chain`. Each one is
-found by instance search.
+instances on the domains of `FactorGraph.eliminate`, of `FactorGraph.eliminateWith`, of
+`FactorGraph.erase`, of `pair`, of `chain` and of `apart`. Each one is found by instance
+search.
 -/
 
 universe u v w x
@@ -41,4 +42,30 @@ example {R : Type w} {α β γ : Type x} (φ : α → β → R) (ψ : β → γ 
 
 example {R : Type w} {α β γ : Type x} (φ : α → β → R) (ψ : β → γ → R) [DecidableEq α]
     [DecidableEq β] [DecidableEq γ] : ∀ i, DecidableEq ((chain φ ψ).dom i) :=
+  inferInstance
+
+example {V : Type u} {F : Type v} {R : Type w} (G : FactorGraph V F R) [DecidableEq V]
+    [CommSemiring R] [∀ t, Fintype (G.dom t)] (π : ∀ v, G.dom v → R) (u : V) :
+    ∀ t, Fintype ((G.eliminateWith π u).dom t) :=
+  inferInstance
+
+example {V : Type u} {F : Type v} {R : Type w} (G : FactorGraph V F R) [DecidableEq V]
+    [CommSemiring R] [∀ t, Fintype (G.dom t)] [∀ t, DecidableEq (G.dom t)]
+    (π : ∀ v, G.dom v → R) (u : V) : ∀ t, DecidableEq ((G.eliminateWith π u).dom t) :=
+  inferInstance
+
+example {V : Type u} {F : Type v} {R : Type w} (G : FactorGraph V F R)
+    [∀ t, Fintype (G.dom t)] (g : F) : ∀ t, Fintype ((G.erase g).dom t) :=
+  inferInstance
+
+example {V : Type u} {F : Type v} {R : Type w} (G : FactorGraph V F R)
+    [∀ t, DecidableEq (G.dom t)] (g : F) : ∀ t, DecidableEq ((G.erase g).dom t) :=
+  inferInstance
+
+example {R : Type w} {α β : Type x} (φ : α → R) (ψ : β → R) [Fintype α] [Fintype β] :
+    ∀ i, Fintype ((apart φ ψ).dom i) :=
+  inferInstance
+
+example {R : Type w} {α β : Type x} (φ : α → R) (ψ : β → R) [DecidableEq α] [DecidableEq β] :
+    ∀ i, DecidableEq ((apart φ ψ).dom i) :=
   inferInstance

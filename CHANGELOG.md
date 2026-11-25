@@ -4,6 +4,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-25
+
+### Added
+
+- `lean/Tendrel/Belief.lean`: `FactorGraph.incidence`,
+  `FactorGraph.Messages.belief` and the graph `apart`, with 26 theorems.
+  `FactorGraph.belief_iterate_step_eq_marginal` and
+  `FactorGraph.belief_iterate_eq_marginal` are about a graph whose incidence
+  graph is a tree.
+  `belief_iterate_chain_eq_marginal` and `isTree_incidence_chain` are about
+  `chain`. `belief_iterate_one_chain_two_ne` and
+  `belief_iterate_apart_zero_ne` give a belief that is not the marginal.
+  `isAcyclic_incidence_apart` and `not_connected_incidence_apart` are graph
+  facts of `apart`.
+- `lean/TendrelTest/Instances.lean`: one `example` for each of the six
+  instances of `Belief.lean`.
+- `crates/rules/tests/formalization_lean/belief_tests.rs`: seven witness
+  tests.
+- `crates/rules/tests/beliefs.rs`: five tests of the belief in level order
+  and after a count of rounds.
+- `crates/rules/tests/common/mod.rs`: the test helpers `rounds_from` and
+  `belief`, and the fixtures `chain` and `t3`.
+- `THEOREM_MAP.md`: 7 rows, for 15 rows in total.
+
+### Changed
+
+- `lean/Tendrel.lean` imports `Tendrel.Belief`.
+
 ## [0.3.0] - 2026-11-24
 
 ### Added

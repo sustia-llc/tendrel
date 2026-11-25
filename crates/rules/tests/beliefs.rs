@@ -1,0 +1,288 @@
+//! The belief at a variable against the marginal, with `==` on `Exact`: the belief in level order on the star, the chain and T3, with the twelve messages of T3, and the first round count at which each belief is the marginal, from a start of ones and from a start of sevens.
+
+use tendrel_core::Exact;
+use tendrel_graph::FactorGraph;
+use tendrel_rules::{brute_force_marginal, factor_to_variable, variable_to_factor};
+
+mod common;
+
+use common::{
+    Belief, Report, Rule, apply, belief, chain, fac, ints, q, rounds_from, star, t3, var,
+};
+
+/// Adds to `report`, for each variable of `graph`, the comparison of its entry of `beliefs` with its entry of `expected` and with `brute_force_marginal`.
+fn check_beliefs(
+    report: &mut Report,
+    name: &str,
+    graph: &FactorGraph<Exact>,
+    beliefs: &[Belief],
+    expected: &[Vec<Exact>],
+) {
+    report.same(
+        &format!("{name}, count of hand marginals"),
+        &expected.len(),
+        &graph.cardinalities().len(),
+    );
+    for (variable, hand) in graph.variables().zip(expected) {
+        let position = variable.index();
+        let observed = beliefs.get(position);
+        report.belief(
+            &format!("{name}, variable {position}, belief against the hand marginal"),
+            observed,
+            hand,
+        );
+        report.belief_is_marginal(
+            &format!("{name}, variable {position}, belief against brute force"),
+            observed,
+            &brute_force_marginal(graph, variable),
+        );
+    }
+}
+
+/// Adds to `report` the comparison of `expected_first` with the first round count, from 0 to `last`, at which the belief from `start` at each variable of `graph` is `==` to `brute_force_marginal`. It adds one line for each later round count up to `last` at which a belief is not equal. With no such first round count, it adds the comparison of each belief after `last` rounds with `brute_force_marginal`.
+fn check_first_equal_round(
+    report: &mut Report,
+    name: &str,
+    graph: &FactorGraph<Exact>,
+    start: &Exact,
+    last: usize,
+    expected_first: usize,
+) {
+    let marginals: Vec<Rule> = graph
+        .variables()
+        .map(|variable| brute_force_marginal(graph, variable))
+        .collect();
+    let mut first: Option<usize> = None;
+    for n in 0..=last {
+        let beliefs = rounds_from(graph, start, n);
+        let unequal: Vec<usize> = (0..marginals.len())
+            .filter(|&position| {
+                !matches!(
+                    (beliefs.get(position), marginals.get(position)),
+                    (Some(Ok(observed)), Some(Ok(marginal))) if observed == marginal
+                )
+            })
+            .collect();
+        if unequal.is_empty() {
+            first = first.or(Some(n));
+        } else if let Some(earlier) = first {
+            report.same(
+                &format!(
+                    "{name}, start {start}, round {n}, the variables with a belief that is not the marginal, after the first equal round {earlier}"
+                ),
+                &unequal,
+                &Vec::new(),
+            );
+        }
+    }
+    report.same(
+        &format!("{name}, start {start}, first round with each belief == brute force"),
+        &first,
+        &Some(expected_first),
+    );
+    if first.is_none() {
+        let beliefs = rounds_from(graph, start, last);
+        for (position, marginal) in marginals.iter().enumerate() {
+            report.belief_is_marginal(
+                &format!("{name}, start {start}, variable {position}, belief after {last} rounds"),
+                beliefs.get(position),
+                marginal,
+            );
+        }
+    }
+}
+
+#[test]
+fn star_beliefs() -> anyhow::Result<()> {
+    let g = star()?;
+    let (v0, v1, v2, v3) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?, var(&g, 3)?);
+    let (f0, f1, f2) = (fac(&g, 0)?, fac(&g, 1)?, fac(&g, 2)?);
+    let v0_f0 = apply(&[], |m| variable_to_factor(&g, v0, f0, m));
+    let v2_f1 = apply(&[], |m| variable_to_factor(&g, v2, f1, m));
+    let v3_f2 = apply(&[], |m| variable_to_factor(&g, v3, f2, m));
+    let f0_v1 = apply(&[&v0_f0], |m| factor_to_variable(&g, f0, v1, m));
+    let f1_v1 = apply(&[&v2_f1], |m| factor_to_variable(&g, f1, v1, m));
+    let f2_v1 = apply(&[&v3_f2], |m| factor_to_variable(&g, f2, v1, m));
+    let v1_f0 = apply(&[&f1_v1, &f2_v1], |m| variable_to_factor(&g, v1, f0, m));
+    let v1_f1 = apply(&[&f0_v1, &f2_v1], |m| variable_to_factor(&g, v1, f1, m));
+    let v1_f2 = apply(&[&f0_v1, &f1_v1], |m| variable_to_factor(&g, v1, f2, m));
+    let f0_v0 = apply(&[&v1_f0], |m| factor_to_variable(&g, f0, v0, m));
+    let f1_v2 = apply(&[&v1_f1], |m| factor_to_variable(&g, f1, v2, m));
+    let f2_v3 = apply(&[&v1_f2], |m| factor_to_variable(&g, f2, v3, m));
+    let beliefs = [
+        belief(&g, 0, &[("f0→v0", &f0_v0)]),
+        belief(
+            &g,
+            1,
+            &[("f0→v1", &f0_v1), ("f1→v1", &f1_v1), ("f2→v1", &f2_v1)],
+        ),
+        belief(&g, 2, &[("f1→v2", &f1_v2)]),
+        belief(&g, 3, &[("f2→v3", &f2_v3)]),
+    ];
+    let expected = [
+        vec![q(32159, 120), q(69277, 180)],
+        vec![q(4959, 40), q(4760, 9)],
+        vec![q(2743, 72), q(961, 60), q(2395, 4)],
+        vec![q(13493, 90), q(60353, 120)],
+    ];
+    let mut report = Report::default();
+    check_beliefs(&mut report, "star", &g, &beliefs, &expected);
+    report.finish();
+    Ok(())
+}
+
+#[test]
+fn chain_beliefs() -> anyhow::Result<()> {
+    let g = chain()?;
+    let (v0, v1, v2) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?);
+    let (f0, f1) = (fac(&g, 0)?, fac(&g, 1)?);
+    let v0_f0 = apply(&[], |m| variable_to_factor(&g, v0, f0, m));
+    let v2_f1 = apply(&[], |m| variable_to_factor(&g, v2, f1, m));
+    let f0_v1 = apply(&[&v0_f0], |m| factor_to_variable(&g, f0, v1, m));
+    let f1_v1 = apply(&[&v2_f1], |m| factor_to_variable(&g, f1, v1, m));
+    let v1_f0 = apply(&[&f1_v1], |m| variable_to_factor(&g, v1, f0, m));
+    let v1_f1 = apply(&[&f0_v1], |m| variable_to_factor(&g, v1, f1, m));
+    let f0_v0 = apply(&[&v1_f0], |m| factor_to_variable(&g, f0, v0, m));
+    let f1_v2 = apply(&[&v1_f1], |m| factor_to_variable(&g, f1, v2, m));
+    let beliefs = [
+        belief(&g, 0, &[("f0→v0", &f0_v0)]),
+        belief(&g, 1, &[("f0→v1", &f0_v1), ("f1→v1", &f1_v1)]),
+        belief(&g, 2, &[("f1→v2", &f1_v2)]),
+    ];
+    let expected = [
+        vec![q(319, 210), q(271, 70)],
+        vec![q(10, 3), q(72, 35)],
+        vec![q(16, 5), q(46, 21)],
+    ];
+    let mut report = Report::default();
+    check_beliefs(&mut report, "chain", &g, &beliefs, &expected);
+    report.finish();
+    Ok(())
+}
+
+#[test]
+fn t3_beliefs() -> anyhow::Result<()> {
+    let g = t3()?;
+    let (v0, v1, v2, v3) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?, var(&g, 3)?);
+    let (f0, f1, f2) = (fac(&g, 0)?, fac(&g, 1)?, fac(&g, 2)?);
+    let mut report = Report::default();
+    let v2_f0 = report.call("T3, v2→f0", &[], &ints(&[1, 1]), |m| {
+        variable_to_factor(&g, v2, f0, m)
+    });
+    let v3_f1 = report.call("T3, v3→f1", &[], &ints(&[1, 1]), |m| {
+        variable_to_factor(&g, v3, f1, m)
+    });
+    let f2_v0 = report.call("T3, f2→v0", &[], &ints(&[3, 5]), |m| {
+        factor_to_variable(&g, f2, v0, m)
+    });
+    let v0_f0 = report.call("T3, v0→f0", &[("f2→v0", &f2_v0)], &ints(&[3, 5]), |m| {
+        variable_to_factor(&g, v0, f0, m)
+    });
+    let f1_v1 = report.call(
+        "T3, f1→v1",
+        &[("v3→f1", &v3_f1)],
+        &ints(&[3, 5, 5]),
+        |m| factor_to_variable(&g, f1, v1, m),
+    );
+    let v1_f0 = report.call(
+        "T3, v1→f0",
+        &[("f1→v1", &f1_v1)],
+        &ints(&[3, 5, 5]),
+        |m| variable_to_factor(&g, v1, f0, m),
+    );
+    let f0_v1 = report.call(
+        "T3, f0→v1",
+        &[("v2→f0", &v2_f0), ("v0→f0", &v0_f0)],
+        &ints(&[94, 110, 126]),
+        |m| factor_to_variable(&g, f0, v1, m),
+    );
+    let v1_f1 = report.call(
+        "T3, v1→f1",
+        &[("f0→v1", &f0_v1)],
+        &ints(&[94, 110, 126]),
+        |m| variable_to_factor(&g, v1, f1, m),
+    );
+    let f0_v0 = report.call(
+        "T3, f0→v0",
+        &[("v2→f0", &v2_f0), ("v1→f0", &v1_f0)],
+        &ints(&[134, 212]),
+        |m| factor_to_variable(&g, f0, v0, m),
+    );
+    let f0_v2 = report.call(
+        "T3, f0→v2",
+        &[("v0→f0", &v0_f0), ("v1→f0", &v1_f0)],
+        &ints(&[419, 1043]),
+        |m| factor_to_variable(&g, f0, v2, m),
+    );
+    let f1_v3 = report.call(
+        "T3, f1→v3",
+        &[("v1→f1", &v1_f1)],
+        &ints(&[676, 786]),
+        |m| factor_to_variable(&g, f1, v3, m),
+    );
+    report.call(
+        "T3, v0→f2",
+        &[("f0→v0", &f0_v0)],
+        &ints(&[134, 212]),
+        |m| variable_to_factor(&g, v0, f2, m),
+    );
+    let beliefs = [
+        belief(&g, 0, &[("f0→v0", &f0_v0), ("f2→v0", &f2_v0)]),
+        belief(&g, 1, &[("f0→v1", &f0_v1), ("f1→v1", &f1_v1)]),
+        belief(&g, 2, &[("f0→v2", &f0_v2)]),
+        belief(&g, 3, &[("f1→v3", &f1_v3)]),
+    ];
+    let expected = [
+        ints(&[402, 1060]),
+        ints(&[282, 550, 630]),
+        ints(&[419, 1043]),
+        ints(&[676, 786]),
+    ];
+    check_beliefs(&mut report, "T3", &g, &beliefs, &expected);
+    report.finish();
+    Ok(())
+}
+
+#[test]
+fn rounds_until_marginal() -> anyhow::Result<()> {
+    let one = q(1, 1);
+    let (g_chain, g_star, g_t3) = (chain()?, star()?, t3()?);
+    let mut report = Report::default();
+    check_first_equal_round(&mut report, "chain", &g_chain, &one, 7, 3);
+    check_first_equal_round(&mut report, "star", &g_star, &one, 10, 3);
+    check_first_equal_round(&mut report, "T3", &g_t3, &one, 10, 5);
+    report.belief(
+        "chain, start 1, variable 2, belief after 2 rounds",
+        rounds_from(&g_chain, &one, 2).get(2),
+        &[q(7, 10), q(10, 21)],
+    );
+    report.belief(
+        "star, start 1, variable 0, belief after 2 rounds",
+        rounds_from(&g_star, &one, 2).first(),
+        &ints(&[4, 6]),
+    );
+    report.belief(
+        "T3, start 1, variable 3, belief after 4 rounds",
+        rounds_from(&g_t3, &one, 4).get(3),
+        &ints(&[160, 186]),
+    );
+    report.finish();
+    Ok(())
+}
+
+#[test]
+fn rounds_from_a_start_of_sevens() -> anyhow::Result<()> {
+    let seven = q(7, 1);
+    let (g_chain, g_star, g_t3) = (chain()?, star()?, t3()?);
+    let mut report = Report::default();
+    check_first_equal_round(&mut report, "chain", &g_chain, &seven, 7, 4);
+    check_first_equal_round(&mut report, "star", &g_star, &seven, 10, 4);
+    check_first_equal_round(&mut report, "T3", &g_t3, &seven, 10, 5);
+    report.belief(
+        "chain, start 7, variable 2, belief after 3 rounds",
+        rounds_from(&g_chain, &seven, 3).get(2),
+        &[q(112, 5), q(46, 3)],
+    );
+    report.finish();
+    Ok(())
+}

@@ -10,3 +10,10 @@
 | Tendrel.toVar_iterate_one_pair_false | crates/rules/tests/formalization_lean/sum_product_tests.rs::one_round_on_the_pair | Kschischang, Frey, Loeliger 2001, eq. (5) and eq. (6) |
 | Tendrel.toVar_iterate_one_chain_two | crates/rules/tests/formalization_lean/sum_product_tests.rs::one_round_on_the_chain | Kschischang, Frey, Loeliger 2001, eq. (5) and eq. (6) |
 | Tendrel.toVar_iterate_three_chain_two | crates/rules/tests/formalization_lean/sum_product_tests.rs::three_rounds_on_the_chain | Kschischang, Frey, Loeliger 2001, eq. (5) and eq. (6) |
+| Tendrel.FactorGraph.belief_iterate_step_eq_marginal | crates/rules/tests/formalization_lean/belief_tests.rs::beliefs_after_rounds_from_a_start_of_sevens | plan §1.2 line 3; no paper anchor |
+| Tendrel.FactorGraph.belief_iterate_eq_marginal | crates/rules/tests/formalization_lean/belief_tests.rs::beliefs_after_rounds_on_the_star_and_t3 | plan §1.2 line 3; no paper anchor |
+| Tendrel.belief_iterate_chain_eq_marginal | crates/rules/tests/formalization_lean/belief_tests.rs::beliefs_after_rounds_on_the_chain | plan §1.2 line 3; no paper anchor |
+| Tendrel.isTree_incidence_chain | crates/rules/tests/formalization_lean/belief_tests.rs::chain_is_a_tree | plan §1.2 line 3; no paper anchor |
+| Tendrel.belief_iterate_one_chain_two_ne | crates/rules/tests/formalization_lean/belief_tests.rs::belief_after_one_round_on_the_chain_with_weights | plan §1.2 line 3; no paper anchor |
+| Tendrel.belief_iterate_apart_zero_ne | crates/rules/tests/formalization_lean/belief_tests.rs::belief_on_apart_with_weights | plan §1.2 line 3; no paper anchor |
+| Tendrel.not_connected_incidence_apart | crates/rules/tests/formalization_lean/belief_tests.rs::apart_is_not_a_tree | plan §1.2 line 3; no paper anchor |
