@@ -11,7 +11,7 @@ use common::{
     star_marginals, t3, t3_marginals, var,
 };
 
-/// Adds to `report` the comparison of the count of cardinalities of `graph` with the count of entries of `expected`. For each position of `expected`, it adds the comparison of the entry of `beliefs` at that position with the entry of `expected`, the comparison of the position of the identifier that `variables()` of `graph` yields at that position with the position, and, with such an identifier, the comparison of the entry of `beliefs` with `brute_force_marginal`.
+/// Adds to `report` the comparison of the count of cardinalities of `graph` and of the count of entries of `beliefs`, each with the count of entries of `expected`. For each position of `expected`, it adds the comparison of the entry of `beliefs` at that position with the entry of `expected`, the comparison of the position of the identifier that `variables()` of `graph` yields at that position with the position, and, with such an identifier, the comparison of the entry of `beliefs` with `brute_force_marginal`.
 fn check_beliefs(
     report: &mut Report,
     name: &str,
@@ -22,6 +22,11 @@ fn check_beliefs(
     report.same(
         &format!("{name}, count of variables"),
         &graph.cardinalities().len(),
+        &expected.len(),
+    );
+    report.same(
+        &format!("{name}, count of beliefs"),
+        &beliefs.len(),
         &expected.len(),
     );
     for (position, hand) in expected.iter().enumerate() {
@@ -47,7 +52,7 @@ fn check_beliefs(
     }
 }
 
-/// Adds to `report` the comparison of `expected_first` with the first round count, from 0 to `last`, at which the belief from `start` at each variable of `graph` is `==` to `brute_force_marginal`. It adds one line for each later round count up to `last` at which a belief is not equal. With no such first round count, it adds the comparison of each belief after `last` rounds with `brute_force_marginal`.
+/// For each position of the cardinalities of `graph`, adds to `report` the comparison of the position of the identifier that `variables()` yields at that position with the position. A position with no identifier has no marginal, and its belief counts as not equal. Adds the comparison of `expected_first` with the first round count, from 0 to `last`, at which the belief from `start` at each position is `==` to `brute_force_marginal`. It adds one line for each later round count up to `last` at which a belief is not equal. With no such first round count, it adds the comparison of each belief after `last` rounds with the marginal of its position.
 fn check_first_equal_round(
     report: &mut Report,
     name: &str,
@@ -56,10 +61,18 @@ fn check_first_equal_round(
     last: usize,
     expected_first: usize,
 ) {
-    let marginals: Vec<Rule> = graph
-        .variables()
-        .map(|variable| brute_force_marginal(graph, variable))
-        .collect();
+    let mut marginals: Vec<Option<Rule>> = Vec::new();
+    for position in 0..graph.cardinalities().len() {
+        let variable = graph.variables().nth(position);
+        report.same(
+            &format!(
+                "{name}, start {start}, variable {position}, position of the identifier from `variables()`"
+            ),
+            &variable.map(VarId::index),
+            &Some(position),
+        );
+        marginals.push(variable.map(|variable| brute_force_marginal(graph, variable)));
+    }
     let mut first: Option<usize> = None;
     for n in 0..=last {
         let beliefs = rounds_from(graph, start, n);
@@ -67,7 +80,7 @@ fn check_first_equal_round(
             .filter(|&position| {
                 !matches!(
                     (beliefs.get(position), marginals.get(position)),
-                    (Some(Ok(observed)), Some(Ok(marginal))) if observed == marginal
+                    (Some(Ok(observed)), Some(Some(Ok(marginal)))) if observed == marginal
                 )
             })
             .collect();
@@ -91,11 +104,15 @@ fn check_first_equal_round(
     if first.is_none() {
         let beliefs = rounds_from(graph, start, last);
         for (position, marginal) in marginals.iter().enumerate() {
-            report.belief_is_marginal(
-                &format!("{name}, start {start}, variable {position}, belief after {last} rounds"),
-                beliefs.get(position),
-                marginal,
-            );
+            if let Some(marginal) = marginal {
+                report.belief_is_marginal(
+                    &format!(
+                        "{name}, start {start}, variable {position}, belief after {last} rounds"
+                    ),
+                    beliefs.get(position),
+                    marginal,
+                );
+            }
         }
     }
 }

@@ -36,7 +36,7 @@ fn check_rounds(
         let variable = graph.variables().nth(position);
         report.same(
             &format!(
-                "{name}, {n} rounds, variable {position}, position of the identifier from `variables()`"
+                "{name}, start {start}, variable {position}, {n} rounds, position of the identifier from `variables()`"
             ),
             &variable.map(VarId::index),
             &Some(position),
@@ -144,7 +144,12 @@ fn belief_on_apart_with_weights() -> anyhow::Result<()> {
         Some(&belief(&g, 0, &[("f0→v0", &f0_v0)])),
         &ints(&[1, 1]),
     );
-    for n in [0, 1, 2, 5] {
+    report.belief(
+        "apart with weights, start 1, variable 0, belief after 0 rounds, the product of the start messages with no rule call",
+        rounds_from(&g, &q(1, 1), 0).first(),
+        &ints(&[1, 1]),
+    );
+    for n in [1, 2, 5] {
         report.belief(
             &format!("apart with weights, start 1, variable 0, belief after {n} rounds"),
             rounds_from(&g, &q(1, 1), n).first(),
