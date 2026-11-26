@@ -350,10 +350,11 @@ pub fn levels<R>(graph: &FactorGraph<R>) -> Result<Schedule, ScheduleError> {
             }
         }
     }
-    if placed.len() != ids.len() {
-        // A message with no level reads itself through a chain of inputs, and that chain is a cycle of the incidence graph.
-        return Err(ScheduleError::NotATree);
-    }
+    assert_eq!(
+        placed.len(),
+        ids.len(),
+        "invariant: each message of a graph whose `is_tree()` is `true` gets a level"
+    );
     placed.sort_unstable();
     let mut out: Vec<Vec<MessageId>> = Vec::new();
     for (level, id) in placed {

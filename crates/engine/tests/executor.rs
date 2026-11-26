@@ -2,11 +2,12 @@
 
 mod common;
 
+use std::num::NonZero;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
 
-use common::{Failures, LIMIT, block_on};
+use common::{Failures, LIMIT, block_on, payload_text};
 use tendrel_engine::Executor;
 use tokio_rayon::rayon;
 
@@ -43,14 +44,36 @@ fn thread_names_and_count() -> anyhow::Result<()> {
     failures.finish()
 }
 
+/// The value of the environment variable `name` as a `usize`, or `None` when the variable is not set or its text is not a `usize`.
+fn count_from(name: &str) -> Option<usize> {
+    std::env::var(name)
+        .ok()
+        .and_then(|text| text.parse::<usize>().ok())
+}
+
+/// The thread count that rayon-core 1.13.0 gives a pool whose builder has a thread count of 0, by `rayon-core-1.13.0/src/lib.rs:458-486` and `rayon-core-1.13.0/src/registry.rs:246`: the value of `RAYON_NUM_THREADS` when it is 1 or more; in other cases the value of `RAYON_RS_NUM_CPUS` when it is 1 or more and `RAYON_NUM_THREADS` is not 0; in other cases `std::thread::available_parallelism()`, or 1 when that call is `Err`. The result is at most `rayon::max_num_threads()`.
+fn default_thread_count() -> usize {
+    let parallelism = || thread::available_parallelism().map_or(1, NonZero::get);
+    let count = match count_from("RAYON_NUM_THREADS") {
+        Some(0) => parallelism(),
+        Some(count) => count,
+        None => match count_from("RAYON_RS_NUM_CPUS") {
+            Some(count) if count > 0 => count,
+            _ => parallelism(),
+        },
+    };
+    count.min(rayon::max_num_threads())
+}
+
 #[test]
 fn new_has_the_default_thread_count() -> anyhow::Result<()> {
+    let expected = default_thread_count();
     let executor = Executor::new()?;
     let zero = Executor::with_num_threads(0)?;
     let mut failures = Failures::default();
     failures.same("new: submitted() at the build", &executor.submitted(), &0);
     let (name, count) = block_on(executor.run(name_and_count));
-    let (_, default) = block_on(zero.run(name_and_count));
+    let (_, of_zero) = block_on(zero.run(name_and_count));
     failures.same(
         "new: the thread name that a job reads starts with tendrel-exec-",
         &name
@@ -59,9 +82,14 @@ fn new_has_the_default_thread_count() -> anyhow::Result<()> {
         &Some(true),
     );
     failures.same(
-        "new: thread count that a job reads, against the count of with_num_threads(0)",
+        "new: thread count that a job reads, against the rule of rayon-core for a builder with a count of 0",
         &count,
-        &default,
+        &expected,
+    );
+    failures.same(
+        "with_num_threads(0): thread count that a job reads, against the rule of rayon-core for a builder with a count of 0",
+        &of_zero,
+        &expected,
     );
     failures.same("new: submitted() after one run", &executor.submitted(), &1);
     failures.finish()
@@ -83,8 +111,8 @@ fn submit_gives_the_job_to_the_pool_with_no_poll() -> anyhow::Result<()> {
     );
     failures.same(
         "submit: value that the job sent before a poll of the future",
-        &receiver.recv_timeout(LIMIT).ok(),
-        &Some(7),
+        &receiver.recv_timeout(LIMIT),
+        &Ok(7),
     );
     failures.same("submit: value of the future", &block_on(future), &(true, 8));
     failures.same(
@@ -104,7 +132,12 @@ fn future_of_submit_outlives_the_borrow() -> anyhow::Result<()> {
     };
     let value = thread::spawn(move || block_on(future))
         .join()
-        .map_err(|_| anyhow::anyhow!("the thread that polls the future panicked"))?;
+        .map_err(|payload| {
+            anyhow::anyhow!(
+                "the thread that polls the future panicked with the text `{}`",
+                payload_text(payload.as_ref())
+            )
+        })?;
     let mut failures = Failures::default();
     failures.same(
         "D7 value of a future of submit, polled on another thread after the borrow ended",

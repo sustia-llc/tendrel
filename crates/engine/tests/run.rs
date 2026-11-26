@@ -1,4 +1,4 @@
-//! Runs of the engine with the static scheduler. On the chain, the star and T3 in each configuration: the beliefs against the hand marginals and against `brute_force_marginal`, the count of pool calls, and each message against the rounds from the unit messages. On the chain and the star in each configuration: each message against its hand value. Also the runtime and the pool of each configuration, a run of the star with no tokio runtime, `spawn_run` with no tokio runtime, the count of jobs at a gate together, one variable with no factor, a variable of cardinality 0, and the rows that pin the shared helpers.
+//! Runs of the engine with the static scheduler. On the chain, the star and T3 in each configuration: the beliefs against the hand marginals and against `brute_force_marginal`, the count of pool calls, and each message against the rounds from the unit messages. On the chain and the star in each configuration: each message against its hand value. Also the runtime and the pool of each configuration, a `run` and a `run_schedule` of the star with no tokio runtime, `spawn_run` with no tokio runtime, the count of jobs at a gate together, one variable with no factor, a variable of cardinality 0, and the rows that pin the shared helpers.
 
 #[macro_use]
 mod common;
@@ -8,14 +8,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
 
 use anyhow::Context;
 use common::{
-    Failures, Gate, LIMIT, Model, block_on, chain, check_configuration, fv, ints, payload_text, q,
-    rounds, show, star, star_levels, t3, var, vf,
+    Failures, Gate, LIMIT, Model, block_on, block_on_within, chain, check_configuration, fv, ints,
+    payload_text, q, rounds, show, star, star_levels, t3, var, vf,
 };
 use tendrel_core::Exact;
-use tendrel_engine::{Engine, Executor, Outcome, StaticScheduler, run};
+use tendrel_engine::{Engine, Executor, Outcome, StaticScheduler, run, run_schedule};
 use tendrel_graph::{FactorGraph, MessageId, Schedule, levels};
 use tendrel_rules::brute_force_marginal;
 use tokio::time::timeout;
@@ -301,6 +302,43 @@ fn star_with_no_runtime() -> anyhow::Result<()> {
 }
 
 #[test]
+fn star_schedule_with_no_runtime() -> anyhow::Result<()> {
+    let model = star();
+    let graph = model.graph(Exact::clone)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let future = run_schedule(
+        Arc::clone(&executor),
+        Arc::clone(&graph),
+        Schedule::from_levels(star_levels(&graph)?),
+        CancellationToken::new(),
+    );
+    let outcome = match catch_unwind(AssertUnwindSafe(|| block_on(future))) {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(error)) => anyhow::bail!(
+            "R5b star, run_schedule under a hand block_on: observed Err({error:?}), expected Ok"
+        ),
+        Err(payload) => anyhow::bail!(
+            "R5b star, run_schedule under a hand block_on: observed a panic with the text `{}`, expected Ok",
+            payload_text(payload.as_ref())
+        ),
+    };
+    let mut failures = Failures::default();
+    check_marginals(
+        &mut failures,
+        "R5b star, run_schedule under a hand block_on,",
+        &model,
+        &graph,
+        outcome.beliefs(),
+    )?;
+    failures.same(
+        "R5b star, run_schedule under a hand block_on, submitted()",
+        &executor.submitted(),
+        &16,
+    );
+    failures.finish()
+}
+
+#[test]
 fn spawn_run_with_no_runtime_panics() -> anyhow::Result<()> {
     let graph = star().graph(Exact::clone)?;
     let executor = Arc::new(Executor::with_num_threads(4)?);
@@ -337,7 +375,7 @@ async fn gate_star_ct_pool4() -> anyhow::Result<()> {
         tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(3)),
     )
     .await
-    .context("R7: the wait at the gate has no end")??;
+    .context("R7: the wait at the gate has no end")???;
     GATE.open();
     let result = timeout(LIMIT, handle)
         .await
@@ -490,6 +528,44 @@ fn helper_rows_of_the_collector() -> anyhow::Result<()> {
         entries == expected,
         "finish after entries on two rows that differ: observed {entries:?}, expected {expected:?}"
     );
+    let dropped = catch_unwind(|| {
+        let mut unfinished = Failures::default();
+        unfinished.same("row d", &1, &2);
+    })
+    .map_err(|payload| payload_text(payload.as_ref()));
+    let expected = Err(
+        "a collector was dropped with 1 mismatch(es) that `finish` did not report:\nrow d: observed 1, expected 2"
+            .to_owned(),
+    );
+    anyhow::ensure!(
+        dropped == expected,
+        "drop of a collector with one mismatch and no finish: observed {dropped:?}, expected {expected:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn helper_rows_of_block_on() -> anyhow::Result<()> {
+    let value = block_on_within(Duration::from_millis(50), async { 7 });
+    anyhow::ensure!(
+        value == 7,
+        "block_on_within on a future that is ready: observed {value}, expected 7"
+    );
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let caught = catch_unwind(|| {
+            block_on_within(Duration::from_millis(50), std::future::pending::<()>());
+        });
+        let _ = sender.send(caught.map_err(|payload| payload_text(payload.as_ref())));
+    });
+    let observed = receiver.recv_timeout(LIMIT);
+    let expected = Ok(Err(
+        "block_on timed out: the future is pending after 50ms".to_owned()
+    ));
+    anyhow::ensure!(
+        observed == expected,
+        "block_on_within with a limit of 50 ms on a future that is never ready, on a thread that reports within {LIMIT:?}: observed {observed:?}, expected {expected:?}"
+    );
     Ok(())
 }
 
@@ -610,7 +686,10 @@ fn helper_rows_of_rounds() -> anyhow::Result<()> {
 fn helper_rows_of_the_gate() -> anyhow::Result<()> {
     static GATE: Gate = Gate::new();
     let (sender, receiver) = mpsc::channel();
-    let before = GATE.highest_after_wait_for(0);
+    let before = GATE.highest_after_wait_for(0)?;
+    let short = GATE
+        .highest_after_wait_within(1, Duration::from_millis(50))
+        .map_err(|error| error.to_string());
     for index in 0..2 {
         let sender = sender.clone();
         thread::spawn(move || {
@@ -618,26 +697,35 @@ fn helper_rows_of_the_gate() -> anyhow::Result<()> {
             let _ = sender.send(index);
         });
     }
-    let highest = GATE.highest_after_wait_for(2);
-    let early = receiver.try_recv().ok();
+    let highest = GATE.highest_after_wait_for(2)?;
+    let early = receiver.try_recv();
     GATE.open();
-    let mut returned = vec![
-        receiver.recv_timeout(LIMIT).ok(),
-        receiver.recv_timeout(LIMIT).ok(),
-    ];
-    returned.sort();
+    let mut returned = vec![receiver.recv_timeout(LIMIT), receiver.recv_timeout(LIMIT)];
+    returned.sort_by_key(|value| value.as_ref().ok().copied());
     let mut failures = Failures::default();
     failures.same("gate: highest count before a pass", &before, &0);
+    failures.same(
+        "gate: a wait of 50 ms for 1 thread before a pass",
+        &short,
+        &Err(
+            "the wait at the gate timed out after 50ms: observed 0 thread(s) inside `pass` together, expected 1"
+                .to_owned(),
+        ),
+    );
     failures.same("gate: highest count with two threads in pass", &highest, &2);
-    failures.same("gate: a pass that returned before open", &early, &None);
+    failures.same(
+        "gate: a pass that returned before open",
+        &early,
+        &Err(mpsc::TryRecvError::Empty),
+    );
     failures.same(
         "gate: the passes that returned after open",
         &returned,
-        &vec![Some(0), Some(1)],
+        &vec![Ok(0), Ok(1)],
     );
     failures.same(
         "gate: highest count after the two passes returned",
-        &GATE.highest_after_wait_for(0),
+        &GATE.highest_after_wait_for(0)?,
         &2,
     );
     failures.finish()

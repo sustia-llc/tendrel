@@ -1,4 +1,4 @@
-//! The helpers that the test targets of the engine share: the limit of a wait, `Exact` values and their text, the chain, the star, T3 and the triangle K with the hand marginals of the three trees, message identifiers by position, the hand levels of the star, the messages after a count of rounds from the unit messages, a `block_on` with no tokio runtime, a gate for pool threads, the text of a panic payload, the collector of the mismatches of one test, the runtime and the pool of a configuration, and two macros: a carrier with a hook in `mul`, and one test for each configuration.
+//! The helpers that the test targets of the engine share: the limit of a wait, `Exact` values and their text, the chain, the star, T3 and the triangle K with the hand marginals of the three trees, message identifiers by position, the hand levels of the star, the messages after a count of rounds from the unit messages, a `block_on` with no tokio runtime and with a limit, a gate for pool threads, the text of a panic payload, the collector of the mismatches of one test, the runtime and the pool of a configuration, and two macros: a carrier with a hook in `mul`, and one test for each configuration.
 
 #![allow(
     dead_code,
@@ -9,10 +9,10 @@ use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::pin::pin;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tendrel_core::{Exact, Semiring};
 use tendrel_engine::Executor;
@@ -253,8 +253,14 @@ impl Wake for Unpark {
     }
 }
 
-/// The value of `future`, from polls on the calling thread with no tokio runtime. After a poll that is pending, the thread parks until the waker of the poll runs.
+/// The value of `block_on_within` with the limit `LIMIT`.
 pub fn block_on<F: Future>(future: F) -> F::Output {
+    block_on_within(LIMIT, future)
+}
+
+/// The value of `future`, from polls on the calling thread with no tokio runtime. After a poll that is pending, the thread parks until the waker of the poll runs or until `limit` passed since the call. It panics with a text that holds `timed out` when a poll is pending after `limit` passed since the call.
+pub fn block_on_within<F: Future>(limit: Duration, future: F) -> F::Output {
+    let deadline = Instant::now() + limit;
     let waker = Waker::from(Arc::new(Unpark(thread::current())));
     let mut context = Context::from_waker(&waker);
     let mut future = pin!(future);
@@ -262,7 +268,12 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
             return value;
         }
-        thread::park();
+        let now = Instant::now();
+        assert!(
+            now < deadline,
+            "block_on timed out: the future is pending after {limit:?}"
+        );
+        thread::park_timeout(deadline - now);
     }
 }
 
@@ -290,11 +301,14 @@ impl Gate {
         }
     }
 
+    /// The state of the gate. It panics when the lock is poisoned.
     fn state(&self) -> MutexGuard<'_, GateState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state
+            .lock()
+            .expect("invariant: no thread panics while it holds the lock of the gate")
     }
 
-    /// Blocks the calling thread until `open` ran.
+    /// Blocks the calling thread until `open` ran. It panics when the lock is poisoned.
     pub fn pass(&self) {
         let mut state = self.state();
         state.inside += 1;
@@ -303,23 +317,37 @@ impl Gate {
         let mut state = self
             .changed
             .wait_while(state, |state| !state.open)
-            .unwrap_or_else(PoisonError::into_inner);
+            .expect("invariant: no thread panics while it holds the lock of the gate");
         state.inside -= 1;
     }
 
-    /// Opens the gate for each call of `pass`, before and after this call.
+    /// Opens the gate for each call of `pass`, before and after this call. It panics when the lock is poisoned.
     pub fn open(&self) {
         self.state().open = true;
         self.changed.notify_all();
     }
 
-    /// Blocks the calling thread until `count` threads or more were inside `pass` together, or until `LIMIT` passed. It returns the highest count of threads inside `pass` together at that time.
-    pub fn highest_after_wait_for(&self, count: usize) -> usize {
-        let (state, _) = self
+    /// The value of `highest_after_wait_within` with the limit `LIMIT`.
+    pub fn highest_after_wait_for(&self, count: usize) -> anyhow::Result<usize> {
+        self.highest_after_wait_within(count, LIMIT)
+    }
+
+    /// Blocks the calling thread until `count` threads or more were inside `pass` together, and returns the highest count of threads inside `pass` together at that time. It is `Err` with a text that holds `timed out` when `limit` passed first. It panics when the lock is poisoned.
+    pub fn highest_after_wait_within(
+        &self,
+        count: usize,
+        limit: Duration,
+    ) -> anyhow::Result<usize> {
+        let (state, result) = self
             .changed
-            .wait_timeout_while(self.state(), LIMIT, |state| state.highest < count)
-            .unwrap_or_else(PoisonError::into_inner);
-        state.highest
+            .wait_timeout_while(self.state(), limit, |state| state.highest < count)
+            .expect("invariant: no thread panics while it holds the lock of the gate");
+        anyhow::ensure!(
+            !result.timed_out(),
+            "the wait at the gate timed out after {limit:?}: observed {} thread(s) inside `pass` together, expected {count}",
+            state.highest
+        );
+        Ok(state.highest)
     }
 }
 
@@ -334,9 +362,22 @@ pub fn payload_text(payload: &(dyn Any + Send)) -> String {
     }
 }
 
-/// The mismatches of one test. Each check prints one line `OBS` with the observed value, and `finish` is `Err` with each mismatch.
+/// The mismatches of one test. Each check prints one line `OBS` with the observed value, and `finish` is `Err` with each mismatch. A drop of a collector panics when it holds a mismatch that `finish` did not report and the thread is not panicking.
 #[derive(Default)]
+#[must_use]
 pub struct Failures(Vec<String>);
+
+impl Drop for Failures {
+    fn drop(&mut self) {
+        if !self.0.is_empty() && !thread::panicking() {
+            panic!(
+                "a collector was dropped with {} mismatch(es) that `finish` did not report:\n{}",
+                self.0.len(),
+                self.0.join("\n")
+            );
+        }
+    }
+}
 
 impl Failures {
     /// Adds one mismatch when `observed` is not `==` to `expected`.
@@ -362,12 +403,13 @@ impl Failures {
     }
 
     /// `Ok` with no mismatch, and `Err` with the count and the text of each mismatch in other cases.
-    pub fn finish(self) -> anyhow::Result<()> {
+    pub fn finish(mut self) -> anyhow::Result<()> {
+        let mismatches = std::mem::take(&mut self.0);
         anyhow::ensure!(
-            self.0.is_empty(),
+            mismatches.is_empty(),
             "{} mismatch(es):\n{}",
-            self.0.len(),
-            self.0.join("\n")
+            mismatches.len(),
+            mismatches.join("\n")
         );
         Ok(())
     }

@@ -1,4 +1,4 @@
-//! Runs over two more carriers: `Tropical` on the star in each configuration, against two hand beliefs and `brute_force_marginal`, and a carrier that counts its clones in one `run_schedule` on the star.
+//! Runs over two more carriers: `Tropical` on the star in each configuration, against two hand beliefs and `brute_force_marginal`, and a carrier that counts its clones in one `run_schedule` on the star, against its clones in the rule calls of that run outside the engine.
 
 #[macro_use]
 mod common;
@@ -10,8 +10,8 @@ use anyhow::Context;
 use common::{Failures, LIMIT, q, star, star_levels, var};
 use tendrel_core::{Exact, Semiring, Tropical};
 use tendrel_engine::{Engine, Executor, StaticScheduler, run_schedule};
-use tendrel_graph::Schedule;
-use tendrel_rules::brute_force_marginal;
+use tendrel_graph::{MessageId, Schedule};
+use tendrel_rules::{belief, brute_force_marginal, factor_to_variable, variable_to_factor};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
@@ -115,7 +115,8 @@ impl Semiring for Counted {
 async fn counted_clones_on_the_star() -> anyhow::Result<()> {
     let model = star();
     let graph = model.graph(|entry| Counted(entry.clone()))?;
-    let schedule = Schedule::from_levels(star_levels(&graph)?);
+    let levels = star_levels(&graph)?;
+    let schedule = Schedule::from_levels(levels.clone());
     let executor = Arc::new(Executor::with_num_threads(4)?);
     let before = CLONES.load(Ordering::SeqCst);
     let result = timeout(
@@ -134,11 +135,43 @@ async fn counted_clones_on_the_star() -> anyhow::Result<()> {
         Ok(outcome) => outcome,
         Err(error) => anyhow::bail!("C1: observed Err({error:?}), expected Ok"),
     };
+    let stored = |id: MessageId| {
+        outcome
+            .message(id)
+            .with_context(|| format!("C1: the outcome holds no message {id}"))
+    };
+    let before_rules = CLONES.load(Ordering::SeqCst);
+    for &id in levels.iter().flatten() {
+        let ids = graph
+            .inputs(id)
+            .with_context(|| format!("C1: the star has no message {id}"))?;
+        let incoming: Vec<&[Counted]> = ids.into_iter().map(stored).collect::<Result<_, _>>()?;
+        match id {
+            MessageId::VariableToFactor { variable, factor } => {
+                variable_to_factor(&graph, variable, factor, &incoming)?
+            }
+            MessageId::FactorToVariable { factor, variable } => {
+                factor_to_variable(&graph, factor, variable, &incoming)?
+            }
+        };
+    }
+    for variable in graph.variables() {
+        let ids = graph
+            .belief_inputs(variable)
+            .context("C1: the star has no variable of its own list")?;
+        let incoming: Vec<&[Counted]> = ids.into_iter().map(stored).collect::<Result<_, _>>()?;
+        belief(&graph, variable, &incoming)?;
+    }
+    let of_rules = CLONES.load(Ordering::SeqCst) - before_rules;
+    anyhow::ensure!(
+        of_rules > 0,
+        "fixture: the 16 rule calls outside the engine made {of_rules} clones of Counted, expected 1 or more"
+    );
     let mut failures = Failures::default();
     failures.same(
-        "C1 clones of Counted in one run_schedule on the star",
+        "C1 clones of Counted in one run_schedule on the star, against the clones of its 16 rule calls outside the engine, on borrowed inputs",
         &(after - before),
-        &47,
+        &of_rules,
     );
     for (position, expected) in model.marginals.iter().enumerate() {
         let observed: Option<Vec<Exact>> = outcome

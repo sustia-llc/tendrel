@@ -1,4 +1,4 @@
-//! The lifecycle of an engine: a shutdown with no run, a `spawn_run` after a shutdown, a shutdown while jobs wait at a gate, in each configuration, and the token of an engine with a parent.
+//! The lifecycle of an engine: a shutdown with no run, a `spawn_run` after a shutdown, a shutdown while one job or more waits at a gate, in each configuration, and the token of an engine with a parent.
 
 #[macro_use]
 mod common;
@@ -77,7 +77,7 @@ configurations!(
             tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(1)),
         )
         .await
-        .context("L3: the wait at the gate has no end")??;
+        .context("L3: the wait at the gate has no end")???;
         let mut failures = Failures::default();
         failures.same(
             &format!("L3 {config} a job is at the gate before shutdown"),
