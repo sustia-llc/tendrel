@@ -4,6 +4,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-11-26
+
+### Added
+
+- `crates/engine`: the package `tendrel-engine`.
+  - `Executor` is a rayon thread pool with `submit`, `run` and the count
+    `submitted`. Its error type is `ExecutorError`.
+  - `Scheduler` is a sealed trait. `StaticScheduler` returns `levels(graph)`.
+  - `run` and `run_schedule` are one run of a factor graph by a schedule.
+    Each one returns an `Outcome`, with `beliefs`, `message` and
+    `message_count`, or an `EngineError`.
+  - `Engine` has `new`, `with_parent`, `cancellation_token`, `spawn_run` and
+    `shutdown`.
+- `crates/graph`: `MessageId`, `Schedule`, `ScheduleError`, the function
+  `levels`, and the methods `FactorGraph::inputs` and
+  `FactorGraph::belief_inputs`.
+- `crates/rules`: the function `belief`.
+- `crates/core`: the min-plus carrier `Tropical`.
+- `crates/engine/tests/`: the test files `run.rs`, `errors.rs`,
+  `lifecycle.rs`, `carrier.rs` and `executor.rs`, with the helper module
+  `common/`.
+- `crates/graph/tests/schedule.rs` and `crates/rules/tests/belief_rule.rs`.
+- `crates/core/tests/semiring_laws.rs`: the laws on `Tropical`.
+- `docs/diagrams/`: the diagrams `lean-modules.svg`, `bridge.svg` and
+  `engine-run.svg`.
+- `README.md`: the sections Results, The engine, Architecture, WebAssembly,
+  Documentation and Acknowledgments, with the three diagrams.
+
+### Changed
+
+- `Cargo.toml`: the member `crates/engine`, and the workspace dependencies
+  `tendrel-rules`, `tokio`, `tokio-rayon` and `tokio-util`.
+- `THIRD-PARTY.md`: one row for `Executor`.
+- `CLAUDE.md` names four members.
+
 ## [0.3.2] - 2026-11-26
 
 ### Added
