@@ -1,0 +1,892 @@
+//! The errors of a run, each with its count of pool calls: a token that is cancelled before the start, in each configuration; a token that a rule cancels, in each configuration; a schedule with two levels in the wrong order; a schedule with one message left out, for an input of the belief of the first variable and of the last one; a schedule of another graph; a message of a factor whose scope does not hold the variable; a rule that cannot reserve its result, in a message job and in a belief job, with the job that the error names; and a graph that is not a tree, for `run` and for `run_schedule`. A level with a rule that returns an error and a later job: a run and a shutdown that do not return while the later job is at a gate, and a panic of the later job at the `JoinHandle`. A token that a rule cancels on a pool of 1: the count of `mul` calls of a level and of the beliefs. A token that the two jobs of the last level cancel after they started. A token that the three jobs of level 1 of the star cancel after they started. Also a schedule with one level twice, and a panic in a rule, at the `JoinHandle` and on a thread with no tokio runtime.
+
+#[macro_use]
+mod common;
+
+use std::collections::TryReserveError;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use anyhow::Context;
+use common::{
+    Failures, Gate, LIMIT, block_on, chain, fv, ints, payload_text, star, star_levels, triangle_k,
+    var, vf,
+};
+use tendrel_core::Exact;
+use tendrel_engine::{Engine, EngineError, Executor, Job, StaticScheduler, run, run_schedule};
+use tendrel_graph::{FactorGraph, MessageId, Schedule, ScheduleError};
+use tendrel_rules::RulesError;
+use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
+
+configurations!(
+    cancelled_before_ct_pool1,
+    cancelled_before_ct_pool4,
+    cancelled_before_mt_pool4,
+    |config, pool| {
+        let graph = star().graph(Exact::clone)?;
+        let mut failures = Failures::default();
+        let early: anyhow::Result<()> = async {
+            let executor = Arc::new(Executor::with_num_threads(pool)?);
+            let token = CancellationToken::new();
+            token.cancel();
+            let direct = run(
+                Arc::clone(&executor),
+                Arc::clone(&graph),
+                StaticScheduler,
+                token.clone(),
+            );
+            let direct = timeout(LIMIT, direct)
+                .await
+                .context("E1: run has no end")?
+                .map(|outcome| outcome.message_count());
+            failures.same(
+                &format!("E1 {config} run under a cancelled token"),
+                &direct,
+                &Err(EngineError::Cancelled),
+            );
+            failures.same(
+                &format!("E1 {config} submitted() after run"),
+                &executor.submitted(),
+                &0,
+            );
+
+            let executor = Arc::new(Executor::with_num_threads(pool)?);
+            let scheduled = run_schedule(
+                Arc::clone(&executor),
+                Arc::clone(&graph),
+                Schedule::from_levels(star_levels(&graph)?),
+                token,
+            );
+            let scheduled = timeout(LIMIT, scheduled)
+                .await
+                .context("E1: run_schedule has no end")?
+                .map(|outcome| outcome.message_count());
+            failures.same(
+                &format!("E1 {config} run_schedule under a cancelled token"),
+                &scheduled,
+                &Err(EngineError::Cancelled),
+            );
+            failures.same(
+                &format!("E1 {config} submitted() after run_schedule"),
+                &executor.submitted(),
+                &0,
+            );
+
+            let executor = Arc::new(Executor::with_num_threads(pool)?);
+            let engine = Engine::new(Arc::clone(&executor));
+            engine.cancellation_token().cancel();
+            let handle = engine.spawn_run(Arc::clone(&graph), StaticScheduler);
+            let spawned = timeout(LIMIT, handle)
+                .await
+                .context("E1: spawn_run has no end")??
+                .map(|outcome| outcome.message_count());
+            failures.same(
+                &format!("E1 {config} spawn_run under a cancelled token"),
+                &spawned,
+                &Err(EngineError::Cancelled),
+            );
+            failures.same(
+                &format!("E1 {config} submitted() after spawn_run"),
+                &executor.submitted(),
+                &0,
+            );
+            Ok(())
+        }
+        .await;
+        failures.finish_after(early)
+    }
+);
+
+configurations!(
+    cancel_on_mul_ct_pool1,
+    cancel_on_mul_ct_pool4,
+    cancel_on_mul_mt_pool4,
+    |config, pool| {
+        static TOKEN: OnceLock<CancellationToken> = OnceLock::new();
+        carrier_with_mul_hook!(CancelOnMul, {
+            if let Some(token) = TOKEN.get() {
+                token.cancel();
+            }
+        });
+        let graph = star().graph(|entry| CancelOnMul(entry.clone()))?;
+        let executor = Arc::new(Executor::with_num_threads(pool)?);
+        let engine = Engine::new(Arc::clone(&executor));
+        anyhow::ensure!(
+            TOKEN.set(engine.cancellation_token().clone()).is_ok(),
+            "fixture: the token of the test was set before"
+        );
+        let handle = engine.spawn_run(graph, StaticScheduler);
+        let result = timeout(LIMIT, handle)
+            .await
+            .context("E2: spawn_run has no end")??
+            .map(|outcome| outcome.message_count());
+        let mut failures = Failures::default();
+        failures.same(
+            &format!("E2 {config} run result with CancelOnMul on the star"),
+            &result,
+            &Err(EngineError::Cancelled),
+        );
+        failures.same(
+            &format!("E2 {config} submitted()"),
+            &executor.submitted(),
+            &7,
+        );
+        failures.finish()
+    }
+);
+
+/// The result of `run_schedule` of `graph` with the levels `levels`, on `executor` and under a new token: the message count of the outcome, or the error. It is `Err` of the test when the run has no end within `LIMIT`.
+async fn scheduled(
+    what: &str,
+    executor: &Arc<Executor>,
+    graph: &Arc<FactorGraph<Exact>>,
+    levels: Vec<Vec<MessageId>>,
+) -> anyhow::Result<Result<usize, EngineError>> {
+    let result = run_schedule(
+        Arc::clone(executor),
+        Arc::clone(graph),
+        Schedule::from_levels(levels),
+        CancellationToken::new(),
+    );
+    Ok(timeout(LIMIT, result)
+        .await
+        .with_context(|| format!("{what}: run_schedule has no end within {LIMIT:?}"))?
+        .map(|outcome| outcome.message_count()))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn levels_in_the_wrong_order() -> anyhow::Result<()> {
+    let graph = star().graph(Exact::clone)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let mut levels = star_levels(&graph)?;
+    levels.swap(1, 2);
+    let result = scheduled("E3", &executor, &graph, levels).await?;
+    let mut failures = Failures::default();
+    failures.same(
+        "E3 star with the levels 0, 2, 1, 3",
+        &result,
+        &Err(EngineError::MissingInput {
+            needed_by: vf(&graph, 1, 0)?,
+            missing: fv(&graph, 1, 1)?,
+        }),
+    );
+    failures.same("E3 submitted()", &executor.submitted(), &4);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn message_left_out() -> anyhow::Result<()> {
+    let graph = star().graph(Exact::clone)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let left_out = fv(&graph, 0, 0)?;
+    let mut levels = star_levels(&graph)?;
+    for level in &mut levels {
+        level.retain(|&message| message != left_out);
+    }
+    let held: usize = levels.iter().map(Vec::len).sum();
+    anyhow::ensure!(
+        held == 11,
+        "fixture: the levels hold {held} messages, expected 11"
+    );
+    let result = scheduled("E4", &executor, &graph, levels).await?;
+    let mut failures = Failures::default();
+    failures.same(
+        "E4 star with no f0→v0 in the schedule",
+        &result,
+        &Err(EngineError::MissingBeliefInput {
+            variable: var(&graph, 0)?,
+            missing: left_out,
+        }),
+    );
+    failures.same("E4 submitted()", &executor.submitted(), &12);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn schedule_of_another_graph() -> anyhow::Result<()> {
+    let star_graph = star().graph(Exact::clone)?;
+    let graph = chain().graph(Exact::clone)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let result = scheduled("E5", &executor, &graph, star_levels(&star_graph)?).await?;
+    let mut failures = Failures::default();
+    failures.same(
+        "E5 chain with the schedule of the star",
+        &result,
+        &Err(EngineError::UnknownMessage {
+            message: vf(&star_graph, 3, 2)?,
+        }),
+    );
+    failures.same("E5 submitted()", &executor.submitted(), &1);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn message_outside_a_scope() -> anyhow::Result<()> {
+    let graph = star().graph(Exact::clone)?;
+    let first = Arc::new(Executor::with_num_threads(4)?);
+    let from_variable = vf(&graph, 0, 1)?;
+    let of_variable = scheduled(
+        "v0→f1",
+        &first,
+        &graph,
+        vec![vec![vf(&graph, 0, 0)?, from_variable]],
+    )
+    .await?;
+    let second = Arc::new(Executor::with_num_threads(4)?);
+    let from_factor = fv(&graph, 1, 0)?;
+    let of_factor = scheduled(
+        "f1→v0",
+        &second,
+        &graph,
+        vec![vec![vf(&graph, 0, 0)?], vec![from_factor]],
+    )
+    .await?;
+    let mut failures = Failures::default();
+    failures.same(
+        "star with the one level v0→f0, v0→f1, where the scope of factor 1 does not hold variable 0",
+        &of_variable,
+        &Err(EngineError::UnknownMessage {
+            message: from_variable,
+        }),
+    );
+    failures.same(
+        "submitted() after the level v0→f0, v0→f1",
+        &first.submitted(),
+        &1,
+    );
+    failures.same(
+        "star with the levels v0→f0 and f1→v0, where the scope of factor 1 does not hold variable 0",
+        &of_factor,
+        &Err(EngineError::UnknownMessage {
+            message: from_factor,
+        }),
+    );
+    failures.same(
+        "submitted() after the levels v0→f0 and f1→v0",
+        &second.submitted(),
+        &2,
+    );
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn message_in_two_levels() -> anyhow::Result<()> {
+    let model = star();
+    let graph = model.graph(Exact::clone)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let mut levels = star_levels(&graph)?;
+    let again = levels
+        .get(1)
+        .cloned()
+        .context("fixture: the star has no level 1")?;
+    levels.insert(2, again);
+    let result = run_schedule(
+        Arc::clone(&executor),
+        Arc::clone(&graph),
+        Schedule::from_levels(levels),
+        CancellationToken::new(),
+    );
+    let result = timeout(LIMIT, result)
+        .await
+        .context("star with level 1 twice: run_schedule has no end")?
+        .map(|outcome| (outcome.message_count(), outcome.beliefs().to_vec()));
+    let mut failures = Failures::default();
+    failures.same(
+        "star with the levels 0, 1, 1, 2, 3: message count and beliefs",
+        &result,
+        &Ok((12, model.marginals.clone())),
+    );
+    failures.same(
+        "star with the levels 0, 1, 1, 2, 3: submitted()",
+        &executor.submitted(),
+        &20,
+    );
+    failures.finish()
+}
+
+fn reservation_failure() -> anyhow::Result<TryReserveError> {
+    match Vec::<Exact>::new().try_reserve_exact(usize::MAX) {
+        Err(source) => Ok(source),
+        Ok(()) => anyhow::bail!("the reservation of usize::MAX entries succeeded"),
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rule_error_of_a_message_job() -> anyhow::Result<()> {
+    let graph = Arc::new(FactorGraph::<Exact>::new(
+        vec![usize::MAX, 0],
+        vec![(vec![0, 1], vec![])],
+    )?);
+    let failed = vf(&graph, 0, 0)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let engine = Engine::new(Arc::clone(&executor));
+    let handle = engine.spawn_run(graph, StaticScheduler);
+    let result = timeout(LIMIT, handle)
+        .await
+        .context("cardinalities [usize::MAX, 0]: spawn_run has no end")??
+        .map(|outcome| outcome.message_count());
+    let mut failures = Failures::default();
+    failures.same(
+        "cardinalities [usize::MAX, 0] with one factor on [0, 1]: run result",
+        &result,
+        &Err(EngineError::Rule {
+            job: Job::Message(failed),
+            source: RulesError::Allocation {
+                cardinality: usize::MAX,
+                source: reservation_failure()?,
+            },
+        }),
+    );
+    failures.same(
+        "cardinalities [usize::MAX, 0] with one factor on [0, 1]: submitted()",
+        &executor.submitted(),
+        &3,
+    );
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn rule_error_of_a_belief_job() -> anyhow::Result<()> {
+    let graph = Arc::new(FactorGraph::<Exact>::new(vec![usize::MAX], vec![])?);
+    let failed = var(&graph, 0)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let result = run_schedule(
+        Arc::clone(&executor),
+        graph,
+        Schedule::from_levels(vec![]),
+        CancellationToken::new(),
+    );
+    let result = timeout(LIMIT, result)
+        .await
+        .context("cardinalities [usize::MAX]: run_schedule has no end")?
+        .map(|outcome| outcome.message_count());
+    let mut failures = Failures::default();
+    failures.same(
+        "cardinalities [usize::MAX] with no factor and a schedule of 0 levels: run result",
+        &result,
+        &Err(EngineError::Rule {
+            job: Job::Belief(failed),
+            source: RulesError::Allocation {
+                cardinality: usize::MAX,
+                source: reservation_failure()?,
+            },
+        }),
+    );
+    failures.same(
+        "cardinalities [usize::MAX] with no factor and a schedule of 0 levels: submitted()",
+        &executor.submitted(),
+        &2,
+    );
+    failures.finish()
+}
+
+/// A tree with the cardinalities `[usize::MAX, 0, 2, 2, 0]` and three factors: factor 0 on `[0, 1, 2]` and factor 1 on `[0, 4]`, each with an empty table, and factor 2 on `[2, 3]` with the table 1, 2, 3, 4, where each entry is `lift` of the value. It is `Err` when level 1 of `levels` is not `[f1→v0, f2→v2]`.
+fn error_beside_a_product<R>(lift: impl Fn(&Exact) -> R) -> anyhow::Result<Arc<FactorGraph<R>>> {
+    let table = ints(&[1, 2, 3, 4]).iter().map(lift).collect();
+    let graph = Arc::new(FactorGraph::new(
+        vec![usize::MAX, 0, 2, 2, 0],
+        vec![
+            (vec![0, 1, 2], vec![]),
+            (vec![0, 4], vec![]),
+            (vec![2, 3], table),
+        ],
+    )?);
+    let schedule = tendrel_graph::levels(&graph)?;
+    let observed = schedule.levels().get(1);
+    let expected = vec![fv(&graph, 1, 0)?, fv(&graph, 2, 2)?];
+    anyhow::ensure!(
+        observed == Some(&expected),
+        "fixture: observed level 1 {observed:?}, expected {expected:?}"
+    );
+    Ok(graph)
+}
+
+/// The `Rule` error of the message `f1→v0` of `graph`, a graph of `error_beside_a_product`.
+fn error_of_the_first_job<R>(graph: &FactorGraph<R>) -> anyhow::Result<EngineError> {
+    Ok(EngineError::Rule {
+        job: Job::Message(fv(graph, 1, 0)?),
+        source: RulesError::Allocation {
+            cardinality: usize::MAX,
+            source: reservation_failure()?,
+        },
+    })
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn level_awaits_a_job_at_the_gate_after_an_error() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static PASSED: AtomicUsize = AtomicUsize::new(0);
+    carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+        PASSED.fetch_add(1, Ordering::SeqCst);
+    });
+    let graph = error_beside_a_product(|entry| GateOnMul(entry.clone()))?;
+    let expected = error_of_the_first_job(&graph)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let future = run(
+        Arc::clone(&executor),
+        graph,
+        StaticScheduler,
+        CancellationToken::new(),
+    );
+    let mut task = tokio::spawn(async move {
+        let result = future.await.map(|outcome| outcome.message_count());
+        (result, PASSED.load(Ordering::SeqCst))
+    });
+    timeout(
+        LIMIT + LIMIT,
+        tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(1)),
+    )
+    .await
+    .context("A1: the wait at the gate has no end")???;
+    let early = timeout(Duration::from_millis(50), &mut task).await;
+    let mut failures = Failures::default();
+    failures.same(
+        "A1 the run returned within 50 ms, with the job of f2→v2 at the gate",
+        &early.is_ok(),
+        &false,
+    );
+    GATE.open();
+    let joined = match early {
+        Ok(joined) => joined.context("A1: the task of the run did not end with a value"),
+        Err(_) => timeout(LIMIT, task)
+            .await
+            .context("A1: the run has no end after the gate opened")
+            .and_then(|joined| joined.context("A1: the task of the run did not end with a value")),
+    };
+    let (result, passed) = match joined {
+        Ok(ended) => ended,
+        Err(error) => return failures.finish_after(Err(error)),
+    };
+    failures.same("A1 run result", &result, &Err(expected));
+    failures.same(
+        "A1 mul calls that passed the gate when the run returned",
+        &passed,
+        &4,
+    );
+    failures.same("A1 submitted()", &executor.submitted(), &6);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn panic_of_a_later_job_comes_before_an_error() -> anyhow::Result<()> {
+    let graph = error_beside_a_product(|entry| PanicOnMul(entry.clone()))?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let engine = Engine::new(Arc::clone(&executor));
+    let handle = engine.spawn_run(graph, StaticScheduler);
+    let joined = timeout(LIMIT, handle)
+        .await
+        .context("A2: spawn_run has no end")?;
+    let observed = match joined {
+        Ok(result) => format!(
+            "the task ended with {:?}",
+            result.map(|outcome| outcome.message_count())
+        ),
+        Err(error) if error.is_panic() => format!(
+            "JoinError with is_panic(), payload: {}",
+            payload_text(error.into_panic().as_ref())
+        ),
+        Err(error) => format!("JoinError with no panic: {error}"),
+    };
+    let mut failures = Failures::default();
+    failures.same(
+        "A2 JoinHandle of spawn_run, where the rule of f1→v0 returns Err and the rule of f2→v2 panics",
+        &observed.as_str(),
+        &"JoinError with is_panic(), payload: planted panic in mul",
+    );
+    failures.same("A2 submitted()", &executor.submitted(), &6);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn shutdown_awaits_a_job_at_the_gate_after_an_error() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+    });
+    let graph = error_beside_a_product(|entry| GateOnMul(entry.clone()))?;
+    let expected = error_of_the_first_job(&graph)?;
+    let executor = Arc::new(Executor::with_num_threads(1)?);
+    let engine = Engine::new(Arc::clone(&executor));
+    let handle = engine.spawn_run(graph, StaticScheduler);
+    timeout(
+        LIMIT + LIMIT,
+        tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(1)),
+    )
+    .await
+    .context("A3: the wait at the gate has no end")???;
+    let first = timeout(Duration::from_millis(50), engine.shutdown()).await;
+    let mut failures = Failures::default();
+    failures.same(
+        "A3 shutdown returned within 50 ms, with the job of f2→v2 at the gate",
+        &first.is_ok(),
+        &false,
+    );
+    GATE.open();
+    let second = timeout(LIMIT, engine.shutdown()).await;
+    failures.same(
+        "A3 shutdown returns after the gate opened",
+        &second.is_ok(),
+        &true,
+    );
+    let joined = timeout(LIMIT, handle)
+        .await
+        .context("A3: the run has no end after the gate opened")
+        .and_then(|joined| joined.context("A3: the task of the run did not end with a value"));
+    let result = match joined {
+        Ok(result) => result.map(|outcome| outcome.message_count()),
+        Err(error) => return failures.finish_after(Err(error)),
+    };
+    failures.same("A3 run result", &result, &Err(expected));
+    failures.same("A3 submitted()", &executor.submitted(), &6);
+    failures.finish()
+}
+
+/// The pair: two variables of cardinality 2 and one factor on `[0, 1]` with the table 1, 2, 3, 4, where each entry is `lift` of the value.
+fn pair<R>(lift: impl Fn(&Exact) -> R) -> anyhow::Result<Arc<FactorGraph<R>>> {
+    let table = ints(&[1, 2, 3, 4]).iter().map(lift).collect();
+    Ok(Arc::new(FactorGraph::new(
+        vec![2, 2],
+        vec![(vec![0, 1], table)],
+    )?))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_in_a_level_stops_its_later_job() -> anyhow::Result<()> {
+    static TOKEN: OnceLock<CancellationToken> = OnceLock::new();
+    static MULS: AtomicUsize = AtomicUsize::new(0);
+    carrier_with_mul_hook!(CancelOnMul, {
+        MULS.fetch_add(1, Ordering::SeqCst);
+        if let Some(token) = TOKEN.get() {
+            token.cancel();
+        }
+    });
+    let graph = pair(|entry| CancelOnMul(entry.clone()))?;
+    let executor = Arc::new(Executor::with_num_threads(1)?);
+    let engine = Engine::new(Arc::clone(&executor));
+    anyhow::ensure!(
+        TOKEN.set(engine.cancellation_token().clone()).is_ok(),
+        "fixture: the token of the test was set before"
+    );
+    let handle = engine.spawn_run(graph, StaticScheduler);
+    let result = timeout(LIMIT, handle)
+        .await
+        .context("B1: spawn_run has no end")??
+        .map(|outcome| outcome.message_count());
+    let mut failures = Failures::default();
+    failures.same(
+        "B1 run result with CancelOnMul on the pair, on a pool of 1",
+        &result,
+        &Err(EngineError::Cancelled),
+    );
+    failures.same(
+        "B1 mul calls of level 1, where each of f0→v0 and f0→v1 makes 4",
+        &MULS.load(Ordering::SeqCst),
+        &4,
+    );
+    failures.same("B1 submitted()", &executor.submitted(), &5);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_in_the_beliefs_stops_a_later_job() -> anyhow::Result<()> {
+    static TOKEN: OnceLock<CancellationToken> = OnceLock::new();
+    static MULS: AtomicUsize = AtomicUsize::new(0);
+    carrier_with_mul_hook!(CancelOnMul, {
+        MULS.fetch_add(1, Ordering::SeqCst);
+        if let Some(token) = TOKEN.get() {
+            token.cancel();
+        }
+    });
+    let graph = Arc::new(FactorGraph::<CancelOnMul>::new(
+        vec![2, 2, 0],
+        vec![(vec![0, 1, 2], vec![])],
+    )?);
+    let executor = Arc::new(Executor::with_num_threads(1)?);
+    let engine = Engine::new(Arc::clone(&executor));
+    anyhow::ensure!(
+        TOKEN.set(engine.cancellation_token().clone()).is_ok(),
+        "fixture: the token of the test was set before"
+    );
+    let handle = engine.spawn_run(graph, StaticScheduler);
+    let result = timeout(LIMIT, handle)
+        .await
+        .context("B2: spawn_run has no end")??
+        .map(|outcome| outcome.message_count());
+    let mut failures = Failures::default();
+    failures.same(
+        "B2 run result with CancelOnMul on the cardinalities [2, 2, 0] with one factor on [0, 1, 2], on a pool of 1",
+        &result,
+        &Err(EngineError::Cancelled),
+    );
+    failures.same(
+        "B2 mul calls of the beliefs, where each of the beliefs of variables 0 and 1 makes 2",
+        &MULS.load(Ordering::SeqCst),
+        &2,
+    );
+    failures.same("B2 submitted()", &executor.submitted(), &10);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_in_the_last_level_stops_before_the_beliefs() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static TOKEN: OnceLock<CancellationToken> = OnceLock::new();
+    carrier_with_mul_hook!(GateThenCancelOnMul, {
+        GATE.pass();
+        if let Some(token) = TOKEN.get() {
+            token.cancel();
+        }
+    });
+    let graph = pair(|entry| GateThenCancelOnMul(entry.clone()))?;
+    let schedule = tendrel_graph::levels(&graph)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let token = CancellationToken::new();
+    anyhow::ensure!(
+        TOKEN.set(token.clone()).is_ok(),
+        "fixture: the token of the test was set before"
+    );
+    let task = tokio::spawn(run_schedule(Arc::clone(&executor), graph, schedule, token));
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(2)),
+    )
+    .await
+    .context("B3: the wait at the gate has no end")???;
+    GATE.open();
+    let result = timeout(LIMIT, task)
+        .await
+        .context("B3: run_schedule has no end after the gate opened")??
+        .map(|outcome| outcome.message_count());
+    let mut failures = Failures::default();
+    failures.same(
+        "B3 highest count of jobs of the last level at the gate together",
+        &at_gate,
+        &2,
+    );
+    failures.same(
+        "B3 run_schedule result on the pair, where the two jobs of the last level cancel the token after they started",
+        &result,
+        &Err(EngineError::Cancelled),
+    );
+    failures.same("B3 submitted()", &executor.submitted(), &5);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_in_a_level_stops_before_the_next_level() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static TOKEN: OnceLock<CancellationToken> = OnceLock::new();
+    carrier_with_mul_hook!(GateThenCancelOnMul, {
+        GATE.pass();
+        if let Some(token) = TOKEN.get() {
+            token.cancel();
+        }
+    });
+    let graph = star().graph(|entry| GateThenCancelOnMul(entry.clone()))?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let token = CancellationToken::new();
+    anyhow::ensure!(
+        TOKEN.set(token.clone()).is_ok(),
+        "fixture: the token of the test was set before"
+    );
+    let task = tokio::spawn(run(Arc::clone(&executor), graph, StaticScheduler, token));
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(3)),
+    )
+    .await
+    .context("B4: the wait at the gate has no end")???;
+    GATE.open();
+    let result = timeout(LIMIT, task)
+        .await
+        .context("B4: run has no end after the gate opened")??
+        .map(|outcome| outcome.message_count());
+    let mut failures = Failures::default();
+    failures.same(
+        "B4 highest count of jobs of level 1 at the gate together",
+        &at_gate,
+        &3,
+    );
+    failures.same(
+        "B4 run result on the star, where the three jobs of level 1 cancel the token after they started",
+        &result,
+        &Err(EngineError::Cancelled),
+    );
+    failures.same("B4 submitted()", &executor.submitted(), &7);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn last_belief_input_left_out() -> anyhow::Result<()> {
+    let graph = star().graph(Exact::clone)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let left_out = fv(&graph, 2, 3)?;
+    let mut levels = star_levels(&graph)?;
+    for level in &mut levels {
+        level.retain(|&message| message != left_out);
+    }
+    let held: usize = levels.iter().map(Vec::len).sum();
+    anyhow::ensure!(
+        held == 11,
+        "fixture: the levels hold {held} messages, expected 11"
+    );
+    let result = scheduled("E4b", &executor, &graph, levels).await?;
+    let mut failures = Failures::default();
+    failures.same(
+        "E4b star with no f2→v3 in the schedule",
+        &result,
+        &Err(EngineError::MissingBeliefInput {
+            variable: var(&graph, 3)?,
+            missing: left_out,
+        }),
+    );
+    failures.same("E4b submitted()", &executor.submitted(), &12);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn run_schedule_on_a_graph_that_is_not_a_tree() -> anyhow::Result<()> {
+    let triangle = triangle_k().graph(Exact::clone)?;
+    let first = Arc::new(Executor::with_num_threads(4)?);
+    let of_triangle = scheduled("triangle K", &first, &triangle, vec![]).await?;
+    let after_triangle = first.submitted();
+
+    let token = CancellationToken::new();
+    token.cancel();
+    let cancelled = run_schedule(
+        Arc::clone(&first),
+        Arc::clone(&triangle),
+        Schedule::from_levels(vec![]),
+        token,
+    );
+    let cancelled = timeout(LIMIT, cancelled)
+        .await
+        .context("triangle K under a cancelled token: run_schedule has no end")?
+        .map(|outcome| outcome.message_count());
+
+    let apart = Arc::new(FactorGraph::new(
+        vec![2, 2],
+        vec![(vec![0], ints(&[3, 5])), (vec![1], ints(&[7, 2]))],
+    )?);
+    let second = Arc::new(Executor::with_num_threads(4)?);
+    let level = vec![fv(&apart, 0, 0)?, fv(&apart, 1, 1)?];
+    let of_apart = scheduled("two variables apart", &second, &apart, vec![level]).await?;
+
+    let mut failures = Failures::default();
+    failures.same(
+        "run_schedule on the triangle K with a schedule of 0 levels",
+        &of_triangle,
+        &Err(EngineError::Schedule(ScheduleError::NotATree)),
+    );
+    failures.same(
+        "submitted() after run_schedule on the triangle K",
+        &after_triangle,
+        &1,
+    );
+    failures.same(
+        "run_schedule on the triangle K under a cancelled token",
+        &cancelled,
+        &Err(EngineError::Cancelled),
+    );
+    failures.same(
+        "run_schedule on the cardinalities [2, 2] with factors on [0] and on [1], with the one level f0→v0, f1→v1",
+        &of_apart,
+        &Err(EngineError::Schedule(ScheduleError::NotATree)),
+    );
+    failures.same(
+        "submitted() after run_schedule on the cardinalities [2, 2] with factors on [0] and on [1]",
+        &second.submitted(),
+        &1,
+    );
+    failures.finish()
+}
+
+/// Panics with the text `planted panic in mul`.
+fn planted_panic() {
+    panic!("planted panic in mul");
+}
+
+carrier_with_mul_hook!(PanicOnMul, {
+    planted_panic();
+});
+
+#[tokio::test(flavor = "current_thread")]
+async fn panic_in_mul_reaches_the_join_handle() -> anyhow::Result<()> {
+    let graph = star().graph(|entry| PanicOnMul(entry.clone()))?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let engine = Engine::new(Arc::clone(&executor));
+    let handle = engine.spawn_run(graph, StaticScheduler);
+    let joined = timeout(LIMIT, handle)
+        .await
+        .context("E6: spawn_run has no end")?;
+    let observed = match joined {
+        Ok(result) => format!(
+            "the task ended with {:?}",
+            result.map(|outcome| outcome.message_count())
+        ),
+        Err(error) if error.is_panic() => format!(
+            "JoinError with is_panic(), payload: {}",
+            payload_text(error.into_panic().as_ref())
+        ),
+        Err(error) => format!("JoinError with no panic: {error}"),
+    };
+    let mut failures = Failures::default();
+    failures.same(
+        "E6 JoinHandle of spawn_run with PanicOnMul on the star",
+        &observed.as_str(),
+        &"JoinError with is_panic(), payload: planted panic in mul",
+    );
+    failures.same("E6 submitted()", &executor.submitted(), &7);
+    failures.finish()
+}
+
+#[test]
+fn panic_in_mul_reaches_the_calling_thread() -> anyhow::Result<()> {
+    let graph = star().graph(|entry| PanicOnMul(entry.clone()))?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let future = run(
+        Arc::clone(&executor),
+        graph,
+        StaticScheduler,
+        CancellationToken::new(),
+    );
+    let observed = match catch_unwind(AssertUnwindSafe(|| block_on(future))) {
+        Ok(result) => format!(
+            "the call returned {:?}",
+            result.map(|outcome| outcome.message_count())
+        ),
+        Err(payload) => format!("panic: {}", payload_text(payload.as_ref())),
+    };
+    let mut failures = Failures::default();
+    failures.same(
+        "E7 run under a hand block_on with PanicOnMul on the star",
+        &observed.as_str(),
+        &"panic: planted panic in mul",
+    );
+    failures.same("E7 submitted()", &executor.submitted(), &7);
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn triangle_is_not_a_tree() -> anyhow::Result<()> {
+    let graph = triangle_k().graph(Exact::clone)?;
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let engine = Engine::new(Arc::clone(&executor));
+    let handle = engine.spawn_run(graph, StaticScheduler);
+    let result = timeout(LIMIT, handle)
+        .await
+        .context("E8: spawn_run has no end")??
+        .map(|outcome| outcome.message_count());
+    let mut failures = Failures::default();
+    failures.same(
+        "E8 run on the triangle K",
+        &result,
+        &Err(EngineError::Schedule(ScheduleError::NotATree)),
+    );
+    failures.same("E8 submitted()", &executor.submitted(), &1);
+    failures.finish()
+}

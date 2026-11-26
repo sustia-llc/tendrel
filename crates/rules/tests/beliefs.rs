@@ -120,17 +120,24 @@ fn check_first_equal_round(
 #[test]
 fn star_beliefs() -> anyhow::Result<()> {
     let g = star()?;
+    let gi = g.incidence();
     let (v0, v1, v2, v3) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?, var(&g, 3)?);
     let (f0, f1, f2) = (fac(&g, 0)?, fac(&g, 1)?, fac(&g, 2)?);
-    let v0_f0 = apply(&[], |m| variable_to_factor(&g, v0, f0, m));
-    let v2_f1 = apply(&[], |m| variable_to_factor(&g, v2, f1, m));
-    let v3_f2 = apply(&[], |m| variable_to_factor(&g, v3, f2, m));
+    let v0_f0 = apply(&[], |m| variable_to_factor(&g, &gi, v0, f0, m));
+    let v2_f1 = apply(&[], |m| variable_to_factor(&g, &gi, v2, f1, m));
+    let v3_f2 = apply(&[], |m| variable_to_factor(&g, &gi, v3, f2, m));
     let f0_v1 = apply(&[&v0_f0], |m| factor_to_variable(&g, f0, v1, m));
     let f1_v1 = apply(&[&v2_f1], |m| factor_to_variable(&g, f1, v1, m));
     let f2_v1 = apply(&[&v3_f2], |m| factor_to_variable(&g, f2, v1, m));
-    let v1_f0 = apply(&[&f1_v1, &f2_v1], |m| variable_to_factor(&g, v1, f0, m));
-    let v1_f1 = apply(&[&f0_v1, &f2_v1], |m| variable_to_factor(&g, v1, f1, m));
-    let v1_f2 = apply(&[&f0_v1, &f1_v1], |m| variable_to_factor(&g, v1, f2, m));
+    let v1_f0 = apply(&[&f1_v1, &f2_v1], |m| {
+        variable_to_factor(&g, &gi, v1, f0, m)
+    });
+    let v1_f1 = apply(&[&f0_v1, &f2_v1], |m| {
+        variable_to_factor(&g, &gi, v1, f1, m)
+    });
+    let v1_f2 = apply(&[&f0_v1, &f1_v1], |m| {
+        variable_to_factor(&g, &gi, v1, f2, m)
+    });
     let f0_v0 = apply(&[&v1_f0], |m| factor_to_variable(&g, f0, v0, m));
     let f1_v2 = apply(&[&v1_f1], |m| factor_to_variable(&g, f1, v2, m));
     let f2_v3 = apply(&[&v1_f2], |m| factor_to_variable(&g, f2, v3, m));
@@ -153,14 +160,15 @@ fn star_beliefs() -> anyhow::Result<()> {
 #[test]
 fn chain_beliefs() -> anyhow::Result<()> {
     let g = chain()?;
+    let gi = g.incidence();
     let (v0, v1, v2) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?);
     let (f0, f1) = (fac(&g, 0)?, fac(&g, 1)?);
-    let v0_f0 = apply(&[], |m| variable_to_factor(&g, v0, f0, m));
-    let v2_f1 = apply(&[], |m| variable_to_factor(&g, v2, f1, m));
+    let v0_f0 = apply(&[], |m| variable_to_factor(&g, &gi, v0, f0, m));
+    let v2_f1 = apply(&[], |m| variable_to_factor(&g, &gi, v2, f1, m));
     let f0_v1 = apply(&[&v0_f0], |m| factor_to_variable(&g, f0, v1, m));
     let f1_v1 = apply(&[&v2_f1], |m| factor_to_variable(&g, f1, v1, m));
-    let v1_f0 = apply(&[&f1_v1], |m| variable_to_factor(&g, v1, f0, m));
-    let v1_f1 = apply(&[&f0_v1], |m| variable_to_factor(&g, v1, f1, m));
+    let v1_f0 = apply(&[&f1_v1], |m| variable_to_factor(&g, &gi, v1, f0, m));
+    let v1_f1 = apply(&[&f0_v1], |m| variable_to_factor(&g, &gi, v1, f1, m));
     let f0_v0 = apply(&[&v1_f0], |m| factor_to_variable(&g, f0, v0, m));
     let f1_v2 = apply(&[&v1_f1], |m| factor_to_variable(&g, f1, v2, m));
     let beliefs = [
@@ -177,20 +185,21 @@ fn chain_beliefs() -> anyhow::Result<()> {
 #[test]
 fn t3_beliefs() -> anyhow::Result<()> {
     let g = t3()?;
+    let gi = g.incidence();
     let (v0, v1, v2, v3) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?, var(&g, 3)?);
     let (f0, f1, f2) = (fac(&g, 0)?, fac(&g, 1)?, fac(&g, 2)?);
     let mut report = Report::default();
     let v2_f0 = report.call("T3, v2→f0", &[], &ints(&[1, 1]), |m| {
-        variable_to_factor(&g, v2, f0, m)
+        variable_to_factor(&g, &gi, v2, f0, m)
     });
     let v3_f1 = report.call("T3, v3→f1", &[], &ints(&[1, 1]), |m| {
-        variable_to_factor(&g, v3, f1, m)
+        variable_to_factor(&g, &gi, v3, f1, m)
     });
     let f2_v0 = report.call("T3, f2→v0", &[], &ints(&[3, 5]), |m| {
         factor_to_variable(&g, f2, v0, m)
     });
     let v0_f0 = report.call("T3, v0→f0", &[("f2→v0", &f2_v0)], &ints(&[3, 5]), |m| {
-        variable_to_factor(&g, v0, f0, m)
+        variable_to_factor(&g, &gi, v0, f0, m)
     });
     let f1_v1 = report.call(
         "T3, f1→v1",
@@ -202,7 +211,7 @@ fn t3_beliefs() -> anyhow::Result<()> {
         "T3, v1→f0",
         &[("f1→v1", &f1_v1)],
         &ints(&[3, 5, 5]),
-        |m| variable_to_factor(&g, v1, f0, m),
+        |m| variable_to_factor(&g, &gi, v1, f0, m),
     );
     let f0_v1 = report.call(
         "T3, f0→v1",
@@ -214,7 +223,7 @@ fn t3_beliefs() -> anyhow::Result<()> {
         "T3, v1→f1",
         &[("f0→v1", &f0_v1)],
         &ints(&[94, 110, 126]),
-        |m| variable_to_factor(&g, v1, f1, m),
+        |m| variable_to_factor(&g, &gi, v1, f1, m),
     );
     let f0_v0 = report.call(
         "T3, f0→v0",
@@ -238,7 +247,7 @@ fn t3_beliefs() -> anyhow::Result<()> {
         "T3, v0→f2",
         &[("f0→v0", &f0_v0)],
         &ints(&[134, 212]),
-        |m| variable_to_factor(&g, v0, f2, m),
+        |m| variable_to_factor(&g, &gi, v0, f2, m),
     );
     let beliefs = [
         belief(&g, 0, &[("f0→v0", &f0_v0), ("f2→v0", &f2_v0)]),

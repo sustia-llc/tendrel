@@ -39,11 +39,12 @@ fn factor_rule_on_chain_factor_one() -> anyhow::Result<()> {
 #[test]
 fn variable_rule_on_chain_variable_one() -> anyhow::Result<()> {
     let g = chain()?;
+    let gi = g.incidence();
     let (v1, f1) = (var(&g, 1)?, fac(&g, 1)?);
     let mut report = Report::default();
     report.value(
         "chain, v1→f1, [4, 6] from factor 0",
-        &variable_to_factor(&g, v1, f1, &[&[q(4, 1), q(6, 1)]]),
+        &variable_to_factor(&g, &gi, v1, f1, &[&[q(4, 1), q(6, 1)]]),
         &[q(4, 1), q(6, 1)],
     );
     report.finish();
@@ -54,9 +55,10 @@ fn variable_rule_on_chain_variable_one() -> anyhow::Result<()> {
 #[test]
 fn one_round_on_the_pair() -> anyhow::Result<()> {
     let g = pair()?;
+    let gi = g.incidence();
     let (v0, v1, f0) = (var(&g, 0)?, var(&g, 1)?, fac(&g, 0)?);
     let mut report = Report::default();
-    let v1_f0 = variable_to_factor(&g, v1, f0, &[]);
+    let v1_f0 = variable_to_factor(&g, &gi, v1, f0, &[]);
     report.value(
         "pair, v1→f0, no message",
         &v1_f0,
@@ -91,10 +93,11 @@ fn one_round_on_the_chain() -> anyhow::Result<()> {
 #[test]
 fn three_rounds_on_the_chain() -> anyhow::Result<()> {
     let g = chain()?;
+    let gi = g.incidence();
     let (v0, v1, v2) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?);
     let (f0, f1) = (fac(&g, 0)?, fac(&g, 1)?);
     let mut report = Report::default();
-    let v0_f0 = variable_to_factor(&g, v0, f0, &[]);
+    let v0_f0 = variable_to_factor(&g, &gi, v0, f0, &[]);
     report.value("chain, v0→f0, no message", &v0_f0, &[q(1, 1), q(1, 1)]);
     let f0_v1 = v0_f0.and_then(|message| factor_to_variable(&g, f0, v1, &[&message]));
     report.value(
@@ -102,7 +105,7 @@ fn three_rounds_on_the_chain() -> anyhow::Result<()> {
         &f0_v1,
         &[q(4, 1), q(6, 1)],
     );
-    let v1_f1 = f0_v1.and_then(|message| variable_to_factor(&g, v1, f1, &[&message]));
+    let v1_f1 = f0_v1.and_then(|message| variable_to_factor(&g, &gi, v1, f1, &[&message]));
     report.value(
         "chain, v1→f1, the f0→v1 result",
         &v1_f1,
