@@ -1,58 +1,114 @@
 # tendrel
 
 A message-passing inference engine in Rust, beside a Lean 4 library over
-Mathlib under `lean/`. `THEOREM_MAP.md` pairs a Lean theorem of the
-library with a Rust witness test. A theorem with no row has the line
+Mathlib under `lean/`. The engine computes the beliefs of a factor graph with
+the sum-product rules, over a semiring. The Lean library states and proves
+what those rules give. `THEOREM_MAP.md` is the bridge: it pairs a Lean theorem
+of the library with a Rust witness test. A theorem with no row has the line
 `-- WITNESS: none (<reason>)` above it.
 
-## State at `v0.3.2`
+Anchor of record for the two rules: F. R. Kschischang, B. J. Frey and
+H.-A. Loeliger, *Factor graphs and the sum-product algorithm*, IEEE Trans.
+Inf. Theory 47(2), 2001, DOI 10.1109/18.910572. Citations use its equation
+numbers.
 
-This release holds a semiring trait with an exact rational carrier and a
-factor graph with a tree test. It also holds a brute-force marginal and two
-synchronous sum-product rules. The Lean library `Tendrel` holds 64 theorems.
+## Results
 
-Two are about the elimination of a variable. One is an equality for a
-variable in the scope of one factor, and one is a countermodel on the graph
-`chain`. Eleven are about the graphs `pair` and `chain`. Five of them are
-scope facts, and three are about one round of messages. Three are about the
-messages after one round and after three rounds.
+Release `v0.3.3` proves these statements under `lean/Tendrel/`. The Lean
+sources hold no `sorry`. The gate `scripts/print_axioms.py` accepts only the
+axioms `propext`, `Classical.choice` and `Quot.sound`.
 
-Twenty-six are in the module `Belief`. Two are about a graph whose incidence
-graph is a tree. They state that the belief after `n` rounds is the
-marginal, for `n + 1` the count of the nodes or more. One states it for the
-graph `chain` after four or more rounds. One states that the incidence graph
-of `chain` is a tree.
+- `FactorGraph V F R` is a factor graph on variables `V` and factors `F` with
+  values in `R`. `marginal` is the sum, over the full assignments with one
+  fixed value, of the product of the factors.
+- `eliminate v` is the graph without the variable `v`. With `v` in the scope
+  of one factor only, the marginals of the smaller graph are the marginals of
+  the graph (`FactorGraph.marginal_eliminate`). On the graph `chain` over
+  `ℕ`, with `v` in two scopes, one marginal differs
+  (`marginal_eliminate_chain_one_ne`).
+- `step` is one round of the two sum-product rules on all messages, and
+  `iterate n` is `n` rounds from the unit messages. On `chain`, one round
+  gives the message from a factor as a sum over the other variable (equation
+  (6)). It gives the message from a variable as the message of its other
+  factor (equation (5)). Three more theorems give the messages after one
+  round and after three rounds on `pair` and `chain`.
+- On a graph whose incidence graph is a tree, the belief after `n` rounds is
+  the marginal, for `n + 1` the count of the nodes or more
+  (`FactorGraph.belief_iterate_eq_marginal`). The statement also holds from
+  each start in place of the unit messages
+  (`FactorGraph.belief_iterate_step_eq_marginal`).
+- The incidence graph of `chain` is a tree, and the belief on `chain` after
+  four or more rounds is the marginal.
+- Two countermodels give a belief that is not the marginal. One is in a chain
+  after one round. One is in the graph `apart` after each count of rounds:
+  its incidence graph has no cycle, and it is not connected.
+- `triangle` is a graph of three factors on three variables. Its incidence
+  graph is connected, and it has a cycle. One round from the zero messages
+  gives the zero messages. `triangleK` is a triangle over `ℕ`. Its belief at
+  the variable `0` is not the marginal, after each count of rounds from the
+  unit messages (`belief_iterate_triangle_zero_ne`).
 
-Two give a belief that is not the marginal. One is in a chain after one
-round, and one is in the graph `apart` after each count of rounds. Two are
-graph facts of `apart`: its incidence graph has no cycle, and it is not
-connected. Eighteen are steps of the proof of the tree statement.
-
-Twenty-five are in the module `Cycle`, about the graph `triangle` of three
-factors on three variables. Two are graph facts: its incidence graph is
-connected, and it has a cycle. One states that one round from the zero
-messages gives the zero messages. One is about `triangleK`, a triangle over
-`ℕ`. It states that the belief at the variable `0` is not the marginal,
-after each count of rounds from the unit messages. Seven are scope facts,
-and fourteen are steps of a proof.
-
+At `v0.3.3`, the Lean library holds 64 theorems in five modules, and
 `THEOREM_MAP.md` has 18 rows. Each row pairs one theorem with a Rust test.
-Forty-six theorems have an opt-out line and no row. Twelve are scope facts
-of a Lean fixture, two are graph facts of a Lean fixture, and thirty-two are
-proof steps.
+Forty-six theorems have an opt-out line and no row. Twelve are scope facts of
+a Lean fixture, two are graph facts of a Lean fixture, and thirty-two are
+proof steps. The workspace has 161 tests.
 
-## Layout
+![The modules of the Lean library](docs/diagrams/lean-modules.svg)
+
+![A Lean theorem, its row, its witness](docs/diagrams/bridge.svg)
+
+## The engine
+
+The crate `tendrel-engine` runs the two rules on a factor graph by a
+schedule. A schedule is a list of levels, and a level is a list of messages.
+`levels` of `tendrel-graph` gives the schedule of a tree: a message with no
+input is in level 0, and each other message is one level after the highest
+level of its inputs.
+
+One run has three steps. It submits one job that asks the scheduler for the
+schedule. For each level in order, it reads the inputs of the level and
+submits one job for each message. After the last level, it submits one job
+for each belief. A job runs on the rayon thread pool of an `Executor`. The
+run returns an `Outcome`, with the beliefs and with each message.
+
+`run` and `run_schedule` are async functions that need no tokio runtime.
+`Engine::spawn_run` spawns one run as a task on a tokio runtime, and
+`Engine::shutdown` cancels the runs and waits for them. A run reads its
+cancellation token before the schedule, before each level and before the
+beliefs.
+
+No theorem of the Lean library is about a schedule of levels. The engine
+tests compare a run on three trees with hand values and with the brute-force
+marginal. They also compare each message of a run with the message after `n`
+rounds of the two rules. The tests of the engine have no row in
+`THEOREM_MAP.md`.
+
+![The four crates and the steps of one engine run](docs/diagrams/engine-run.svg)
+
+## Architecture
 
 - `Cargo.toml`: the workspace root, with no package.
-- `crates/core`: the package `tendrel-core`, with the trait `Semiring` and
-  the carrier `Exact`.
-- `crates/graph`: the package `tendrel-graph`, with `FactorGraph` and its
-  tree test `is_tree`.
+- `crates/core`: the package `tendrel-core`, with the trait `Semiring`, the
+  exact rational carrier `Exact` and the min-plus carrier `Tropical`.
+- `crates/graph`: the package `tendrel-graph`.
+  - `FactorGraph` and its tree test `is_tree`.
+  - `MessageId`, `Schedule` and `levels`.
+  - `FactorGraph::inputs` and `FactorGraph::belief_inputs`, the messages that
+    a message or a belief reads.
 - `crates/rules`: the package `tendrel-rules`, with `brute_force_marginal`,
-  `variable_to_factor` and `factor_to_variable`.
-- `lean/`: the Lake project. `lean/Tendrel.lean` is the library root, and
-  `lean/Tendrel/` holds the modules `Belief`, `Cycle`, `FactorGraph`,
-  `Fixtures` and `SumProduct`.
+  the two rules `variable_to_factor` and `factor_to_variable`, and `belief`.
+- `crates/engine`: the package `tendrel-engine`.
+  - `Executor`: a rayon thread pool with a count of the submitted jobs.
+  - `Scheduler`: a sealed trait, with the implementation `StaticScheduler`.
+  - `run`, `run_schedule`, `Outcome` and `EngineError`.
+  - `Engine`: a cancellation token and a tracker of the spawned runs.
+- `crates/rules/tests/formalization_lean/`: the witness tests, each with the
+  line `/// THEOREM_MAP: <id>`.
+- `lean/`: the Lake project, pinned by `lean/lean-toolchain`,
+  `lean/lakefile.lean` and `lean/lake-manifest.json`. `lean/Tendrel.lean` is
+  the library root, and `lean/Tendrel/` holds the modules `Belief`, `Cycle`,
+  `FactorGraph`, `Fixtures` and `SumProduct`.
   `lean/TendrelLint.lean` is a build-time linter for the test library
   `lean/TendrelTest/`.
 - `THEOREM_MAP.md`: Lean theorem, Rust test, anchor.
@@ -67,6 +123,12 @@ proof steps.
   and `axiom` declarations in the sources under `lean/`.
 - `scripts/check_lake_log.py`: `warning:` lines and the count of audit lines
   in a `lake build` log.
+
+## WebAssembly
+
+CI checks the library of `tendrel-core` on `wasm32-unknown-unknown` and on
+`wasm32-wasip1`, with `cargo check --lib`. The other three crates have no
+wasm check.
 
 ## Requirements
 
@@ -100,6 +162,20 @@ python3 -I scripts/check_lake_log.py lean/.lake/lake-build.log   # must exit 0
 python3 -I scripts/print_axioms.py
 python3 -I scripts/probe_selftest.py
 ```
+
+## Documentation
+
+`cargo doc --no-deps --open`. The statements of the Lean library are the
+specification of the two rules. `THEOREM_MAP.md` says which test pins which
+theorem.
+
+## Acknowledgments
+
+The Lake project files, the gate scripts, the trait shape of `Semiring` and
+the type `Executor` are adapted from
+[`sustia-llc/peluang`](https://github.com/sustia-llc/peluang) (MIT). See
+`THIRD-PARTY.md`. Mathlib's `SimpleGraph`, with `IsTree` and `IsAcyclic`, is
+the foundation of the tree statement.
 
 ## License
 

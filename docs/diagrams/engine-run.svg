@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1280 664" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="engine-run-title engine-run-desc" id="engine-run-root">
+        <title id="engine-run-title">The four crates and the steps of one engine run</title>
+        <desc id="engine-run-desc">tendrel-rules depends on tendrel-core and tendrel-graph, and tendrel-engine depends on the three of them. One run of the engine submits one job for the schedule, then one job for each message of each level in order, then one job for each belief, and returns an Outcome.</desc>
+        <defs>
+          <marker id="engine-run-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Zones -->
+        <rect x="40" y="40" width="1200" height="276" rx="8" fill="#ececec" stroke="#2d3142" stroke-width="1" stroke-opacity="0.12"/>
+        <text x="56" y="60" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">CRATES</text>
+        <rect x="40" y="356" width="1200" height="160" rx="8" fill="#ececec" stroke="#2d3142" stroke-width="1" stroke-opacity="0.12"/>
+        <text x="56" y="376" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">ONE RUN · run(executor, graph, scheduler, token)</text>
+
+        <!-- Connectors: A -> B means B depends on A -->
+        <path d="M 296,128 H 348 Q 356,128 356,136 V 164 Q 356,172 364,172 H 416" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#engine-run-arrow)"/>
+        <path d="M 296,248 H 348 Q 356,248 356,240 V 212 Q 356,204 364,204 H 416" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#engine-run-arrow)"/>
+        <line x1="656" y1="188" x2="936" y2="188" stroke="#4f5d75" stroke-width="1" marker-end="url(#engine-run-arrow)"/>
+        <path d="M 296,104 H 808 Q 816,104 816,112 V 156 Q 816,164 824,164 H 936" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#engine-run-arrow)"/>
+        <path d="M 296,272 H 808 Q 816,272 816,264 V 220 Q 816,212 824,212 H 936" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#engine-run-arrow)"/>
+
+        <!-- Connectors of the run -->
+        <line x1="312" y1="448" x2="368" y2="448" stroke="#4f5d75" stroke-width="1" marker-end="url(#engine-run-arrow)"/>
+        <line x1="624" y1="448" x2="680" y2="448" stroke="#4f5d75" stroke-width="1" marker-end="url(#engine-run-arrow)"/>
+        <line x1="936" y1="448" x2="992" y2="448" stroke="#4f5d75" stroke-width="1" marker-end="url(#engine-run-arrow)"/>
+
+        <!-- tendrel-core -->
+        <rect x="56" y="84" width="240" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="56" y="84" width="240" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="64" y="90" width="36" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="82" y="99" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CRATE</text>
+        <text x="176" y="126" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">tendrel-core</text>
+        <text x="176" y="146" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Semiring · Exact · Tropical</text>
+
+        <!-- tendrel-graph -->
+        <rect x="56" y="204" width="240" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="56" y="204" width="240" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="64" y="210" width="36" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="82" y="219" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CRATE</text>
+        <text x="176" y="242" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">tendrel-graph</text>
+        <text x="176" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FactorGraph · is_tree</text>
+        <text x="176" y="274" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">MessageId · Schedule · levels</text>
+
+        <!-- tendrel-rules -->
+        <rect x="416" y="144" width="240" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="416" y="144" width="240" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="424" y="150" width="36" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="442" y="159" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CRATE</text>
+        <text x="536" y="182" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">tendrel-rules</text>
+        <text x="536" y="200" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">variable_to_factor · factor_to_variable</text>
+        <text x="536" y="214" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">belief · brute_force_marginal</text>
+
+        <!-- tendrel-engine (focal) -->
+        <rect x="936" y="144" width="288" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="936" y="144" width="288" height="88" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1.2" fill-opacity="0.08"/>
+        <rect x="944" y="150" width="36" height="12" rx="2" fill="none" stroke="#bf4520" stroke-width="0.8" stroke-opacity="0.50"/>
+        <text x="962" y="159" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CRATE</text>
+        <text x="1080" y="182" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">tendrel-engine</text>
+        <text x="1080" y="200" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Executor · Scheduler · StaticScheduler</text>
+        <text x="1080" y="214" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">run · run_schedule · Outcome · Engine</text>
+
+        <!-- Step: schedule -->
+        <rect x="56" y="404" width="256" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="56" y="404" width="256" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="64" y="410" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="84" y="419" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STEP 1</text>
+        <text x="184" y="442" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Schedule</text>
+        <text x="184" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1 job: scheduler.schedule</text>
+        <text x="184" y="474" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">StaticScheduler: levels(graph)</text>
+
+        <!-- Step: levels -->
+        <rect x="368" y="404" width="256" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="368" y="404" width="256" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="376" y="410" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="396" y="419" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STEP 2</text>
+        <text x="496" y="442" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Each level, in order</text>
+        <text x="496" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">read the inputs of the level</text>
+        <text x="496" y="474" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1 job for each message</text>
+
+        <!-- Step: beliefs -->
+        <rect x="680" y="404" width="256" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="680" y="404" width="256" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="688" y="410" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="708" y="419" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STEP 3</text>
+        <text x="808" y="442" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Beliefs</text>
+        <text x="808" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">read the inputs of each belief</text>
+        <text x="808" y="474" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1 job for each variable</text>
+
+        <!-- Value: Outcome -->
+        <rect x="992" y="404" width="232" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="992" y="404" width="232" height="88" rx="6" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="1000" y="410" width="36" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-width="0.8" stroke-opacity="0.50"/>
+        <text x="1018" y="419" fill="#4f5d75" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">VALUE</text>
+        <text x="1108" y="442" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Outcome</text>
+        <text x="1108" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">beliefs() · message(id)</text>
+        <text x="1108" y="474" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">message_count()</text>
+
+        <!-- Caption -->
+        <text x="40" y="552" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">A job runs on the rayon pool of the Executor. Engine::spawn_run spawns one run as a tokio task.</text>
+        <text x="40" y="572" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">The run reads the token before step 1, before each level and before step 3; a cancelled token returns Cancelled.</text>
+
+        <!-- Legend strip -->
+        <line x1="40" y1="604" x2="1240" y2="604" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+        <text x="40" y="620" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+
+        <rect x="40" y="632" width="24" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="72" y="642" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Crate · step of a run</text>
+
+        <rect x="192" y="632" width="24" height="12" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <text x="224" y="642" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Focal: the engine crate</text>
+
+        <rect x="352" y="632" width="24" height="12" rx="2" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
+        <text x="384" y="642" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Value of a run</text>
+
+        <line x1="480" y1="638" x2="508" y2="638" stroke="#4f5d75" stroke-width="1" marker-end="url(#engine-run-arrow)"/>
+        <text x="516" y="642" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Top zone, A → B: B depends on A. Bottom zone, A → B: B is after A.</text>
+      </svg>
