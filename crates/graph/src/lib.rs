@@ -1,4 +1,7 @@
-//! Factor graphs: variables, factors, scopes and tables, with the tree test on the incidence graph.
+//! Factor graphs: variables, factors, scopes and tables, with the tree test on the incidence graph, the identifiers of the messages of a graph, and the schedule of a tree by levels.
+
+use std::collections::VecDeque;
+use std::fmt;
 
 use thiserror::Error;
 
@@ -184,6 +187,183 @@ impl<R> FactorGraph<R> {
         }
         component_count == 1
     }
+
+    /// The messages that the rule of `message` reads. For a message from a variable to a factor, they are the messages to that variable from each other factor with the variable in its scope, in the order of the factor positions. For a message from a factor to a variable, they are the messages to that factor from each other variable of its scope, in the order of the scope. The result is `None` when the graph has no variable at the position of the variable of `message`, when it has no factor at the position of the factor of `message`, and when the scope of that factor does not hold that variable.
+    pub fn inputs(&self, message: MessageId) -> Option<Vec<MessageId>> {
+        let (variable, factor) = match message {
+            MessageId::VariableToFactor { variable, factor }
+            | MessageId::FactorToVariable { factor, variable } => (variable, factor),
+        };
+        if variable.0 >= self.cardinalities.len() {
+            return None;
+        }
+        let scope = self.scopes.get(factor.0)?;
+        if !scope.contains(&variable.0) {
+            return None;
+        }
+        let inputs = match message {
+            MessageId::VariableToFactor { .. } => self
+                .factors_with(variable)
+                .filter(|&other| other != factor)
+                .map(|other| MessageId::FactorToVariable {
+                    factor: other,
+                    variable,
+                })
+                .collect(),
+            MessageId::FactorToVariable { .. } => scope
+                .iter()
+                .filter(|&&other| other != variable.0)
+                .map(|&other| MessageId::VariableToFactor {
+                    variable: VarId(other),
+                    factor,
+                })
+                .collect(),
+        };
+        Some(inputs)
+    }
+
+    /// The messages that the belief of `variable` reads: the message to `variable` from each factor with `variable` in its scope, in the order of the factor positions. The result is `None` when the graph has no variable at the position of `variable`.
+    pub fn belief_inputs(&self, variable: VarId) -> Option<Vec<MessageId>> {
+        if variable.0 >= self.cardinalities.len() {
+            return None;
+        }
+        Some(
+            self.factors_with(variable)
+                .map(|factor| MessageId::FactorToVariable { factor, variable })
+                .collect(),
+        )
+    }
+
+    /// The identifier of each factor whose scope holds the position of `variable`, in the order of the factor positions.
+    fn factors_with(&self, variable: VarId) -> impl Iterator<Item = FactorId> {
+        self.scopes
+            .iter()
+            .enumerate()
+            .filter(move |(_, scope)| scope.contains(&variable.0))
+            .map(|(position, _)| FactorId(position))
+    }
+}
+
+/// The identifier of a message of a factor graph. The order of two identifiers is: a message from a variable is before a message from a factor; two messages from a variable are in the order of the variable and then of the factor; two messages from a factor are in the order of the factor and then of the variable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum MessageId {
+    /// The message from `variable` to `factor`.
+    VariableToFactor { variable: VarId, factor: FactorId },
+    /// The message from `factor` to `variable`.
+    FactorToVariable { factor: FactorId, variable: VarId },
+}
+
+impl fmt::Display for MessageId {
+    /// Writes `v{variable}→f{factor}` for a message from a variable and `f{factor}→v{variable}` for a message from a factor, with the two positions.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::VariableToFactor { variable, factor } => {
+                write!(f, "v{}→f{}", variable.0, factor.0)
+            }
+            Self::FactorToVariable { factor, variable } => {
+                write!(f, "f{}→v{}", factor.0, variable.0)
+            }
+        }
+    }
+}
+
+/// A list of levels. Each level is a list of message identifiers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Schedule {
+    levels: Vec<Vec<MessageId>>,
+}
+
+impl Schedule {
+    /// The schedule that holds `levels` as given. It makes no check of the identifiers and no check of their order.
+    pub fn from_levels(levels: Vec<Vec<MessageId>>) -> Self {
+        Self { levels }
+    }
+
+    /// The levels of the schedule, in order.
+    pub fn levels(&self) -> &[Vec<MessageId>] {
+        &self.levels
+    }
+
+    /// The sum of the lengths of the levels.
+    pub fn message_count(&self) -> usize {
+        self.levels.iter().map(Vec::len).sum()
+    }
+}
+
+/// The reason for which `levels` gives no schedule.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ScheduleError {
+    /// `is_tree()` of the graph is `false`.
+    #[error("the incidence graph is not a tree")]
+    NotATree,
+}
+
+/// The schedule of `graph` by levels, or `NotATree` when `is_tree()` of the graph is `false`. The schedule holds two messages for each pair of a factor and a variable of its scope: one from the variable to the factor, and one from the factor to the variable. The level of a message is 0 when `FactorGraph::inputs` gives it no message, and 1 plus the highest level of its inputs in other cases. The levels are in order from level 0, and the messages of one level are in the order of `MessageId`.
+pub fn levels<R>(graph: &FactorGraph<R>) -> Result<Schedule, ScheduleError> {
+    if !graph.is_tree() {
+        return Err(ScheduleError::NotATree);
+    }
+    // An edge is a pair of a factor and a place of its scope. `first_edge[f]` is the number of the edge at place 0 of factor `f`. Message `2 * e` goes from the variable of edge `e` to its factor, and message `2 * e + 1` goes the other way.
+    let mut first_edge = Vec::with_capacity(graph.scopes.len());
+    let mut edges_at: Vec<Vec<usize>> = vec![Vec::new(); graph.cardinalities.len()];
+    let mut ids = Vec::new();
+    for (position, scope) in graph.scopes.iter().enumerate() {
+        first_edge.push(ids.len() / 2);
+        for &at in scope {
+            let (variable, factor) = (VarId(at), FactorId(position));
+            // In bounds: `FactorGraph::new` accepts a scope only when the graph has a variable at each position that it names.
+            edges_at[at].push(ids.len() / 2);
+            ids.push(MessageId::VariableToFactor { variable, factor });
+            ids.push(MessageId::FactorToVariable { factor, variable });
+        }
+    }
+    // `readers[m]` holds each message whose rule reads message `m`, and `unread[m]` is the count of the inputs of message `m` that have no level yet.
+    let mut readers: Vec<Vec<usize>> = vec![Vec::new(); ids.len()];
+    let mut unread = vec![0usize; ids.len()];
+    for (position, scope) in graph.scopes.iter().enumerate() {
+        for (place, &at) in scope.iter().enumerate() {
+            let edge = first_edge[position] + place;
+            for &other in edges_at[at].iter().filter(|&&other| other != edge) {
+                readers[2 * other + 1].push(2 * edge);
+                unread[2 * edge] += 1;
+            }
+            for other in (first_edge[position]..first_edge[position] + scope.len())
+                .filter(|&other| other != edge)
+            {
+                readers[2 * other].push(2 * edge + 1);
+                unread[2 * edge + 1] += 1;
+            }
+        }
+    }
+    let mut level_of = vec![0usize; ids.len()];
+    let mut ready: VecDeque<usize> = (0..ids.len())
+        .filter(|&message| unread[message] == 0)
+        .collect();
+    let mut placed: Vec<(usize, MessageId)> = Vec::with_capacity(ids.len());
+    while let Some(message) = ready.pop_front() {
+        placed.push((level_of[message], ids[message]));
+        for &reader in &readers[message] {
+            level_of[reader] = level_of[reader].max(level_of[message] + 1);
+            unread[reader] -= 1;
+            if unread[reader] == 0 {
+                ready.push_back(reader);
+            }
+        }
+    }
+    if placed.len() != ids.len() {
+        // A message with no level reads itself through a chain of inputs, and that chain is a cycle of the incidence graph.
+        return Err(ScheduleError::NotATree);
+    }
+    placed.sort_unstable();
+    let mut out: Vec<Vec<MessageId>> = Vec::new();
+    for (level, id) in placed {
+        if level == out.len() {
+            out.push(Vec::new());
+        }
+        // In bounds: the list is in the order of the level, each level from 0 to the highest one holds a message, and so `level` is the position of the last list of `out`.
+        out[level].push(id);
+    }
+    Ok(Schedule { levels: out })
 }
 
 /// The root of `node` in the union-find forest `parent`. Each node on the path from `node` gets a parent nearer to the root.

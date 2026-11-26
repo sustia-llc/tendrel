@@ -1,4 +1,4 @@
-//! The brute-force marginal of a variable of a factor graph, and two synchronous sum-product rules: the message from a variable to a factor and the message from a factor to a variable. Each one is over a semiring.
+//! The brute-force marginal of a variable of a factor graph, two synchronous sum-product rules, which are the message from a variable to a factor and the message from a factor to a variable, and the belief of a variable. Each one is over a semiring.
 
 use std::collections::TryReserveError;
 
@@ -6,7 +6,7 @@ use tendrel_core::Semiring;
 use tendrel_graph::{FactorGraph, FactorId, VarId};
 use thiserror::Error;
 
-/// The reason for which `brute_force_marginal`, `variable_to_factor` or `factor_to_variable` rejects its input.
+/// The reason for which `brute_force_marginal`, `variable_to_factor`, `factor_to_variable` or `belief` rejects its input.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RulesError {
     /// The graph has no variable at the position `variable`.
@@ -210,6 +210,53 @@ pub fn factor_to_variable<R: Semiring>(
         // In bounds: `target` is a position of the scope. By the table length that `FactorGraph::new` accepts, the value of `variable` is below its cardinality, which is the length of `out`.
         let x = values[target];
         out[x] = out[x].add(&term);
+    }
+    Ok(out)
+}
+
+/// The belief of `variable` in `graph`, with one entry for each value of `variable`. Entry `x` is the product of entry `x` of each message of `incoming`, and `R::one()` when `incoming` is empty. `incoming` holds one message for each factor with `variable` in its scope, in the order of the factor positions. The checks run in the order `UnknownVariable`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation`.
+pub fn belief<R: Semiring>(
+    graph: &FactorGraph<R>,
+    variable: VarId,
+    incoming: &[&[R]],
+) -> Result<Vec<R>, RulesError> {
+    let position = variable.index();
+    let cardinality = *graph
+        .cardinalities()
+        .get(position)
+        .ok_or(RulesError::UnknownVariable { variable: position })?;
+    let expected = graph
+        .scopes()
+        .filter(|(_, scope)| scope.contains(&position))
+        .count();
+    if incoming.len() != expected {
+        return Err(RulesError::InputCount {
+            expected,
+            found: incoming.len(),
+        });
+    }
+    if let Some((input, message)) = incoming
+        .iter()
+        .enumerate()
+        .find(|(_, message)| message.len() != cardinality)
+    {
+        return Err(RulesError::MessageLength {
+            input,
+            expected: cardinality,
+            found: message.len(),
+        });
+    }
+    let mut out = Vec::new();
+    out.try_reserve_exact(cardinality)
+        .map_err(|source| RulesError::Allocation {
+            cardinality,
+            source,
+        })?;
+    out.resize(cardinality, R::one());
+    for message in incoming {
+        for (entry, other) in out.iter_mut().zip(message.iter()) {
+            *entry = entry.mul(other);
+        }
     }
     Ok(out)
 }
