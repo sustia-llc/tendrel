@@ -14,9 +14,10 @@ numbers.
 
 ## Results
 
-Release `v0.3.3` proves these statements under `lean/Tendrel/`. The Lean
-sources hold no `sorry`. The gate `scripts/print_axioms.py` accepts only the
-axioms `propext`, `Classical.choice` and `Quot.sound`.
+Release `v0.3.3` proves these statements under `lean/Tendrel/`. The gate
+`scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
+The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
+`Classical.choice` and `Quot.sound`.
 
 - `FactorGraph V F R` is a factor graph on variables `V` and factors `F` with
   values in `R`. `marginal` is the sum, over the full assignments with one
@@ -52,7 +53,7 @@ At `v0.3.3`, the Lean library holds 64 theorems in five modules, and
 `THEOREM_MAP.md` has 18 rows. Each row pairs one theorem with a Rust test.
 Forty-six theorems have an opt-out line and no row. Twelve are scope facts of
 a Lean fixture, two are graph facts of a Lean fixture, and thirty-two are
-proof steps. The workspace has 161 tests.
+proof steps. The workspace has 171 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -66,23 +67,37 @@ schedule. A schedule is a list of levels, and a level is a list of messages.
 input is in level 0, and each other message is one level after the highest
 level of its inputs.
 
-One run has three steps. It submits one job that asks the scheduler for the
-schedule. For each level in order, it reads the inputs of the level and
-submits one job for each message. After the last level, it submits one job
-for each belief. A job runs on the rayon thread pool of an `Executor`. The
-run returns an `Outcome`, with the beliefs and with each message.
+The function `run` has three steps. It submits one job that asks the
+scheduler for the schedule. For each level in order, it reads the inputs of
+the level and submits one job for each message. After the last level, it
+submits one job for each belief. A job runs on the rayon thread pool of an
+`Executor`. The run returns an `Outcome`, with the beliefs and with each
+message.
 
-`run` and `run_schedule` are async functions that need no tokio runtime.
-`Engine::spawn_run` spawns one run as a task on a tokio runtime, and
-`Engine::shutdown` cancels the runs and waits for them. A run reads its
-cancellation token before the schedule, before each level and before the
-beliefs.
+The function `run_schedule` takes a schedule from its caller and does the
+last two steps. It returns `NotATree` for a graph that is not a tree.
 
-No theorem of the Lean library is about a schedule of levels. The engine
-tests compare a run on three trees with hand values and with the brute-force
-marginal. They also compare each message of a run with the message after `n`
-rounds of the two rules. The tests of the engine have no row in
-`THEOREM_MAP.md`.
+A run awaits each job of a level before it goes on or returns. After the
+jobs of a level ended, a panic of a job resumes in the run. If no job
+panicked, the first error of a rule returns as `EngineError::Rule`, with the
+job that failed.
+
+A run reads its cancellation token before the schedule, before each level
+and before the beliefs. Each job also reads the token at its start, and a
+job that finds it cancelled calls no rule. The run then returns `Cancelled`.
+
+`run` and `run_schedule` are async functions. The tests
+`star_with_no_runtime` and `star_schedule_with_no_runtime` drive them with
+no tokio runtime. `Engine::spawn_run` spawns one run as a task on a tokio
+runtime. `Engine::shutdown` cancels the token of the engine and waits for
+each spawned run.
+
+The Lean library has no theorem about a schedule of levels:
+`rg -i 'level|schedul' lean/Tendrel` prints nothing. The engine tests compare
+a run on three trees with hand values and with the brute-force marginal.
+They also compare each message of a run with the message after `n` rounds of
+the two rules. `THEOREM_MAP.md` has no row for a test of the engine:
+`rg 'crates/engine' THEOREM_MAP.md` prints nothing.
 
 ![The four crates and the steps of one engine run](docs/diagrams/engine-run.svg)
 
@@ -101,7 +116,7 @@ rounds of the two rules. The tests of the engine have no row in
 - `crates/engine`: the package `tendrel-engine`.
   - `Executor`: a rayon thread pool with a count of the submitted jobs.
   - `Scheduler`: a sealed trait, with the implementation `StaticScheduler`.
-  - `run`, `run_schedule`, `Outcome` and `EngineError`.
+  - `run`, `run_schedule`, `Outcome`, `EngineError` and `Job`.
   - `Engine`: a cancellation token and a tracker of the spawned runs.
 - `crates/rules/tests/formalization_lean/`: the witness tests, each with the
   line `/// THEOREM_MAP: <id>`.

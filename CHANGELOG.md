@@ -14,7 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `Scheduler` is a sealed trait. `StaticScheduler` returns `levels(graph)`.
   - `run` and `run_schedule` are one run of a factor graph by a schedule.
     Each one returns an `Outcome`, with `beliefs`, `message` and
-    `message_count`, or an `EngineError`.
+    `message_count`, or an `EngineError`. `Job` names the job of an
+    `EngineError::Rule`.
   - `Engine` has `new`, `with_parent`, `cancellation_token`, `spawn_run` and
     `shutdown`.
 - `crates/graph`: `MessageId`, `Schedule`, `ScheduleError`, the function
@@ -29,10 +30,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `crates/core/tests/semiring_laws.rs`: the laws on `Tropical`.
 - `docs/diagrams/`: the diagrams `lean-modules.svg`, `bridge.svg` and
   `engine-run.svg`.
-- `README.md`: the sections Results, The engine, Architecture, WebAssembly,
-  Documentation and Acknowledgments, with the three diagrams.
+- `README.md`: the sections Results, The engine, WebAssembly, Documentation
+  and Acknowledgments, with the three diagrams.
 
 ### Changed
+
+- `README.md`: the section Layout has the name Architecture, with the items
+  of the four crates. The section Results has the text of the section
+  State at `v0.3.2`, which went.
 
 - `Cargo.toml`: the member `crates/engine`, and the workspace dependencies
   `tendrel-rules`, `tokio`, `tokio-rayon` and `tokio-util`.
