@@ -1,4 +1,4 @@
-//! The belief at a variable against the marginal, with `==` on `Exact`: the belief in level order on the star, the chain and T3, with the twelve messages of T3, and the first round count at which each belief is the marginal, from a start of ones and from a start of sevens.
+//! The belief at a variable against the marginal, with `==` on `Exact`: the belief in level order on the star, the chain and T3, with the twelve messages of T3, and the first round count at which each belief is the marginal, from a start of ones and from a start of sevens, and the beliefs of the chain after 4 and 5 rounds from a start of zeros.
 
 use tendrel_core::Exact;
 use tendrel_graph::{FactorGraph, VarId};
@@ -291,6 +291,31 @@ fn rounds_from_a_start_of_sevens() -> anyhow::Result<()> {
         rounds_from(&g_chain, &seven, 3).get(2),
         &[q(112, 5), q(46, 3)],
     );
+    report.finish();
+    Ok(())
+}
+
+#[test]
+fn chain_from_a_start_of_zeros() -> anyhow::Result<()> {
+    let g = chain()?;
+    let zero = q(0, 1);
+    let marginals = chain_marginals();
+    let mut report = Report::default();
+    for n in [4usize, 5] {
+        let beliefs = rounds_from(&g, &zero, n);
+        report.same(
+            &format!("chain, start 0, count of beliefs after {n} rounds"),
+            &beliefs.len(),
+            &3,
+        );
+        for (variable, expected) in marginals.iter().enumerate() {
+            report.belief(
+                &format!("chain, start 0, variable {variable}, belief after {n} rounds"),
+                beliefs.get(variable),
+                expected,
+            );
+        }
+    }
     report.finish();
     Ok(())
 }

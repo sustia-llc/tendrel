@@ -10,8 +10,8 @@ import TendrelLint
 
 One `example` for each instance of the `Tendrel` library: the `Fintype` and `DecidableEq`
 instances on the domains of `FactorGraph.eliminate`, of `FactorGraph.eliminateWith`, of
-`FactorGraph.erase`, of `pair`, of `chain` and of `apart`. Each one is found by instance
-search.
+`FactorGraph.erase`, of `pair`, of `chain`, of `apart` and of `triangle`. Each one is found by
+instance search.
 -/
 
 universe u v w x
@@ -68,4 +68,13 @@ example {R : Type w} {α β : Type x} (φ : α → R) (ψ : β → R) [Fintype �
 
 example {R : Type w} {α β : Type x} (φ : α → R) (ψ : β → R) [DecidableEq α] [DecidableEq β] :
     ∀ i, DecidableEq ((apart φ ψ).dom i) :=
+  inferInstance
+
+example {R : Type w} {α β γ : Type x} (φ : α → β → R) (ψ : β → γ → R) (χ : γ → α → R)
+    [Fintype α] [Fintype β] [Fintype γ] : ∀ i, Fintype ((triangle φ ψ χ).dom i) :=
+  inferInstance
+
+example {R : Type w} {α β γ : Type x} (φ : α → β → R) (ψ : β → γ → R) (χ : γ → α → R)
+    [DecidableEq α] [DecidableEq β] [DecidableEq γ] :
+    ∀ i, DecidableEq ((triangle φ ψ χ).dom i) :=
   inferInstance

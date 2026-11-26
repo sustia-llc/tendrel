@@ -17,3 +17,6 @@
 | Tendrel.belief_iterate_one_chain_two_ne | crates/rules/tests/formalization_lean/belief_tests.rs::belief_after_one_round_on_the_chain_with_weights | plan §1.2 line 3; no paper anchor |
 | Tendrel.belief_iterate_apart_zero_ne | crates/rules/tests/formalization_lean/belief_tests.rs::belief_on_apart_with_weights | plan §1.2 line 3; no paper anchor |
 | Tendrel.not_connected_incidence_apart | crates/rules/tests/formalization_lean/belief_tests.rs::apart_is_not_a_tree | plan §1.2 line 3; no paper anchor |
+| Tendrel.belief_iterate_triangle_zero_ne | crates/rules/tests/formalization_lean/cycle_tests.rs::beliefs_after_rounds_on_the_triangle | plan §1.2 line 4; no paper anchor |
+| Tendrel.step_zero_triangle | crates/rules/tests/formalization_lean/cycle_tests.rs::triangle_from_a_start_of_zeros | plan §1.2 line 4; no paper anchor |
+| Tendrel.not_isAcyclic_incidence_triangle | crates/rules/tests/formalization_lean/cycle_tests.rs::triangle_is_not_a_tree | plan §1.2 line 4; no paper anchor |

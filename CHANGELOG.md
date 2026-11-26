@@ -4,6 +4,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-26
+
+### Added
+
+- `lean/Tendrel/Cycle.lean`: 5 definitions, 1 `abbrev`, 2 instances and 25
+  theorems. The definitions are the graph `triangle`,
+  `incidenceTriangleIso` and three scope equivalences. `triangleK` is a
+  triangle over `ℕ`.
+  `connected_incidence_triangle` and `not_isAcyclic_incidence_triangle` are
+  graph facts of `triangle`. `step_zero_triangle` states that one round
+  from the zero messages gives the zero messages.
+  `belief_iterate_triangle_zero_ne` gives a belief of `triangleK` that is
+  not the marginal, after each count of rounds from the unit messages.
+- `lean/TendrelTest/Instances.lean`: one `example` for each of the two
+  instances of `Cycle.lean`.
+- `crates/rules/tests/formalization_lean/cycle_tests.rs`: three witness
+  tests.
+- `crates/rules/tests/formalization_lean/fixtures.rs`: the fixtures
+  `triangle_k` and `triangle_j`.
+- `crates/rules/tests/beliefs.rs`: the test `chain_from_a_start_of_zeros`.
+- `THEOREM_MAP.md`: 3 rows, for 18 rows in total.
+
+### Changed
+
+- `lean/Tendrel.lean` imports `Tendrel.Cycle`.
+
 ## [0.3.1] - 2026-11-25
 
 ### Added
