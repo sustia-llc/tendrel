@@ -1,4 +1,4 @@
-//! The rule `belief`, with `==` on `Exact`: the belief of two variables of the star from the hand messages, the belief with no message, the belief of a variable with the cardinality 0, each error that an input reaches, each adjacent pair of checks, and a result that cannot be reserved.
+//! The rule `belief`, with `==` on `Exact`: the belief of two variables of the star from the hand messages, the belief with no message, the belief of a variable with the cardinality 0, each error that an input reaches, the count of the messages from the index of another graph, each adjacent pair of checks, and a result that cannot be reserved.
 
 use std::collections::TryReserveError;
 
@@ -163,6 +163,70 @@ fn belief_errors() -> anyhow::Result<()> {
     ];
     for (name, observed, expected) in cases {
         let expected = Err(expected);
+        anyhow::ensure!(
+            observed == expected,
+            "{name}: observed {observed:?}, expected {expected:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn belief_count_from_the_index() -> anyhow::Result<()> {
+    let g = star()?;
+    let lone = FactorGraph::<Exact>::new(vec![2], vec![])?;
+    let lone_index = lone.incidence();
+    let pair = FactorGraph::<Exact>::new(
+        vec![2, 2],
+        vec![
+            (vec![0, 1], vec![q(1, 1), q(1, 1), q(1, 1), q(1, 1)]),
+            (vec![1], vec![q(1, 1), q(1, 1)]),
+        ],
+    )?;
+    let pair_index = pair.incidence();
+    let from_f0 = [q(3, 1), q(7, 1)];
+    let from_f1 = [q(57, 10), q(136, 21)];
+    let from_f2 = [q(29, 4), q(35, 3)];
+    let to_v0 = [q(32159, 120), q(69277, 180)];
+    let cases = [
+        (
+            "star with the index of one variable with no factor, variable 0, no message",
+            belief(&g, &lone_index, var(&g, 0)?, &[]),
+            Ok(vec![q(1, 1), q(1, 1)]),
+        ),
+        (
+            "star with the index of one variable with no factor, variable 0, one message",
+            belief(&g, &lone_index, var(&g, 0)?, &[&to_v0]),
+            Err(RulesError::InputCount {
+                expected: 0,
+                found: 1,
+            }),
+        ),
+        (
+            "star with the index of one variable with no factor, variable 1, which the index does not hold, no message",
+            belief(&g, &lone_index, var(&g, 1)?, &[]),
+            Ok(vec![q(1, 1), q(1, 1)]),
+        ),
+        (
+            "star with the index of a graph where two factors hold variable 1, variable 1, two messages",
+            belief(&g, &pair_index, var(&g, 1)?, &[&from_f0, &from_f2]),
+            Ok(vec![q(87, 4), q(245, 3)]),
+        ),
+        (
+            "star with the index of a graph where two factors hold variable 1, variable 1, three messages",
+            belief(
+                &g,
+                &pair_index,
+                var(&g, 1)?,
+                &[&from_f0, &from_f1, &from_f2],
+            ),
+            Err(RulesError::InputCount {
+                expected: 2,
+                found: 3,
+            }),
+        ),
+    ];
+    for (name, observed, expected) in cases {
         anyhow::ensure!(
             observed == expected,
             "{name}: observed {observed:?}, expected {expected:?}"

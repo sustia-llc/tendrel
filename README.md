@@ -53,7 +53,7 @@ At `v0.3.3`, the Lean library holds 64 theorems in five modules, and
 `THEOREM_MAP.md` has 18 rows. Each row pairs one theorem with a Rust test.
 Forty-six theorems have an opt-out line and no row. Twelve are scope facts of
 a Lean fixture, two are graph facts of a Lean fixture, and thirty-two are
-proof steps. The workspace has 176 tests.
+proof steps. The workspace has 183 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 

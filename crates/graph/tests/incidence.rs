@@ -1,4 +1,4 @@
-//! The index `Incidence` of a graph, each method on the index of the graph that built it: `factors_of` on the star, T3 and one variable with no factor; `is_tree` on three trees and three graphs that are not trees; `inputs` on the star and a ternary factor; and `belief_inputs` on the star and one variable with no factor.
+//! The index `Incidence` of a graph, each method on the index of the graph that built it: `factors_of` on the star, T3 and one variable with no factor; `is_tree` on three trees and four graphs that are not trees, where one of the four has an edge count of its node count minus 1; `inputs` on the star and a ternary factor; and `belief_inputs` on the star and one variable with no factor.
 
 use tendrel_graph::{FactorGraph, FactorId, MessageId, VarId};
 
@@ -129,6 +129,11 @@ fn tree_test_of_an_index() -> anyhow::Result<()> {
             false,
         ),
         ("two variables apart", graph(&[2, 2], &[&[0], &[1]])?, false),
+        (
+            "a triangle of three factors on three variables and a fourth variable in no scope, with 7 nodes and 6 edges",
+            graph(&[2, 2, 2, 2], &[&[0, 1], &[1, 2], &[2, 0]])?,
+            false,
+        ),
         ("no variable and no factor", graph(&[], &[])?, false),
     ];
     for (name, g, expected) in &cases {

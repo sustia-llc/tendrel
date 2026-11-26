@@ -437,3 +437,194 @@ impl Engine {
         self.tracker.wait().await;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! The private `drain` on lists of jobs of beliefs whose futures are ready, from one poll with a waker that does nothing: an error after a value, two errors, a panic after an error, a job that called no rule between two values, and three values.
+
+    use std::any::Any;
+    use std::future::{Ready, ready};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+
+    use tendrel_graph::{FactorGraph, VarId};
+    use tendrel_rules::RulesError;
+
+    use super::{Ended, EngineError, Job, drain};
+
+    /// What one poll of `drain` gave: the value of the future, the text of the payload of a panic, or a pending future.
+    #[derive(Debug, PartialEq)]
+    enum Polled {
+        Value(Result<Vec<u8>, EngineError>),
+        Panic(String),
+        Pending,
+    }
+
+    /// One poll of `drain` on `jobs`, with a waker that does nothing. The payload of a panic gives its text when it is a `&str` or a `String`, and a fixed note in other cases.
+    fn poll_drain(jobs: Vec<(Job, Ready<Ended<u8>>)>) -> Polled {
+        let mut context = Context::from_waker(Waker::noop());
+        let caught = catch_unwind(AssertUnwindSafe(|| {
+            let mut future = pin!(drain(jobs));
+            future.as_mut().poll(&mut context)
+        }));
+        match caught {
+            Ok(Poll::Ready(value)) => Polled::Value(value),
+            Ok(Poll::Pending) => Polled::Pending,
+            Err(payload) => {
+                if let Some(text) = payload.downcast_ref::<&str>() {
+                    Polled::Panic((*text).to_owned())
+                } else if let Some(text) = payload.downcast_ref::<String>() {
+                    Polled::Panic(text.clone())
+                } else {
+                    Polled::Panic("a payload that is not a text".to_owned())
+                }
+            }
+        }
+    }
+
+    /// The identifiers of the variables of a graph with three variables and no factor, in the order of the positions.
+    fn variables() -> anyhow::Result<[VarId; 3]> {
+        let graph = FactorGraph::<u8>::new(vec![1, 1, 1], vec![])?;
+        let ids: Vec<VarId> = graph.variables().collect();
+        <[VarId; 3]>::try_from(ids).map_err(|ids| {
+            anyhow::anyhow!(
+                "fixture graph: observed {} variables, expected 3",
+                ids.len()
+            )
+        })
+    }
+
+    /// The future of a job whose rule returned `value`.
+    fn value(value: u8) -> Ready<Ended<u8>> {
+        ready(Ok(Some(Ok(value))))
+    }
+
+    /// The future of a job whose rule returned the error `source`.
+    fn error(source: RulesError) -> Ready<Ended<u8>> {
+        ready(Ok(Some(Err(source))))
+    }
+
+    /// The future of a job that called no rule.
+    fn no_rule() -> Ready<Ended<u8>> {
+        ready(Ok(None))
+    }
+
+    /// The future of a job whose rule panicked with the payload `text`.
+    fn panicked(text: &'static str) -> Ready<Ended<u8>> {
+        let payload: Box<dyn Any + Send> = Box::new(text);
+        ready(Err(payload))
+    }
+
+    /// `Err` with `what`, `observed` and `expected` when the two are not `==`.
+    fn same(what: &str, observed: &Polled, expected: &Polled) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            observed == expected,
+            "{what}: observed {observed:?}, expected {expected:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn drain_error_after_a_value() -> anyhow::Result<()> {
+        let [v0, v1, _] = variables()?;
+        let observed = poll_drain(vec![
+            (Job::Belief(v0), value(1)),
+            (
+                Job::Belief(v1),
+                error(RulesError::InputCount {
+                    expected: 3,
+                    found: 2,
+                }),
+            ),
+        ]);
+        let expected = Polled::Value(Err(EngineError::Rule {
+            job: Job::Belief(v1),
+            source: RulesError::InputCount {
+                expected: 3,
+                found: 2,
+            },
+        }));
+        same(
+            "drain of [the value 1 for the belief of variable 0, InputCount for the belief of variable 1]",
+            &observed,
+            &expected,
+        )
+    }
+
+    #[test]
+    fn drain_first_of_two_errors() -> anyhow::Result<()> {
+        let [v0, _, v2] = variables()?;
+        let observed = poll_drain(vec![
+            (
+                Job::Belief(v2),
+                error(RulesError::UnknownVariable { variable: 7 }),
+            ),
+            (
+                Job::Belief(v0),
+                error(RulesError::InputCount {
+                    expected: 3,
+                    found: 2,
+                }),
+            ),
+        ]);
+        let expected = Polled::Value(Err(EngineError::Rule {
+            job: Job::Belief(v2),
+            source: RulesError::UnknownVariable { variable: 7 },
+        }));
+        same(
+            "drain of [UnknownVariable for the belief of variable 2, InputCount for the belief of variable 0]",
+            &observed,
+            &expected,
+        )
+    }
+
+    #[test]
+    fn drain_panic_after_an_error() -> anyhow::Result<()> {
+        let [v0, v1, _] = variables()?;
+        let observed = poll_drain(vec![
+            (
+                Job::Belief(v0),
+                error(RulesError::InputCount {
+                    expected: 3,
+                    found: 2,
+                }),
+            ),
+            (Job::Belief(v1), panicked("the rule of variable 1 panicked")),
+        ]);
+        let expected = Polled::Panic("the rule of variable 1 panicked".to_owned());
+        same(
+            "drain of [InputCount for the belief of variable 0, a panic for the belief of variable 1]",
+            &observed,
+            &expected,
+        )
+    }
+
+    #[test]
+    fn drain_job_with_no_rule_between_values() -> anyhow::Result<()> {
+        let [v0, v1, v2] = variables()?;
+        let observed = poll_drain(vec![
+            (Job::Belief(v0), value(1)),
+            (Job::Belief(v1), no_rule()),
+            (Job::Belief(v2), value(3)),
+        ]);
+        let expected = Polled::Value(Err(EngineError::Cancelled));
+        same(
+            "drain of [the value 1, a job that called no rule, the value 3]",
+            &observed,
+            &expected,
+        )
+    }
+
+    #[test]
+    fn drain_values_in_list_order() -> anyhow::Result<()> {
+        let [v0, v1, v2] = variables()?;
+        let observed = poll_drain(vec![
+            (Job::Belief(v0), value(5)),
+            (Job::Belief(v1), value(3)),
+            (Job::Belief(v2), value(9)),
+        ]);
+        let expected = Polled::Value(Ok(vec![5, 3, 9]));
+        same("drain of [the values 5, 3 and 9]", &observed, &expected)
+    }
+}

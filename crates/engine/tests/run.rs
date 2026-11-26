@@ -360,6 +360,9 @@ fn spawn_run_with_no_runtime_panics() -> anyhow::Result<()> {
     failures.finish()
 }
 
+/// The limit of the wait of `gate_star_ct_pool4` for three jobs at the gate together.
+const AT_GATE: Duration = Duration::from_secs(2);
+
 #[tokio::test(flavor = "current_thread")]
 async fn gate_star_ct_pool4() -> anyhow::Result<()> {
     static GATE: Gate = Gate::new();
@@ -370,25 +373,39 @@ async fn gate_star_ct_pool4() -> anyhow::Result<()> {
     let executor = Arc::new(Executor::with_num_threads(4)?);
     let engine = Engine::new(Arc::clone(&executor));
     let handle = engine.spawn_run(graph, StaticScheduler);
-    let highest = timeout(
-        LIMIT + LIMIT,
-        tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(3)),
+    let seen = timeout(
+        LIMIT,
+        tokio::task::spawn_blocking(|| {
+            let in_time = GATE.highest_after_wait_within(3, AT_GATE).is_ok();
+            (in_time, GATE.highest_after_wait_for(0))
+        }),
     )
-    .await
-    .context("R7: the wait at the gate has no end")???;
+    .await;
     GATE.open();
-    let result = timeout(LIMIT, handle)
-        .await
-        .context("R7: the run has no end after the gate opened")??
-        .map(|outcome| outcome.message_count());
     let mut failures = Failures::default();
-    failures.same(
-        "R7 star ct_pool4 highest count of jobs at the gate together",
-        &highest,
-        &3,
-    );
-    failures.same("R7 star ct_pool4 run result", &result, &Ok(12));
-    failures.finish()
+    let early: anyhow::Result<()> = async {
+        let (in_time, highest) = seen
+            .with_context(|| format!("R7: the wait at the gate timed out after {LIMIT:?}"))?
+            .context("R7: the task of the wait at the gate gave no value")?;
+        let wait = if in_time {
+            String::new()
+        } else {
+            format!(", after a wait that timed out after {AT_GATE:?}")
+        };
+        failures.same(
+            &format!("R7 star ct_pool4 highest count of jobs at the gate together{wait}"),
+            &highest?,
+            &3,
+        );
+        let result = timeout(LIMIT, handle)
+            .await
+            .with_context(|| format!("R7: the run timed out after {LIMIT:?} with the gate open"))??
+            .map(|outcome| outcome.message_count());
+        failures.same("R7 star ct_pool4 run result", &result, &Ok(12));
+        Ok(())
+    }
+    .await;
+    failures.finish_after(early)
 }
 
 #[tokio::test(flavor = "current_thread")]

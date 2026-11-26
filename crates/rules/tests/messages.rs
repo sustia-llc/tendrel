@@ -1,4 +1,4 @@
-//! The two sum-product rules on the star and the ternary factor, with `==` on `Exact`: each message value, each input error, each adjacent pair of checks, a result that cannot be reserved, a variable with the cardinality 0 and an empty table. Also the text of each `RulesError` variant.
+//! The two sum-product rules on the star and the ternary factor, with `==` on `Exact`: each message value, each input error, the count of the messages of the rule of a variable from the index of another graph, each adjacent pair of checks, a result that cannot be reserved, a variable with the cardinality 0 and an empty table. Also the text of each `RulesError` variant.
 
 use std::collections::TryReserveError;
 
@@ -194,6 +194,53 @@ fn variable_rule_errors() -> anyhow::Result<()> {
             input: 0,
             expected: 2,
             found: 3,
+        },
+    );
+    report.finish();
+    Ok(())
+}
+
+#[test]
+fn variable_rule_count_from_the_index() -> anyhow::Result<()> {
+    let g = star()?;
+    let lone = FactorGraph::<Exact>::new(vec![2], vec![])?;
+    let lone_index = lone.incidence();
+    let pair = FactorGraph::<Exact>::new(
+        vec![2, 2],
+        vec![
+            (vec![0, 1], vec![q(1, 1), q(1, 1), q(1, 1), q(1, 1)]),
+            (vec![1], vec![q(1, 1), q(1, 1)]),
+        ],
+    )?;
+    let pair_index = pair.incidence();
+    let (v1, f0) = (var(&g, 1)?, fac(&g, 0)?);
+    let f1_v1 = [q(57, 10), q(136, 21)];
+    let f2_v1 = [q(29, 4), q(35, 3)];
+    let mut report = Report::default();
+    report.value(
+        "star with the index of one variable with no factor, variable 1 to factor 0, no message",
+        &variable_to_factor(&g, &lone_index, v1, f0, &[]),
+        &[q(1, 1), q(1, 1)],
+    );
+    report.error(
+        "star with the index of one variable with no factor, variable 1 to factor 0, two messages",
+        &variable_to_factor(&g, &lone_index, v1, f0, &[&f1_v1, &f2_v1]),
+        &RulesError::InputCount {
+            expected: 0,
+            found: 2,
+        },
+    );
+    report.value(
+        "star with the index of a graph where two factors hold variable 1, variable 1 to factor 0, one message",
+        &variable_to_factor(&g, &pair_index, v1, f0, &[&f1_v1]),
+        &[q(57, 10), q(136, 21)],
+    );
+    report.error(
+        "star with the index of a graph where two factors hold variable 1, variable 1 to factor 0, two messages",
+        &variable_to_factor(&g, &pair_index, v1, f0, &[&f1_v1, &f2_v1]),
+        &RulesError::InputCount {
+            expected: 1,
+            found: 2,
         },
     );
     report.finish();
