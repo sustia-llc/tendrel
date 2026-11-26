@@ -549,9 +549,17 @@ theorem one_le_step_triangleK (m : triangleK.Messages)
     · exact (toFactor_step_triangle_two_zero _ _ _ m x).symm ▸ hV _ _ _
   · refine forall_scope_triangle _ _ _ ?_ ?_ ?_ ?_ ?_ ?_ <;> intro (x : Bool)
     · rw [toVar_step_triangle_zero_zero, Fintype.sum_bool]
-      cases x <;> simp <;> omega
+      cases x
+      · simp only [Bool.false_eq_true, ↓reduceIte, Fin.isValue, one_mul]
+        omega
+      · simp only [↓reduceIte, Fin.isValue, one_mul, Bool.false_eq_true, zero_mul, add_zero]
+        omega
     · rw [toVar_step_triangle_zero_one, Fintype.sum_bool]
-      cases x <;> simp <;> omega
+      cases x
+      · simp only [↓reduceIte, Bool.false_eq_true, Fin.isValue, zero_mul, zero_add]
+        omega
+      · simp only [↓reduceIte, Fin.isValue, one_mul, Bool.false_eq_true]
+        omega
     · rw [toVar_step_triangle_one_one, Fintype.sum_bool]
       cases x <;> simpa using hF _ _ _
     · rw [toVar_step_triangle_one_two, Fintype.sum_bool]
@@ -561,7 +569,7 @@ theorem one_le_step_triangleK (m : triangleK.Messages)
     · rw [toVar_step_triangle_two_zero, Fintype.sum_bool]
       cases x <;> simpa using hF _ _ _
   · rw [toVar_step_triangle_zero_zero, Fintype.sum_bool]
-    simp
+    simp only [Bool.false_eq_true, ↓reduceIte, Fin.isValue, one_mul]
     omega
 
 /-- In `triangleK`, after each count of rounds from the unit messages, the belief at the

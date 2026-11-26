@@ -20,7 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `lean/TendrelTest/Instances.lean`: one `example` for each of the two
   instances of `Cycle.lean`.
 - `crates/rules/tests/formalization_lean/cycle_tests.rs`: three witness
-  tests.
+  tests, and the test `triangle_j_from_a_start_of_ones` with no row.
+- `crates/rules/tests/common/mod.rs`: the test helper `messages_from`, with
+  the types `Message` and `Messages`. `Report` gains `message` and
+  `belief_entry_is_not_marginal`.
 - `crates/rules/tests/formalization_lean/fixtures.rs`: the fixtures
   `triangle_k` and `triangle_j`.
 - `crates/rules/tests/beliefs.rs`: the test `chain_from_a_start_of_zeros`.
