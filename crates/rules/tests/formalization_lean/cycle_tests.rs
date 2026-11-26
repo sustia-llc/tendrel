@@ -1,4 +1,4 @@
-//! The witnesses of the three cycle rows, and one test with no row. `beliefs_after_rounds_on_the_triangle` holds the beliefs of the triangle K after fixed round counts from a start of ones against hand values, the messages `f0→v0` and `f0→v1` of K after 1 round from a start of ones against hand values, its marginals, and, for each round count from 0 to 13, entry 0 of the belief at variable 0 against entry 0 of the marginal, where the two are not equal. `triangle_from_a_start_of_zeros` holds the beliefs of the triangles K and J from a start of zeros, and each of the twelve messages of K and of J after 1 round. `triangle_is_not_a_tree` holds `is_tree` of K and of J, which returns `false` for each of the two at its edge-count check. `triangle_j_from_a_start_of_ones` has no row: it holds the belief of J at variable 0 from a start of ones at rounds 0 and 1, and its marginal.
+//! The witnesses of the three cycle rows, and one test with no row. `beliefs_after_rounds_on_the_triangle` holds the beliefs of the triangle K after fixed round counts from a start of ones against hand values, the messages `f0→v0` and `f0→v1` of K after 1 round from a start of ones against hand values, its marginals, and, for each round count from 0 to 13, entry 0 of the belief at variable 0 against entry 0 of the marginal, where the two are not equal. The rows of entry 0 for the round counts from 0 to 13 follow from the hand values of the belief and of the marginal in the same test. `triangle_from_a_start_of_zeros` holds the beliefs of the triangles K and J from a start of zeros, and each of the twelve messages of K and of J after 1 round. `triangle_is_not_a_tree` holds `is_tree` of K and of J, which returns `false` for each of the two at its edge-count check. `triangle_j_from_a_start_of_ones` has no row: it holds the belief of J at variable 0 from a start of ones at rounds 0 and 1, and its marginal.
 
 use tendrel_rules::brute_force_marginal;
 
@@ -10,6 +10,15 @@ const TO_VARIABLE: [[&str; 2]; 3] = [["f0→v0", "f0→v1"], ["f1→v1", "f1→v
 
 /// The name of the message from the variable at the place `p` of the scope of the factor `f` in the triangle to that factor, at `[f][p]`.
 const TO_FACTOR: [[&str; 2]; 3] = [["v0→f0", "v1→f0"], ["v1→f1", "v2→f1"], ["v2→f2", "v0→f2"]];
+
+/// The end of the label of a row for the round count `n`: a note for `n == 0`, and the empty text for each other count.
+fn start_note(n: usize) -> &'static str {
+    if n == 0 {
+        ", the product of the start messages with no rule call"
+    } else {
+        ""
+    }
+}
 
 /// THEOREM_MAP: Tendrel.belief_iterate_triangle_zero_ne
 #[test]
@@ -53,9 +62,10 @@ fn beliefs_after_rounds_on_the_triangle() -> anyhow::Result<()> {
             &beliefs.len(),
             &3,
         );
+        let note = start_note(*n);
         for (variable, expected) in row.iter().enumerate() {
             report.belief(
-                &format!("K, start 1, variable {variable}, belief after {n} rounds"),
+                &format!("K, start 1, variable {variable}, belief after {n} rounds{note}"),
                 beliefs.get(variable),
                 &ints(expected),
             );
@@ -83,9 +93,10 @@ fn beliefs_after_rounds_on_the_triangle() -> anyhow::Result<()> {
     }
     let marginal = brute_force_marginal(&k, ids[0]);
     for n in 0usize..=13 {
+        let note = start_note(n);
         report.belief_entry_is_not_marginal(
             &format!(
-                "K, start 1, variable 0, entry 0 of the belief after {n} rounds and entry 0 of brute_force_marginal"
+                "K, start 1, variable 0, entry 0 of the belief after {n} rounds and entry 0 of brute_force_marginal{note}"
             ),
             rounds_from(&k, &one, n).first(),
             &marginal,
@@ -111,11 +122,7 @@ fn triangle_from_a_start_of_zeros() -> anyhow::Result<()> {
                 &beliefs.len(),
                 &3,
             );
-            let note = if n == 0 {
-                ", the product of the start messages with no rule call"
-            } else {
-                ""
-            };
+            let note = start_note(n);
             for (variable, expected) in zeros.iter().enumerate() {
                 report.belief(
                     &format!("{name}, start 0, variable {variable}, belief after {n} rounds{note}"),
@@ -125,31 +132,35 @@ fn triangle_from_a_start_of_zeros() -> anyhow::Result<()> {
             }
         }
         let after = messages_from(graph, &zero, 1);
-        let mut compared = 0usize;
         let families = [
-            (&TO_VARIABLE, &after.to_variable),
-            (&TO_FACTOR, &after.to_factor),
+            ("to_variable", &TO_VARIABLE, &after.to_variable),
+            ("to_factor", &TO_FACTOR, &after.to_factor),
         ];
-        for (names, family) in families {
+        for (field, names, family) in families {
+            report.same(
+                &format!("{name}, start 0, count of rows of `{field}` after 1 round"),
+                &family.len(),
+                &3,
+            );
+            for (factor, held) in family.iter().enumerate() {
+                report.same(
+                    &format!(
+                        "{name}, start 0, count of messages in row {factor} of `{field}` after 1 round"
+                    ),
+                    &held.len(),
+                    &2,
+                );
+            }
             for (factor, row) in names.iter().enumerate() {
                 for (place, message) in row.iter().enumerate() {
-                    let observed = family.get(factor).and_then(|held| held.get(place));
                     report.message(
                         &format!("{name}, start 0, message {message} after 1 round"),
-                        observed,
+                        family.get(factor).and_then(|held| held.get(place)),
                         &ints(&[0, 0]),
                     );
-                    if observed.is_some() {
-                        compared += 1;
-                    }
                 }
             }
         }
-        report.same(
-            &format!("{name}, start 0, count of compared messages after 1 round"),
-            &compared,
-            &12,
-        );
     }
     report.finish();
     Ok(())
@@ -178,7 +189,7 @@ fn triangle_j_from_a_start_of_ones() -> anyhow::Result<()> {
         &ints(&[1, 1]),
     );
     report.belief(
-        "J, start 1, variable 0, belief after 1 rounds",
+        "J, start 1, variable 0, belief after 1 round",
         rounds_from(&j, &one, 1).first(),
         &ints(&[2, 1]),
     );

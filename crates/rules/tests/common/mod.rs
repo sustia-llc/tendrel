@@ -18,7 +18,7 @@ pub type Belief = Result<Vec<Exact>, String>;
     dead_code,
     reason = "two of the three test targets that include this file use no `Message`"
 )]
-pub type Message = Result<Vec<Exact>, String>;
+pub type Message = Belief;
 
 pub fn q(numer: i64, denom: i64) -> Exact {
     Exact::new(numer.into(), denom.into())
@@ -50,6 +50,18 @@ fn show_belief(observed: Option<&Belief>) -> String {
         Some(Ok(values)) => show(values),
         Some(Err(reason)) => format!("no belief ({reason})"),
         None => "no belief (the list of beliefs has no entry for the variable)".to_owned(),
+    }
+}
+
+#[allow(
+    dead_code,
+    reason = "two of the three test targets that include this file call no `show_message`"
+)]
+fn show_message(observed: Option<&Message>) -> String {
+    match observed {
+        Some(Ok(values)) => show(values),
+        Some(Err(reason)) => format!("no message ({reason})"),
+        None => "no message (the family has no slot for it)".to_owned(),
     }
 }
 
@@ -109,11 +121,23 @@ impl Report {
     /// Adds one line when `observed` is not `Some(Ok(_))` of the entries `expected`.
     #[allow(dead_code, reason = "the test target `messages` calls no `belief`")]
     pub fn belief(&mut self, what: &str, observed: Option<&Belief>, expected: &[Exact]) {
+        self.entries(what, observed, expected, show_belief);
+    }
+
+    /// Adds one line when `observed` is not `Some(Ok(_))` of the entries `expected`. The line holds `what`, the text that `show_observed` returns for `observed`, and `expected`.
+    #[allow(dead_code, reason = "the test target `messages` calls no `entries`")]
+    fn entries(
+        &mut self,
+        what: &str,
+        observed: Option<&Belief>,
+        expected: &[Exact],
+        show_observed: fn(Option<&Belief>) -> String,
+    ) {
         let equal = matches!(observed, Some(Ok(values)) if values.as_slice() == expected);
         if !equal {
             self.failures.push(format!(
                 "{what}: observed {}, expected {}",
-                show_belief(observed),
+                show_observed(observed),
                 show(expected)
             ));
         }
@@ -177,18 +201,7 @@ impl Report {
         reason = "two of the three test targets that include this file call no `message`"
     )]
     pub fn message(&mut self, what: &str, observed: Option<&Message>, expected: &[Exact]) {
-        let equal = matches!(observed, Some(Ok(values)) if values.as_slice() == expected);
-        if !equal {
-            let shown = match observed {
-                Some(Ok(values)) => show(values),
-                Some(Err(reason)) => format!("no message ({reason})"),
-                None => "no message (the family has no slot for it)".to_owned(),
-            };
-            self.failures.push(format!(
-                "{what}: observed {shown}, expected {}",
-                show(expected)
-            ));
-        }
+        self.entries(what, observed, expected, show_message);
     }
 
     /// One rule call of a test in level order, on inputs with their names. With each input `Some(Ok(_))`, it calls `rule` on the input messages, adds one line when the result is not `Ok(_)` of `expected`, and returns `Some` of the result. In other cases it makes no call, adds one line "not computed" that names each input that is not `Some(Ok(_))`, and returns `None`.
@@ -589,16 +602,26 @@ fn step(graph: &FactorGraph<Exact>, old: &Round) -> Round {
     }
 }
 
+/// The round with the count `n`: the result of `n` calls of `step` from round 0, where each message holds `start` at each entry.
+#[allow(
+    dead_code,
+    reason = "the test target `messages` calls no `round_after`"
+)]
+fn round_after(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Round {
+    let mut round = start_round(graph, start);
+    for _ in 0..n {
+        round = step(graph, &round);
+    }
+    round
+}
+
 /// The belief at each variable of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. The result has one entry for each variable, in the order of the variable positions. The belief at a variable is `product` of each message from a factor to it, in the order of the factor positions. For a message that is `Err` in round `n`, or that has no slot there, the belief is `Err` of a text that holds the name of the message, `n`, the round count of its `Cause` and the text of its `Cause`.
 #[allow(
     dead_code,
     reason = "the test target `messages` calls no `rounds_from`"
 )]
 pub fn rounds_from(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Vec<Belief> {
-    let mut round = start_round(graph, start);
-    for _ in 0..n {
-        round = step(graph, &round);
-    }
+    let round = round_after(graph, start, n);
     (0..graph.cardinalities().len())
         .map(|position| {
             let into: Vec<(String, Result<&[Exact], String>)> = graph
@@ -648,10 +671,7 @@ pub struct Messages {
     reason = "two of the three test targets that include this file call no `messages_from`"
 )]
 pub fn messages_from(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Messages {
-    let mut round = start_round(graph, start);
-    for _ in 0..n {
-        round = step(graph, &round);
-    }
+    let round = round_after(graph, start, n);
     let text = |family: Vec<Vec<Held>>| -> Vec<Vec<Message>> {
         family
             .into_iter()
