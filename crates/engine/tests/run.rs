@@ -43,14 +43,14 @@ async fn spawned(
     }
 }
 
-/// Adds one mismatch when the length of `beliefs` is not the count of the marginals of `model`, and for each variable one mismatch when its belief is not the hand marginal and one when its belief is not `brute_force_marginal` on `graph`.
+/// Adds one mismatch when the length of `beliefs` is not the count of the marginals of `model`, and for each variable one mismatch when its belief is not the hand marginal and one when its belief is not `brute_force_marginal` on `graph`. For a variable with no identifier in `graph`, and for one where `brute_force_marginal` is `Err`, the second mismatch holds that error.
 fn check_marginals(
     failures: &mut Failures,
     what: &str,
     model: &Model,
     graph: &FactorGraph<Exact>,
     beliefs: &[Vec<Exact>],
-) -> anyhow::Result<()> {
+) {
     failures.same(
         &format!("{what} belief count"),
         &beliefs.len(),
@@ -63,14 +63,14 @@ fn check_marginals(
             observed,
             expected,
         );
-        let brute = brute_force_marginal(graph, var(graph, position)?)?;
-        failures.entries(
-            &format!("{what} belief of variable {position}, against brute_force_marginal"),
-            observed,
-            &brute,
-        );
+        let row = format!("{what} belief of variable {position}, against brute_force_marginal");
+        let brute = var(graph, position)
+            .and_then(|variable| brute_force_marginal(graph, variable).map_err(Into::into));
+        match brute {
+            Ok(brute) => failures.entries(&row, observed, &brute),
+            Err(error) => failures.error(&row, &error),
+        }
     }
-    Ok(())
 }
 
 configurations!(
@@ -79,8 +79,8 @@ configurations!(
     configuration_mt_pool4,
     |config, pool| {
         let mut failures = Failures::default();
-        check_configuration(&mut failures, config, pool).await?;
-        failures.finish()
+        let early = check_configuration(&mut failures, config, pool).await;
+        failures.finish_after(early)
     }
 );
 
@@ -89,7 +89,7 @@ async fn marginals(model: &Model, config: &str, pool: usize) -> anyhow::Result<(
     let graph = model.graph(Exact::clone)?;
     let (_, outcome) = spawned(&what, &graph, pool).await?;
     let mut failures = Failures::default();
-    check_marginals(&mut failures, &what, model, &graph, outcome.beliefs())?;
+    check_marginals(&mut failures, &what, model, &graph, outcome.beliefs());
     failures.finish()
 }
 
@@ -292,7 +292,7 @@ fn star_with_no_runtime() -> anyhow::Result<()> {
         &model,
         &graph,
         outcome.beliefs(),
-    )?;
+    );
     failures.same(
         "R5 star, run under a hand block_on, submitted()",
         &executor.submitted(),
@@ -329,11 +329,11 @@ fn star_schedule_with_no_runtime() -> anyhow::Result<()> {
         &model,
         &graph,
         outcome.beliefs(),
-    )?;
+    );
     failures.same(
         "R5b star, run_schedule under a hand block_on, submitted()",
         &executor.submitted(),
-        &16,
+        &17,
     );
     failures.finish()
 }
@@ -418,20 +418,23 @@ async fn variable_of_cardinality_zero() -> anyhow::Result<()> {
     )?);
     let (executor, outcome) = spawned("R9 cardinalities [0, 2]", &graph, 4).await?;
     let hand = [vec![], ints(&[0, 0])];
+    let brutes = [
+        brute_force_marginal(&graph, var(&graph, 0)?)?,
+        brute_force_marginal(&graph, var(&graph, 1)?)?,
+    ];
     let mut failures = Failures::default();
     failures.same("R9 belief count", &outcome.beliefs().len(), &2);
-    for (position, expected) in hand.iter().enumerate() {
+    for (position, (expected, brute)) in hand.iter().zip(&brutes).enumerate() {
         let observed = outcome.beliefs().get(position).map(Vec::as_slice);
         failures.entries(
             &format!("R9 belief of variable {position}, against the hand value"),
             observed,
             expected,
         );
-        let brute = brute_force_marginal(&graph, var(&graph, position)?)?;
         failures.entries(
             &format!("R9 belief of variable {position}, against brute_force_marginal"),
             observed,
-            &brute,
+            brute,
         );
     }
     failures.same("R9 message count", &outcome.message_count(), &4);
@@ -528,6 +531,27 @@ fn helper_rows_of_the_collector() -> anyhow::Result<()> {
         entries == expected,
         "finish after entries on two rows that differ: observed {entries:?}, expected {expected:?}"
     );
+    let mut early = Failures::default();
+    early.same("row e", &1, &2);
+    let early = early
+        .finish_after(Err(anyhow::anyhow!("the cause").context("the step")))
+        .map_err(|error| error.to_string());
+    let expected = Err(
+        "2 mismatch(es):\nrow e: observed 1, expected 2\nan early error: the step: the cause"
+            .to_owned(),
+    );
+    anyhow::ensure!(
+        early == expected,
+        "finish_after on one mismatch and an Err with one context: observed {early:?}, expected {expected:?}"
+    );
+    let mut late = Failures::default();
+    late.same("row f", &1, &2);
+    let late = late.finish_after(Ok(())).map_err(|error| error.to_string());
+    let expected = Err("1 mismatch(es):\nrow f: observed 1, expected 2".to_owned());
+    anyhow::ensure!(
+        late == expected,
+        "finish_after on one mismatch and Ok: observed {late:?}, expected {expected:?}"
+    );
     let dropped = catch_unwind(|| {
         let mut unfinished = Failures::default();
         unfinished.same("row d", &1, &2);
@@ -574,7 +598,7 @@ fn helper_rows_of_check_marginals() -> anyhow::Result<()> {
     let model = chain();
     let graph = model.graph(Exact::clone)?;
     let mut hand = Failures::default();
-    check_marginals(&mut hand, "row", &model, &graph, &model.marginals)?;
+    check_marginals(&mut hand, "row", &model, &graph, &model.marginals);
     let hand = hand.finish();
     anyhow::ensure!(
         hand.is_ok(),
@@ -583,7 +607,7 @@ fn helper_rows_of_check_marginals() -> anyhow::Result<()> {
     let mut swapped = model.marginals.clone();
     swapped.swap(0, 2);
     let mut wrong = Failures::default();
-    check_marginals(&mut wrong, "row", &model, &graph, &swapped)?;
+    check_marginals(&mut wrong, "row", &model, &graph, &swapped);
     let wrong = wrong
         .finish()
         .map_err(|error| error.to_string().lines().next().map(str::to_owned));
@@ -593,7 +617,7 @@ fn helper_rows_of_check_marginals() -> anyhow::Result<()> {
         "check_marginals on the hand marginals of the chain with variables 0 and 2 in each other's place: observed {wrong:?}, expected {expected:?}"
     );
     let mut short = Failures::default();
-    check_marginals(&mut short, "row", &model, &graph, &model.marginals[..2])?;
+    check_marginals(&mut short, "row", &model, &graph, &model.marginals[..2]);
     let short = short
         .finish()
         .map_err(|error| error.to_string().lines().next().map(str::to_owned));
@@ -608,8 +632,8 @@ fn helper_rows_of_check_marginals() -> anyhow::Result<()> {
 #[tokio::test(flavor = "current_thread")]
 async fn helper_rows_of_check_configuration() -> anyhow::Result<()> {
     let mut wrong = Failures::default();
-    check_configuration(&mut wrong, "mt_pool4", 1).await?;
-    let wrong = wrong.finish().map_err(|error| error.to_string());
+    let early = check_configuration(&mut wrong, "mt_pool4", 1).await;
+    let wrong = wrong.finish_after(early).map_err(|error| error.to_string());
     let expected = Err([
         "3 mismatch(es):",
         "mt_pool4 runtime flavor: observed CurrentThread, expected MultiThread",
@@ -626,11 +650,14 @@ async fn helper_rows_of_check_configuration() -> anyhow::Result<()> {
         .await
         .map_err(|error| error.to_string());
     let expected = Err("no configuration has the name ct_pool2".to_owned());
-    anyhow::ensure!(
-        named == expected,
-        "check_configuration with the name ct_pool2: observed {named:?}, expected {expected:?}"
-    );
-    unknown.finish()
+    let early = if named == expected {
+        Ok(())
+    } else {
+        Err(anyhow::anyhow!(
+            "check_configuration with the name ct_pool2: observed {named:?}, expected {expected:?}"
+        ))
+    };
+    unknown.finish_after(early)
 }
 
 #[test]
@@ -658,6 +685,8 @@ fn helper_rows_of_rounds() -> anyhow::Result<()> {
             star_messages(&star_graph)?,
         ),
     ];
+    let one = rounds(&chain_graph, 1)?;
+    let to_first = fv(&chain_graph, 0, 0)?;
     let mut failures = Failures::default();
     for (name, observed, hand) in &cases {
         failures.same(
@@ -673,10 +702,9 @@ fn helper_rows_of_rounds() -> anyhow::Result<()> {
             );
         }
     }
-    let one = rounds(&chain_graph, 1)?;
     failures.entries(
         "rounds of the chain with n=1, f0→v0",
-        one.get(&fv(&chain_graph, 0, 0)?).map(Vec::as_slice),
+        one.get(&to_first).map(Vec::as_slice),
         &ints(&[3, 7]),
     );
     failures.finish()
@@ -702,6 +730,7 @@ fn helper_rows_of_the_gate() -> anyhow::Result<()> {
     GATE.open();
     let mut returned = vec![receiver.recv_timeout(LIMIT), receiver.recv_timeout(LIMIT)];
     returned.sort_by_key(|value| value.as_ref().ok().copied());
+    let after = GATE.highest_after_wait_for(0)?;
     let mut failures = Failures::default();
     failures.same("gate: highest count before a pass", &before, &0);
     failures.same(
@@ -725,7 +754,7 @@ fn helper_rows_of_the_gate() -> anyhow::Result<()> {
     );
     failures.same(
         "gate: highest count after the two passes returned",
-        &GATE.highest_after_wait_for(0)?,
+        &after,
         &2,
     );
     failures.finish()

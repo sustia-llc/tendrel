@@ -102,10 +102,14 @@ configurations!(
             &second.is_ok(),
             &true,
         );
-        let result = timeout(LIMIT, handle)
+        let joined = timeout(LIMIT, handle)
             .await
-            .context("L3: the run has no end after the gate opened")??
-            .map(|outcome| outcome.message_count());
+            .context("L3: the run has no end after the gate opened")
+            .and_then(|joined| joined.context("L3: the task of the run did not end with a value"));
+        let result = match joined {
+            Ok(result) => result.map(|outcome| outcome.message_count()),
+            Err(error) => return failures.finish_after(Err(error)),
+        };
         failures.same(
             &format!("L3 {config} run result"),
             &result,

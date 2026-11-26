@@ -55,6 +55,7 @@ fn zero() -> anyhow::Result<FactorGraph<Exact>> {
 #[test]
 fn star_messages() -> anyhow::Result<()> {
     let g = star()?;
+    let gi = g.incidence();
     let (v0, v1, v2, v3) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?, var(&g, 3)?);
     let (f0, f1, f2) = (fac(&g, 0)?, fac(&g, 1)?, fac(&g, 2)?);
     let v0_f0 = [q(1, 1), q(1, 1)];
@@ -70,25 +71,25 @@ fn star_messages() -> anyhow::Result<()> {
     let f1_v2 = [q(2743, 72), q(961, 60), q(2395, 4)];
     let f2_v3 = [q(13493, 90), q(60353, 120)];
     let mut report = Report::default();
-    report.value("v0→f0", &variable_to_factor(&g, v0, f0, &[]), &v0_f0);
-    report.value("v2→f1", &variable_to_factor(&g, v2, f1, &[]), &v2_f1);
-    report.value("v3→f2", &variable_to_factor(&g, v3, f2, &[]), &v3_f2);
+    report.value("v0→f0", &variable_to_factor(&g, &gi, v0, f0, &[]), &v0_f0);
+    report.value("v2→f1", &variable_to_factor(&g, &gi, v2, f1, &[]), &v2_f1);
+    report.value("v3→f2", &variable_to_factor(&g, &gi, v3, f2, &[]), &v3_f2);
     report.value("f0→v1", &factor_to_variable(&g, f0, v1, &[&v0_f0]), &f0_v1);
     report.value("f1→v1", &factor_to_variable(&g, f1, v1, &[&v2_f1]), &f1_v1);
     report.value("f2→v1", &factor_to_variable(&g, f2, v1, &[&v3_f2]), &f2_v1);
     report.value(
         "v1→f0",
-        &variable_to_factor(&g, v1, f0, &[&f1_v1, &f2_v1]),
+        &variable_to_factor(&g, &gi, v1, f0, &[&f1_v1, &f2_v1]),
         &v1_f0,
     );
     report.value(
         "v1→f1",
-        &variable_to_factor(&g, v1, f1, &[&f0_v1, &f2_v1]),
+        &variable_to_factor(&g, &gi, v1, f1, &[&f0_v1, &f2_v1]),
         &v1_f1,
     );
     report.value(
         "v1→f2",
-        &variable_to_factor(&g, v1, f2, &[&f0_v1, &f1_v1]),
+        &variable_to_factor(&g, &gi, v1, f2, &[&f0_v1, &f1_v1]),
         &v1_f2,
     );
     report.value("f0→v0", &factor_to_variable(&g, f0, v0, &[&v1_f0]), &f0_v0);
@@ -129,11 +130,12 @@ fn ternary_messages() -> anyhow::Result<()> {
 #[test]
 fn unit_message_of_a_leaf() -> anyhow::Result<()> {
     let g = star()?;
+    let gi = g.incidence();
     let (v0, f0) = (var(&g, 0)?, fac(&g, 0)?);
     let mut report = Report::default();
     report.value(
         "star, v0→f0, no message",
-        &variable_to_factor(&g, v0, f0, &[]),
+        &variable_to_factor(&g, &gi, v0, f0, &[]),
         &[q(1, 1), q(1, 1)],
     );
     report.finish();
@@ -143,6 +145,7 @@ fn unit_message_of_a_leaf() -> anyhow::Result<()> {
 #[test]
 fn variable_rule_errors() -> anyhow::Result<()> {
     let g = star()?;
+    let gi = g.incidence();
     let w = wide()?;
     let (v0, v1, v9) = (var(&g, 0)?, var(&g, 1)?, var(&w, 9)?);
     let (f0, f1, f7) = (fac(&g, 0)?, fac(&g, 1)?, fac(&w, 7)?);
@@ -151,17 +154,17 @@ fn variable_rule_errors() -> anyhow::Result<()> {
     let mut report = Report::default();
     report.error(
         "star, variable 9 to factor 0, no message",
-        &variable_to_factor(&g, v9, f0, &[]),
+        &variable_to_factor(&g, &gi, v9, f0, &[]),
         &RulesError::UnknownVariable { variable: 9 },
     );
     report.error(
         "star, variable 1 to factor 7, no message",
-        &variable_to_factor(&g, v1, f7, &[]),
+        &variable_to_factor(&g, &gi, v1, f7, &[]),
         &RulesError::UnknownFactor { factor: 7 },
     );
     report.error(
         "star, variable 0 to factor 1, no message",
-        &variable_to_factor(&g, v0, f1, &[]),
+        &variable_to_factor(&g, &gi, v0, f1, &[]),
         &RulesError::NotInScope {
             factor: 1,
             variable: 0,
@@ -169,7 +172,7 @@ fn variable_rule_errors() -> anyhow::Result<()> {
     );
     report.error(
         "star, variable 1 to factor 0, one message of 2 entries",
-        &variable_to_factor(&g, v1, f0, &[&f1_v1]),
+        &variable_to_factor(&g, &gi, v1, f0, &[&f1_v1]),
         &RulesError::InputCount {
             expected: 2,
             found: 1,
@@ -177,7 +180,7 @@ fn variable_rule_errors() -> anyhow::Result<()> {
     );
     report.error(
         "star, variable 1 to factor 0, messages of 2 and 3 entries",
-        &variable_to_factor(&g, v1, f0, &[&f1_v1, &three]),
+        &variable_to_factor(&g, &gi, v1, f0, &[&f1_v1, &three]),
         &RulesError::MessageLength {
             input: 1,
             expected: 2,
@@ -186,7 +189,7 @@ fn variable_rule_errors() -> anyhow::Result<()> {
     );
     report.error(
         "star, variable 1 to factor 0, messages of 3 and 3 entries",
-        &variable_to_factor(&g, v1, f0, &[&three, &three]),
+        &variable_to_factor(&g, &gi, v1, f0, &[&three, &three]),
         &RulesError::MessageLength {
             input: 0,
             expected: 2,
@@ -260,8 +263,10 @@ fn factor_rule_errors() -> anyhow::Result<()> {
 #[test]
 fn variable_rule_check_order() -> anyhow::Result<()> {
     let g = star()?;
+    let gi = g.incidence();
     let w = wide()?;
     let h = huge()?;
+    let hi = h.incidence();
     let (g_v0, g_v1, v9) = (var(&g, 0)?, var(&g, 1)?, var(&w, 9)?);
     let (g_f0, g_f1, f7) = (fac(&g, 0)?, fac(&g, 1)?, fac(&w, 7)?);
     let (h_v0, h_f0) = (var(&h, 0)?, fac(&h, 0)?);
@@ -271,17 +276,23 @@ fn variable_rule_check_order() -> anyhow::Result<()> {
     let mut report = Report::default();
     report.error(
         "checks 1 and 2: star, variable 9 to factor 7",
-        &variable_to_factor(&g, v9, f7, &[]),
+        &variable_to_factor(&g, &gi, v9, f7, &[]),
         &RulesError::UnknownVariable { variable: 9 },
     );
     report.error(
         "checks 2 and 3: star, variable 1 to factor 7",
-        &variable_to_factor(&g, g_v1, f7, &[]),
+        &variable_to_factor(&g, &gi, g_v1, f7, &[]),
         &RulesError::UnknownFactor { factor: 7 },
     );
     report.error(
         "checks 3 and 4: star, variable 0 to factor 1, five messages",
-        &variable_to_factor(&g, g_v0, g_f1, &[&unit2, &unit2, &unit2, &unit2, &unit2]),
+        &variable_to_factor(
+            &g,
+            &gi,
+            g_v0,
+            g_f1,
+            &[&unit2, &unit2, &unit2, &unit2, &unit2],
+        ),
         &RulesError::NotInScope {
             factor: 1,
             variable: 0,
@@ -289,7 +300,7 @@ fn variable_rule_check_order() -> anyhow::Result<()> {
     );
     report.error(
         "checks 4 and 5: star, variable 1 to factor 0, one message of 3 entries",
-        &variable_to_factor(&g, g_v1, g_f0, &[&three]),
+        &variable_to_factor(&g, &gi, g_v1, g_f0, &[&three]),
         &RulesError::InputCount {
             expected: 2,
             found: 1,
@@ -297,7 +308,7 @@ fn variable_rule_check_order() -> anyhow::Result<()> {
     );
     report.error(
         "checks 5 and 6: cardinalities [usize::MAX, 0], two factors, variable 0 to factor 0, one message of 1 entry",
-        &variable_to_factor(&h, h_v0, h_f0, &[&one]),
+        &variable_to_factor(&h, &hi,h_v0, h_f0, &[&one]),
         &RulesError::MessageLength {
             input: 0,
             expected: usize::MAX,
@@ -364,12 +375,13 @@ fn factor_rule_check_order() -> anyhow::Result<()> {
 #[test]
 fn variable_rule_allocation_failure() -> anyhow::Result<()> {
     let h = huge_one()?;
+    let hi = h.incidence();
     let (v0, f0) = (var(&h, 0)?, fac(&h, 0)?);
     let source = reservation_failure()?;
     let mut report = Report::default();
     report.error(
         "cardinalities [usize::MAX, 0], one factor, variable 0 to factor 0, no message",
-        &variable_to_factor(&h, v0, f0, &[]),
+        &variable_to_factor(&h, &hi, v0, f0, &[]),
         &RulesError::Allocation {
             cardinality: usize::MAX,
             source,
@@ -401,6 +413,7 @@ fn factor_rule_allocation_failure() -> anyhow::Result<()> {
 #[test]
 fn edge_message_to_a_zero_cardinality_variable() -> anyhow::Result<()> {
     let g = zero()?;
+    let gi = g.incidence();
     let (f0, v1) = (fac(&g, 0)?, var(&g, 1)?);
     let unit2 = [q(1, 1), q(1, 1)];
     let mut report = Report::default();
@@ -411,7 +424,7 @@ fn edge_message_to_a_zero_cardinality_variable() -> anyhow::Result<()> {
     );
     report.value(
         "cardinalities [2, 0], variable 1 to factor 0, no message",
-        &variable_to_factor(&g, v1, f0, &[]),
+        &variable_to_factor(&g, &gi, v1, f0, &[]),
         &[],
     );
     report.finish();

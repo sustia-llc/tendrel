@@ -1,4 +1,4 @@
-//! Factor graphs: variables, factors, scopes and tables, with the tree test on the incidence graph, the identifiers of the messages of a graph, and the schedule of a tree by levels.
+//! Factor graphs: variables, factors, scopes and tables, with the tree test on the incidence graph, the identifiers of the messages of a graph, the index `Incidence` of the factors of each variable with the messages that a rule and a belief read, and the schedule of a tree by levels.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -165,8 +165,28 @@ impl<R> FactorGraph<R> {
         table.get(index)
     }
 
-    /// Whether the incidence graph is a tree. The incidence graph has one node for each variable, one node for each factor, and one edge for each pair of a factor and a variable of its scope. The result is `true` exactly when the incidence graph has one or more nodes, is connected, and has an edge count of its node count minus 1.
+    /// The index of the graph: for each variable, the identifier of each factor whose scope holds it, from one pass over the scopes, and the result of the tree test on the incidence graph.
+    pub fn incidence(&self) -> Incidence {
+        let mut factors_at: Vec<Vec<FactorId>> = vec![Vec::new(); self.cardinalities.len()];
+        for (position, scope) in self.scopes.iter().enumerate() {
+            for &at in scope {
+                // In bounds: `FactorGraph::new` accepts a scope only when the graph has a variable at each position that it names.
+                factors_at[at].push(FactorId(position));
+            }
+        }
+        Incidence {
+            factors_at,
+            tree: self.tree_test(),
+        }
+    }
+
+    /// Whether the incidence graph is a tree: the value of `is_tree()` of `incidence()`. The incidence graph has one node for each variable, one node for each factor, and one edge for each pair of a factor and a variable of its scope. The result is `true` exactly when the incidence graph has one or more nodes, is connected, and has an edge count of its node count minus 1.
     pub fn is_tree(&self) -> bool {
+        self.incidence().is_tree()
+    }
+
+    /// The tree test on the incidence graph: `true` exactly when the incidence graph has one or more nodes, is connected, and has an edge count of its node count minus 1.
+    fn tree_test(&self) -> bool {
         let variable_count = self.cardinalities.len();
         let node_count = variable_count + self.scopes.len();
         let edge_count: usize = self.scopes.iter().map(Vec::len).sum();
@@ -188,24 +208,51 @@ impl<R> FactorGraph<R> {
         component_count == 1
     }
 
-    /// The messages that the rule of `message` reads. For a message from a variable to a factor, they are the messages to that variable from each other factor with the variable in its scope, in the order of the factor positions. For a message from a factor to a variable, they are the messages to that factor from each other variable of its scope, in the order of the scope. The result is `None` when the graph has no variable at the position of the variable of `message`, when it has no factor at the position of the factor of `message`, and when the scope of that factor does not hold that variable.
+    /// The messages that the rule of `message` reads: the value of `Incidence::inputs` of `incidence()` on this graph. For a message from a variable to a factor, they are the messages to that variable from each other factor with the variable in its scope, in the order of the factor positions. For a message from a factor to a variable, they are the messages to that factor from each other variable of its scope, in the order of the scope. The result is `None` when the graph has no variable at the position of the variable of `message`, when it has no factor at the position of the factor of `message`, and when the scope of that factor does not hold that variable.
     pub fn inputs(&self, message: MessageId) -> Option<Vec<MessageId>> {
+        self.incidence().inputs(self, message)
+    }
+
+    /// The messages that the belief of `variable` reads: the value of `Incidence::belief_inputs` of `incidence()`. They are the message to `variable` from each factor with `variable` in its scope, in the order of the factor positions. The result is `None` when the graph has no variable at the position of `variable`.
+    pub fn belief_inputs(&self, variable: VarId) -> Option<Vec<MessageId>> {
+        self.incidence().belief_inputs(variable)
+    }
+}
+
+/// The index that `FactorGraph::incidence` builds: for each variable of a graph, the identifier of each factor whose scope holds it, in the order of the factor positions, and the result of the tree test of that graph. The results that the docstrings of its methods state are for the graph that built the index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Incidence {
+    factors_at: Vec<Vec<FactorId>>,
+    tree: bool,
+}
+
+impl Incidence {
+    /// The result of the tree test on the incidence graph, which `FactorGraph::is_tree` states.
+    pub fn is_tree(&self) -> bool {
+        self.tree
+    }
+
+    /// The identifier of each factor whose scope holds `variable`, in the order of the factor positions, or `None` when the graph has no variable at the position of `variable`.
+    pub fn factors_of(&self, variable: VarId) -> Option<&[FactorId]> {
+        self.factors_at.get(variable.0).map(Vec::as_slice)
+    }
+
+    /// The messages that the rule of `message` reads, where `graph` is the graph that built the index. For a message from a variable to a factor, they are the messages to that variable from each other factor of `factors_of`, in that order. For a message from a factor to a variable, they are the messages to that factor from each other variable of its scope, in the order of the scope. The result is `None` when the graph has no variable at the position of the variable of `message`, when it has no factor at the position of the factor of `message`, and when the scope of that factor does not hold that variable.
+    pub fn inputs<R>(&self, graph: &FactorGraph<R>, message: MessageId) -> Option<Vec<MessageId>> {
         let (variable, factor) = match message {
             MessageId::VariableToFactor { variable, factor }
             | MessageId::FactorToVariable { factor, variable } => (variable, factor),
         };
-        if variable.0 >= self.cardinalities.len() {
-            return None;
-        }
-        let scope = self.scopes.get(factor.0)?;
+        let factors = self.factors_of(variable)?;
+        let scope = graph.scopes.get(factor.0)?;
         if !scope.contains(&variable.0) {
             return None;
         }
         let inputs = match message {
-            MessageId::VariableToFactor { .. } => self
-                .factors_with(variable)
-                .filter(|&other| other != factor)
-                .map(|other| MessageId::FactorToVariable {
+            MessageId::VariableToFactor { .. } => factors
+                .iter()
+                .filter(|&&other| other != factor)
+                .map(|&other| MessageId::FactorToVariable {
                     factor: other,
                     variable,
                 })
@@ -222,25 +269,15 @@ impl<R> FactorGraph<R> {
         Some(inputs)
     }
 
-    /// The messages that the belief of `variable` reads: the message to `variable` from each factor with `variable` in its scope, in the order of the factor positions. The result is `None` when the graph has no variable at the position of `variable`.
+    /// The messages that the belief of `variable` reads: the message to `variable` from each factor of `factors_of`, in that order. The result is `None` when the graph has no variable at the position of `variable`.
     pub fn belief_inputs(&self, variable: VarId) -> Option<Vec<MessageId>> {
-        if variable.0 >= self.cardinalities.len() {
-            return None;
-        }
+        let factors = self.factors_of(variable)?;
         Some(
-            self.factors_with(variable)
-                .map(|factor| MessageId::FactorToVariable { factor, variable })
+            factors
+                .iter()
+                .map(|&factor| MessageId::FactorToVariable { factor, variable })
                 .collect(),
         )
-    }
-
-    /// The identifier of each factor whose scope holds the position of `variable`, in the order of the factor positions.
-    fn factors_with(&self, variable: VarId) -> impl Iterator<Item = FactorId> {
-        self.scopes
-            .iter()
-            .enumerate()
-            .filter(move |(_, scope)| scope.contains(&variable.0))
-            .map(|(position, _)| FactorId(position))
     }
 }
 
@@ -290,7 +327,7 @@ impl Schedule {
     }
 }
 
-/// The reason for which `levels` gives no schedule.
+/// The reason for which a graph has no schedule by levels.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ScheduleError {
     /// `is_tree()` of the graph is `false`.

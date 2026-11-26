@@ -3,7 +3,7 @@
 use std::fmt::Debug;
 
 use tendrel_core::{Exact, Semiring};
-use tendrel_graph::{FactorGraph, FactorId, GraphError, VarId};
+use tendrel_graph::{FactorGraph, FactorId, GraphError, Incidence, VarId};
 use tendrel_rules::{RulesError, factor_to_variable, variable_to_factor};
 
 /// The result of one rule call.
@@ -526,9 +526,9 @@ fn start_round(graph: &FactorGraph<Exact>, start: &Exact) -> Round {
     }
 }
 
-/// The round after `old`, with the count of `old` plus 1: each message of the result is `held` of one call of `variable_to_factor` or of `factor_to_variable` on the messages of `old`, which `slot` reads. When `variables()` of the graph yields no identifier at a position that a scope names, the two messages of that place are `Err` of a `Cause` at the new round with a text that names the position, the factor and the place.
+/// The round after `old`, with the count of `old` plus 1, where `incidence` is the value of `graph.incidence()`: each message of the result is `held` of one call of `variable_to_factor` or of `factor_to_variable` on the messages of `old`, which `slot` reads. When `variables()` of the graph yields no identifier at a position that a scope names, the two messages of that place are `Err` of a `Cause` at the new round with a text that names the position, the factor and the place.
 #[allow(dead_code, reason = "the test target `messages` calls no `step`")]
-fn step(graph: &FactorGraph<Exact>, old: &Round) -> Round {
+fn step(graph: &FactorGraph<Exact>, incidence: &Incidence, old: &Round) -> Round {
     let number = old.number + 1;
     let variables: Vec<VarId> = graph.variables().collect();
     let mut to_factor = Vec::new();
@@ -571,7 +571,7 @@ fn step(graph: &FactorGraph<Exact>, old: &Round) -> Round {
                 &format!("v{position}→f{}", factor.index()),
                 number,
                 from_factors,
-                |incoming| variable_to_factor(graph, variable, factor, incoming),
+                |incoming| variable_to_factor(graph, incidence, variable, factor, incoming),
             ));
             let from_variables: Vec<Result<&[Exact], Cause>> = (0..scope.len())
                 .filter(|&other_place| other_place != place)
@@ -608,9 +608,10 @@ fn step(graph: &FactorGraph<Exact>, old: &Round) -> Round {
     reason = "the test target `messages` calls no `round_after`"
 )]
 fn round_after(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Round {
+    let incidence = graph.incidence();
     let mut round = start_round(graph, start);
     for _ in 0..n {
-        round = step(graph, &round);
+        round = step(graph, &incidence, &round);
     }
     round
 }

@@ -1,9 +1,9 @@
-//! The brute-force marginal of a variable of a factor graph, two synchronous sum-product rules, which are the message from a variable to a factor and the message from a factor to a variable, and the belief of a variable. Each one is over a semiring.
+//! The brute-force marginal of a variable of a factor graph, two synchronous sum-product rules, which are the message from a variable to a factor and the message from a factor to a variable, and the belief of a variable. Each one is over a semiring. The rule of a message from a variable and the belief take the index `Incidence` of the graph.
 
 use std::collections::TryReserveError;
 
 use tendrel_core::Semiring;
-use tendrel_graph::{FactorGraph, FactorId, VarId};
+use tendrel_graph::{FactorGraph, FactorId, Incidence, VarId};
 use thiserror::Error;
 
 /// The reason for which `brute_force_marginal`, `variable_to_factor`, `factor_to_variable` or `belief` rejects its input.
@@ -86,9 +86,10 @@ pub fn brute_force_marginal<R: Semiring>(
     Ok(marginal)
 }
 
-/// The message from `variable` to `factor` in `graph`, with one entry for each value of `variable`. Entry `x` is the product of entry `x` of each message of `incoming`, and `R::one()` when `incoming` is empty. `incoming` holds one message for each factor other than `factor` with `variable` in its scope, in the order of the factor positions. The checks run in the order `UnknownVariable`, `UnknownFactor`, `NotInScope`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation`.
+/// The message from `variable` to `factor` in `graph`, with one entry for each value of `variable`, where `incidence` is the value of `graph.incidence()`. Entry `x` is the product of entry `x` of each message of `incoming`, and `R::one()` when `incoming` is empty. `incoming` holds one message for each factor other than `factor` with `variable` in its scope, in the order of the factor positions. The checks run in the order `UnknownVariable`, `UnknownFactor`, `NotInScope`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation`. The count that `InputCount` expects is the count of the factors other than `factor` in `incidence.factors_of(variable)`, and 0 when that is `None`.
 pub fn variable_to_factor<R: Semiring>(
     graph: &FactorGraph<R>,
+    incidence: &Incidence,
     variable: VarId,
     factor: FactorId,
     incoming: &[&[R]],
@@ -107,10 +108,9 @@ pub fn variable_to_factor<R: Semiring>(
             variable: position,
         });
     }
-    let expected = graph
-        .scopes()
-        .filter(|&(other, other_scope)| other != factor && other_scope.contains(&position))
-        .count();
+    let expected = incidence.factors_of(variable).map_or(0, |factors| {
+        factors.iter().filter(|&&other| other != factor).count()
+    });
     if incoming.len() != expected {
         return Err(RulesError::InputCount {
             expected,
@@ -214,9 +214,10 @@ pub fn factor_to_variable<R: Semiring>(
     Ok(out)
 }
 
-/// The belief of `variable` in `graph`, with one entry for each value of `variable`. Entry `x` is the product of entry `x` of each message of `incoming`, and `R::one()` when `incoming` is empty. `incoming` holds one message for each factor with `variable` in its scope, in the order of the factor positions. The checks run in the order `UnknownVariable`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation`.
+/// The belief of `variable` in `graph`, with one entry for each value of `variable`, where `incidence` is the value of `graph.incidence()`. Entry `x` is the product of entry `x` of each message of `incoming`, and `R::one()` when `incoming` is empty. `incoming` holds one message for each factor with `variable` in its scope, in the order of the factor positions. The checks run in the order `UnknownVariable`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation`. The count that `InputCount` expects is the length of `incidence.factors_of(variable)`, and 0 when that is `None`.
 pub fn belief<R: Semiring>(
     graph: &FactorGraph<R>,
+    incidence: &Incidence,
     variable: VarId,
     incoming: &[&[R]],
 ) -> Result<Vec<R>, RulesError> {
@@ -225,10 +226,7 @@ pub fn belief<R: Semiring>(
         .cardinalities()
         .get(position)
         .ok_or(RulesError::UnknownVariable { variable: position })?;
-    let expected = graph
-        .scopes()
-        .filter(|(_, scope)| scope.contains(&position))
-        .count();
+    let expected = incidence.factors_of(variable).map_or(0, <[_]>::len);
     if incoming.len() != expected {
         return Err(RulesError::InputCount {
             expected,

@@ -36,6 +36,10 @@ configurations!(
             Err(error) => anyhow::bail!("T2 {config}: observed Err({error:?}), expected Ok"),
         };
         let beliefs = outcome.beliefs();
+        let mut brutes = Vec::with_capacity(4);
+        for position in 0..4 {
+            brutes.push(brute_force_marginal(&graph, var(&graph, position)?)?);
+        }
         let mut failures = Failures::default();
         failures.same(&format!("T2 {config} belief count"), &beliefs.len(), &4);
         failures.same(
@@ -48,13 +52,12 @@ configurations!(
             &beliefs.first(),
             &Some(&vec![finite(29, 20), finite(49, 20)]),
         );
-        for position in 0..4 {
+        for (position, brute) in brutes.iter().enumerate() {
             let observed = beliefs.get(position);
-            let brute = brute_force_marginal(&graph, var(&graph, position)?)?;
             failures.same(
                 &format!("T2 {config} belief of variable {position}, against brute_force_marginal"),
                 &observed,
-                &Some(&brute),
+                &Some(brute),
             );
             let least = observed.map(|entries| {
                 entries
@@ -140,6 +143,7 @@ async fn counted_clones_on_the_star() -> anyhow::Result<()> {
             .message(id)
             .with_context(|| format!("C1: the outcome holds no message {id}"))
     };
+    let incidence = graph.incidence();
     let before_rules = CLONES.load(Ordering::SeqCst);
     for &id in levels.iter().flatten() {
         let ids = graph
@@ -148,7 +152,7 @@ async fn counted_clones_on_the_star() -> anyhow::Result<()> {
         let incoming: Vec<&[Counted]> = ids.into_iter().map(stored).collect::<Result<_, _>>()?;
         match id {
             MessageId::VariableToFactor { variable, factor } => {
-                variable_to_factor(&graph, variable, factor, &incoming)?
+                variable_to_factor(&graph, &incidence, variable, factor, &incoming)?
             }
             MessageId::FactorToVariable { factor, variable } => {
                 factor_to_variable(&graph, factor, variable, &incoming)?
@@ -160,7 +164,7 @@ async fn counted_clones_on_the_star() -> anyhow::Result<()> {
             .belief_inputs(variable)
             .context("C1: the star has no variable of its own list")?;
         let incoming: Vec<&[Counted]> = ids.into_iter().map(stored).collect::<Result<_, _>>()?;
-        belief(&graph, variable, &incoming)?;
+        belief(&graph, &incidence, variable, &incoming)?;
     }
     let of_rules = CLONES.load(Ordering::SeqCst) - before_rules;
     anyhow::ensure!(
@@ -184,6 +188,6 @@ async fn counted_clones_on_the_star() -> anyhow::Result<()> {
             expected,
         );
     }
-    failures.same("C1 submitted()", &executor.submitted(), &16);
+    failures.same("C1 submitted()", &executor.submitted(), &17);
     failures.finish()
 }

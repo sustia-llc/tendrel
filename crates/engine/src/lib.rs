@@ -1,4 +1,4 @@
-//! The async engine of the inference engine: an executor on a rayon thread pool, the trait `Scheduler` with the static scheduler, the run of a factor graph by a schedule, and an engine that spawns runs on a tokio runtime and shuts them down.
+//! The async engine of the inference engine: an executor on a rayon thread pool, the trait `Scheduler` with the static scheduler, the run of a factor graph by a schedule with the index `Incidence` of the graph from a job of the pool, and an engine that spawns runs on a tokio runtime and shuts them down.
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tendrel_core::Semiring;
-use tendrel_graph::{FactorGraph, FactorId, MessageId, Schedule, ScheduleError, VarId, levels};
+use tendrel_graph::{
+    FactorGraph, FactorId, Incidence, MessageId, Schedule, ScheduleError, VarId, levels,
+};
 use tendrel_rules::{RulesError, belief, factor_to_variable, variable_to_factor};
 use thiserror::Error;
 use tokio::task::JoinHandle;
@@ -99,10 +101,10 @@ impl fmt::Display for Job {
 /// The reason for which `run` or `run_schedule` returns no outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum EngineError {
-    /// The scheduler of `run` returned this error, or `is_tree()` of the graph of `run_schedule` is `false`.
-    #[error("the scheduler gave no schedule")]
+    /// The scheduler of `run` returned this error, or `is_tree()` of the index of the graph of `run_schedule` is `false`.
+    #[error("the run has no schedule for the graph")]
     Schedule(#[from] ScheduleError),
-    /// `FactorGraph::inputs` of the graph returns `None` for `message`, a message of the schedule.
+    /// `Incidence::inputs` of the index of the graph returns `None` for `message`, a message of the schedule.
     #[error("the graph has no message {message}")]
     UnknownMessage { message: MessageId },
     /// At the level of `needed_by`, the store holds no value for `missing`, an input of `needed_by`.
@@ -183,7 +185,7 @@ impl<R> Outcome<R> {
     }
 }
 
-/// One run of `graph` with the schedule of `scheduler`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job that calls `scheduler.schedule` with `graph` and a list of each factor of `graph`, and awaits it, and an `Err` of the job returns as `Schedule`. Then it does the steps of `run_schedule` after the first two, with the schedule of the job.
+/// One run of `graph` with the schedule of `scheduler`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job and awaits it. The job calls `scheduler.schedule` with `graph` and a list of each factor of `graph`, and after an `Ok` it calls `graph.incidence()`. An `Err` of the scheduler returns as `Schedule`. Then it does the steps of `run_schedule` after the first three, with the schedule and the index of the job. A drop of the future before its end leaves the jobs that it submitted on the pool.
 pub async fn run<R, S>(
     executor: Arc<Executor>,
     graph: Arc<FactorGraph<R>>,
@@ -198,16 +200,18 @@ where
         return Err(EngineError::Cancelled);
     }
     let job_graph = Arc::clone(&graph);
-    let schedule = executor
+    let (schedule, incidence) = executor
         .submit(move || {
             let changed: Vec<FactorId> = job_graph.factors().collect();
-            scheduler.schedule(&job_graph, &changed)
+            scheduler
+                .schedule(&job_graph, &changed)
+                .map(|schedule| (schedule, job_graph.incidence()))
         })
         .await?;
-    run_levels(&executor, &graph, &schedule, &token).await
+    run_levels(&executor, &graph, incidence, &schedule, &token).await
 }
 
-/// One run of `graph` with `schedule`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. When `is_tree()` of `graph` is `false`, it returns `Schedule(NotATree)`. In one pass over the scopes of `graph`, it lists for each variable the factors whose scope holds it, and each later read takes the messages of `FactorGraph::inputs` and of `FactorGraph::belief_inputs` from these lists. The store starts with no value. For each level in order: when `token` is cancelled, it returns `Cancelled`. For each message of the level in list order, it reads from the store the value of each message that `FactorGraph::inputs` gives, where `None` from `inputs` returns `UnknownMessage` and the first input with no value returns `MissingInput`. It submits one job for each message of the level in list order. A job reads a clone of `token` at its start: when the token is cancelled, the job calls no rule, and in other cases it calls `variable_to_factor` or `factor_to_variable`. It awaits each job of the level in list order, and it goes on only after each one ended. Then, when a rule panicked, it resumes the panic of the first such job in list order. Else, when a rule returned an `Err`, it returns `Rule` with the first such job in list order. Else, when a job called no rule, it returns `Cancelled`. Else it writes the value of each message of the level to the store. After the last level: when `token` is cancelled, it returns `Cancelled`. For each variable in the order of the positions, it reads from the store the value of each message that `FactorGraph::belief_inputs` gives, and the first input with no value returns `MissingBeliefInput`. It submits one job for each variable in the order of the positions, which reads the token as the job of a message does and calls `belief`. It awaits each of these jobs, and then it resumes a panic, returns `Rule` or returns `Cancelled` as a level does. Each read of a level is before the first submit of that level, and each read of a belief is before the first submit of a belief.
+/// One run of `graph` with `schedule`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job that calls `graph.incidence()`, and awaits it. When `is_tree()` of that index is `false`, it returns `Schedule(NotATree)`. The store starts with no value. For each level in order: when `token` is cancelled, it returns `Cancelled`. For each message of the level in list order, it reads from the store the value of each message that `Incidence::inputs` of the index gives, where `None` from `inputs` returns `UnknownMessage` and the first input with no value returns `MissingInput`. It submits one job for each message of the level in list order. A job reads a clone of `token` at its start: when the token is cancelled, the job calls no rule, and in other cases it calls `variable_to_factor` with the index or `factor_to_variable`. It awaits each job of the level in list order, and it goes on only after each one ended. Then, when a rule panicked, it resumes the panic of the first such job in list order. Else, when a rule returned an `Err`, it returns `Rule` with the first such job in list order. Else, when a job called no rule, it returns `Cancelled`. Else it writes the value of each message of the level to the store. After the last level: when `token` is cancelled, it returns `Cancelled`. For each variable in the order of the positions, it reads from the store the value of each message that `Incidence::belief_inputs` of the index gives, and the first input with no value returns `MissingBeliefInput`. It submits one job for each variable in the order of the positions, which reads the token as the job of a message does and calls `belief` with the index. It awaits each of these jobs, and then it resumes a panic, returns `Rule` or returns `Cancelled` as a level does. Each read of a level is before the first submit of that level, and each read of a belief is before the first submit of a belief. A drop of the future before its end leaves the jobs that it submitted on the pool.
 pub async fn run_schedule<R>(
     executor: Arc<Executor>,
     graph: Arc<FactorGraph<R>>,
@@ -220,67 +224,12 @@ where
     if token.is_cancelled() {
         return Err(EngineError::Cancelled);
     }
-    if !graph.is_tree() {
+    let job_graph = Arc::clone(&graph);
+    let incidence = executor.submit(move || job_graph.incidence()).await;
+    if !incidence.is_tree() {
         return Err(EngineError::Schedule(ScheduleError::NotATree));
     }
-    run_levels(&executor, &graph, &schedule, &token).await
-}
-
-/// The lists that a run reads the inputs of its jobs from: the identifier of each variable of a graph in the order of the positions, and for each variable the identifier of each factor whose scope holds it, in the order of the factor positions.
-struct Incidence {
-    variables: Vec<VarId>,
-    factors_at: Vec<Vec<FactorId>>,
-}
-
-impl Incidence {
-    /// The lists of `graph`, from one pass over its scopes.
-    fn new<R>(graph: &FactorGraph<R>) -> Self {
-        let variables: Vec<VarId> = graph.variables().collect();
-        let mut factors_at: Vec<Vec<FactorId>> = vec![Vec::new(); variables.len()];
-        for (factor, scope) in graph.scopes() {
-            for &at in scope {
-                // In bounds: `FactorGraph::new` accepts a scope only when the graph has a variable at each position that it names.
-                factors_at[at].push(factor);
-            }
-        }
-        Self {
-            variables,
-            factors_at,
-        }
-    }
-
-    /// The value of `graph.inputs(message)`, where `self` holds the lists of `graph`.
-    fn inputs<R>(&self, graph: &FactorGraph<R>, message: MessageId) -> Option<Vec<MessageId>> {
-        let (variable, factor) = match message {
-            MessageId::VariableToFactor { variable, factor }
-            | MessageId::FactorToVariable { factor, variable } => (variable, factor),
-        };
-        let factors = self.factors_at.get(variable.index())?;
-        let scope = graph.scope(factor)?;
-        if !scope.contains(&variable.index()) {
-            return None;
-        }
-        let inputs = match message {
-            MessageId::VariableToFactor { .. } => factors
-                .iter()
-                .filter(|&&other| other != factor)
-                .map(|&other| MessageId::FactorToVariable {
-                    factor: other,
-                    variable,
-                })
-                .collect(),
-            MessageId::FactorToVariable { .. } => scope
-                .iter()
-                .filter(|&&other| other != variable.index())
-                .map(|&other| MessageId::VariableToFactor {
-                    // In bounds: `FactorGraph::new` accepts a scope only when the graph has a variable at each position that it names.
-                    variable: self.variables[other],
-                    factor,
-                })
-                .collect(),
-        };
-        Some(inputs)
-    }
+    run_levels(&executor, &graph, incidence, &schedule, &token).await
 }
 
 /// How one job of a level or of the beliefs ended: `Err` with the payload when its rule panicked, `Ok(None)` when it found the token cancelled and called no rule, and `Ok(Some(_))` with the result of its rule in other cases.
@@ -345,17 +294,18 @@ where
     Ok(values)
 }
 
-/// The steps of `run_schedule` after its first two.
+/// The steps of `run_schedule` after its first three, where `incidence` is the value of `graph.incidence()`.
 async fn run_levels<R>(
     executor: &Executor,
     graph: &Arc<FactorGraph<R>>,
+    incidence: Incidence,
     schedule: &Schedule,
     token: &CancellationToken,
 ) -> Result<Outcome<R>, EngineError>
 where
     R: Semiring + 'static,
 {
-    let incidence = Incidence::new(graph);
+    let incidence = Arc::new(incidence);
     let mut store: BTreeMap<MessageId, Slot<R>> = BTreeMap::new();
     for level in schedule.levels() {
         if token.is_cancelled() {
@@ -379,11 +329,12 @@ where
         let mut jobs = Vec::with_capacity(read.len());
         for (message, inputs) in read {
             let job_graph = Arc::clone(graph);
+            let job_incidence = Arc::clone(&incidence);
             let job = submit_rule(executor, token, move || {
                 let incoming: Vec<&[R]> = inputs.iter().map(|slot| &**slot).collect();
                 match message {
                     MessageId::VariableToFactor { variable, factor } => {
-                        variable_to_factor(&job_graph, variable, factor, &incoming)
+                        variable_to_factor(&job_graph, &job_incidence, variable, factor, &incoming)
                     }
                     MessageId::FactorToVariable { factor, variable } => {
                         factor_to_variable(&job_graph, factor, variable, &incoming)
@@ -400,11 +351,13 @@ where
     if token.is_cancelled() {
         return Err(EngineError::Cancelled);
     }
-    let mut read = Vec::with_capacity(incidence.variables.len());
-    for (&variable, factors) in incidence.variables.iter().zip(&incidence.factors_at) {
-        let mut inputs: Vec<Slot<R>> = Vec::with_capacity(factors.len());
-        for &factor in factors {
-            let missing = MessageId::FactorToVariable { factor, variable };
+    let mut read = Vec::with_capacity(graph.cardinalities().len());
+    for variable in graph.variables() {
+        let ids = incidence
+            .belief_inputs(variable)
+            .expect("invariant: the index is of this graph, which gave the variable");
+        let mut inputs: Vec<Slot<R>> = Vec::with_capacity(ids.len());
+        for missing in ids {
             let slot = store
                 .get(&missing)
                 .ok_or(EngineError::MissingBeliefInput { variable, missing })?;
@@ -415,9 +368,10 @@ where
     let mut jobs = Vec::with_capacity(read.len());
     for (variable, inputs) in read {
         let job_graph = Arc::clone(graph);
+        let job_incidence = Arc::clone(&incidence);
         let job = submit_rule(executor, token, move || {
             let incoming: Vec<&[R]> = inputs.iter().map(|slot| &**slot).collect();
-            belief(&job_graph, variable, &incoming)
+            belief(&job_graph, &job_incidence, variable, &incoming)
         });
         jobs.push((Job::Belief(variable), job));
     }
@@ -476,7 +430,7 @@ impl Engine {
         ))
     }
 
-    /// Cancels the token of the engine, closes the tracker, and waits until each task of the tracker ended. A run returns after each job that it submitted ended.
+    /// Cancels the token of the engine, closes the tracker, and waits until each task of the tracker ended. A task whose run is polled to its end ends after each job that the run submitted ended. A task that is aborted leaves the jobs that its run submitted on the pool.
     pub async fn shutdown(&self) {
         self.token.cancel();
         self.tracker.close();

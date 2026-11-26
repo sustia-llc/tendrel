@@ -55,8 +55,11 @@ fn huge_one() -> anyhow::Result<FactorGraph<Exact>> {
 #[test]
 fn belief_values() -> anyhow::Result<()> {
     let g = star()?;
+    let gi = g.incidence();
     let no_factor = FactorGraph::<Exact>::new(vec![2, 3], vec![])?;
+    let no_factor_index = no_factor.incidence();
     let zero = FactorGraph::<Exact>::new(vec![0, 2], vec![(vec![0, 1], vec![])])?;
+    let zero_index = zero.incidence();
     let from_f0 = [q(3, 1), q(7, 1)];
     let from_f1 = [q(57, 10), q(136, 21)];
     let from_f2 = [q(29, 4), q(35, 3)];
@@ -64,22 +67,22 @@ fn belief_values() -> anyhow::Result<()> {
     let cases = [
         (
             "star, variable 1, the three hand messages",
-            belief(&g, var(&g, 1)?, &[&from_f0, &from_f1, &from_f2]),
+            belief(&g, &gi, var(&g, 1)?, &[&from_f0, &from_f1, &from_f2]),
             vec![q(4959, 40), q(4760, 9)],
         ),
         (
             "star, variable 0, the one hand message",
-            belief(&g, var(&g, 0)?, &[&to_v0]),
+            belief(&g, &gi, var(&g, 0)?, &[&to_v0]),
             vec![q(32159, 120), q(69277, 180)],
         ),
         (
             "cardinalities [2, 3], no factor, variable 1, no message",
-            belief(&no_factor, var(&no_factor, 1)?, &[]),
+            belief(&no_factor, &no_factor_index, var(&no_factor, 1)?, &[]),
             vec![q(1, 1), q(1, 1), q(1, 1)],
         ),
         (
             "cardinalities [0, 2], one factor, variable 0, one message of 0 entries",
-            belief(&zero, var(&zero, 0)?, &[&[]]),
+            belief(&zero, &zero_index, var(&zero, 0)?, &[&[]]),
             vec![],
         ),
     ];
@@ -96,18 +99,19 @@ fn belief_values() -> anyhow::Result<()> {
 #[test]
 fn belief_errors() -> anyhow::Result<()> {
     let g = star()?;
+    let gi = g.incidence();
     let w = wide()?;
     let two = [q(1, 1), q(2, 1)];
     let three = [q(1, 1), q(2, 1), q(3, 1)];
     let cases = [
         (
             "star, variable 9, no message",
-            belief(&g, var(&w, 9)?, &[]),
+            belief(&g, &gi, var(&w, 9)?, &[]),
             RulesError::UnknownVariable { variable: 9 },
         ),
         (
             "star, variable 1, two messages",
-            belief(&g, var(&g, 1)?, &[&two, &two]),
+            belief(&g, &gi, var(&g, 1)?, &[&two, &two]),
             RulesError::InputCount {
                 expected: 3,
                 found: 2,
@@ -115,7 +119,7 @@ fn belief_errors() -> anyhow::Result<()> {
         ),
         (
             "star, variable 0, no message",
-            belief(&g, var(&g, 0)?, &[]),
+            belief(&g, &gi, var(&g, 0)?, &[]),
             RulesError::InputCount {
                 expected: 1,
                 found: 0,
@@ -123,7 +127,7 @@ fn belief_errors() -> anyhow::Result<()> {
         ),
         (
             "star, variable 3, two messages",
-            belief(&g, var(&g, 3)?, &[&two, &two]),
+            belief(&g, &gi, var(&g, 3)?, &[&two, &two]),
             RulesError::InputCount {
                 expected: 1,
                 found: 2,
@@ -131,7 +135,7 @@ fn belief_errors() -> anyhow::Result<()> {
         ),
         (
             "star, variable 1, messages of 2, 2 and 3 entries",
-            belief(&g, var(&g, 1)?, &[&two, &two, &three]),
+            belief(&g, &gi, var(&g, 1)?, &[&two, &two, &three]),
             RulesError::MessageLength {
                 input: 2,
                 expected: 2,
@@ -140,7 +144,7 @@ fn belief_errors() -> anyhow::Result<()> {
         ),
         (
             "star, variable 1, messages of 2, 3 and 0 entries",
-            belief(&g, var(&g, 1)?, &[&two, &three, &[]]),
+            belief(&g, &gi, var(&g, 1)?, &[&two, &three, &[]]),
             RulesError::MessageLength {
                 input: 1,
                 expected: 2,
@@ -149,7 +153,7 @@ fn belief_errors() -> anyhow::Result<()> {
         ),
         (
             "star, variable 2, one message of 2 entries",
-            belief(&g, var(&g, 2)?, &[&two]),
+            belief(&g, &gi, var(&g, 2)?, &[&two]),
             RulesError::MessageLength {
                 input: 0,
                 expected: 3,
@@ -170,20 +174,22 @@ fn belief_errors() -> anyhow::Result<()> {
 #[test]
 fn belief_check_order() -> anyhow::Result<()> {
     let g = star()?;
+    let gi = g.incidence();
     let w = wide()?;
     let h = huge_one()?;
+    let hi = h.incidence();
     let one = [q(1, 1)];
     let two = [q(1, 1), q(2, 1)];
     let three = [q(1, 1), q(2, 1), q(3, 1)];
     let cases = [
         (
             "checks 1 and 2: star, variable 9, five messages",
-            belief(&g, var(&w, 9)?, &[&two, &two, &two, &two, &two]),
+            belief(&g, &gi, var(&w, 9)?, &[&two, &two, &two, &two, &two]),
             RulesError::UnknownVariable { variable: 9 },
         ),
         (
             "checks 2 and 3: star, variable 1, one message of 3 entries",
-            belief(&g, var(&g, 1)?, &[&three]),
+            belief(&g, &gi, var(&g, 1)?, &[&three]),
             RulesError::InputCount {
                 expected: 3,
                 found: 1,
@@ -191,7 +197,7 @@ fn belief_check_order() -> anyhow::Result<()> {
         ),
         (
             "checks 3 and 4: cardinalities [usize::MAX, 0], one factor, variable 0, one message of 1 entry",
-            belief(&h, var(&h, 0)?, &[&one]),
+            belief(&h, &hi, var(&h, 0)?, &[&one]),
             RulesError::MessageLength {
                 input: 0,
                 expected: usize::MAX,
@@ -212,7 +218,7 @@ fn belief_check_order() -> anyhow::Result<()> {
 #[test]
 fn belief_allocation_failure() -> anyhow::Result<()> {
     let lone = FactorGraph::<Exact>::new(vec![usize::MAX], vec![])?;
-    let observed = belief(&lone, var(&lone, 0)?, &[]);
+    let observed = belief(&lone, &lone.incidence(), var(&lone, 0)?, &[]);
     let expected = Err(RulesError::Allocation {
         cardinality: usize::MAX,
         source: reservation_failure()?,

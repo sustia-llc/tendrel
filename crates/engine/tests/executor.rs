@@ -1,8 +1,7 @@
-//! The executor: the names of its threads and the count of its jobs, the thread count of `new` and of `with_num_threads`, a `submit` whose job runs with no poll of the future, a future of `submit` that another thread polls after the borrow of the executor ended, and a `run` that makes no submit before its first poll.
+//! The executor: the names of its threads and the count of its jobs, the thread count of `new` and of `with_num_threads(0)` against a pool from a new rayon builder, a `submit` whose job runs with no poll of the future, a future of `submit` that another thread polls after the borrow of the executor ended, and a `run` that makes no submit before its first poll.
 
 mod common;
 
-use std::num::NonZero;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
@@ -22,6 +21,7 @@ fn name_and_count() -> (Option<String>, usize) {
 #[test]
 fn thread_names_and_count() -> anyhow::Result<()> {
     let one = Executor::with_num_threads(1)?;
+    let four = Executor::with_num_threads(4)?;
     let mut failures = Failures::default();
     failures.same("pool of 1: submitted() at the build", &one.submitted(), &0);
     failures.same(
@@ -30,7 +30,6 @@ fn thread_names_and_count() -> anyhow::Result<()> {
         &(Some("tendrel-exec-0".to_owned()), 1),
     );
     failures.same("pool of 1: submitted() after one run", &one.submitted(), &1);
-    let four = Executor::with_num_threads(4)?;
     let (name, count) = block_on(four.run(name_and_count));
     let names: Vec<String> = (0..4)
         .map(|index| format!("tendrel-exec-{index}"))
@@ -44,30 +43,11 @@ fn thread_names_and_count() -> anyhow::Result<()> {
     failures.finish()
 }
 
-/// The value of the environment variable `name` as a `usize`, or `None` when the variable is not set or its text is not a `usize`.
-fn count_from(name: &str) -> Option<usize> {
-    std::env::var(name)
-        .ok()
-        .and_then(|text| text.parse::<usize>().ok())
-}
-
-/// The thread count that rayon-core 1.13.0 gives a pool whose builder has a thread count of 0, by `rayon-core-1.13.0/src/lib.rs:458-486` and `rayon-core-1.13.0/src/registry.rs:246`: the value of `RAYON_NUM_THREADS` when it is 1 or more; in other cases the value of `RAYON_RS_NUM_CPUS` when it is 1 or more and `RAYON_NUM_THREADS` is not 0; in other cases `std::thread::available_parallelism()`, or 1 when that call is `Err`. The result is at most `rayon::max_num_threads()`.
-fn default_thread_count() -> usize {
-    let parallelism = || thread::available_parallelism().map_or(1, NonZero::get);
-    let count = match count_from("RAYON_NUM_THREADS") {
-        Some(0) => parallelism(),
-        Some(count) => count,
-        None => match count_from("RAYON_RS_NUM_CPUS") {
-            Some(count) if count > 0 => count,
-            _ => parallelism(),
-        },
-    };
-    count.min(rayon::max_num_threads())
-}
-
 #[test]
 fn new_has_the_default_thread_count() -> anyhow::Result<()> {
-    let expected = default_thread_count();
+    let expected = rayon::ThreadPoolBuilder::new()
+        .build()?
+        .current_num_threads();
     let executor = Executor::new()?;
     let zero = Executor::with_num_threads(0)?;
     let mut failures = Failures::default();
@@ -82,12 +62,12 @@ fn new_has_the_default_thread_count() -> anyhow::Result<()> {
         &Some(true),
     );
     failures.same(
-        "new: thread count that a job reads, against the rule of rayon-core for a builder with a count of 0",
+        "new: thread count that a job reads, against the thread count of a pool from a new rayon builder",
         &count,
         &expected,
     );
     failures.same(
-        "with_num_threads(0): thread count that a job reads, against the rule of rayon-core for a builder with a count of 0",
+        "with_num_threads(0): thread count that a job reads, against the thread count of a pool from a new rayon builder",
         &of_zero,
         &expected,
     );
