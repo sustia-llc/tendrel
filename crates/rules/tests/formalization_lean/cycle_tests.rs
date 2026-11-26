@@ -1,4 +1,4 @@
-//! The witnesses of the three cycle rows, and one test with no row. `beliefs_after_rounds_on_the_triangle` holds the beliefs of the triangle K after fixed round counts from a start of ones against hand values, the messages `f0→v0` and `f0→v1` of K after 1 round from a start of ones against hand values, its marginals, and, for each round count from 0 to 13, entry 0 of the belief at variable 0 against entry 0 of the marginal, where the two are not equal. The rows of entry 0 for the round counts from 0 to 13 follow from the hand values of the belief and of the marginal in the same test. `triangle_from_a_start_of_zeros` holds the beliefs of the triangles K and J from a start of zeros, and each of the twelve messages of K and of J after 1 round. `triangle_is_not_a_tree` holds `is_tree` of K and of J, which returns `false` for each of the two at its edge-count check. `triangle_j_from_a_start_of_ones` has no row: it holds the belief of J at variable 0 from a start of ones at rounds 0 and 1, and its marginal.
+//! The witnesses of the three cycle rows, and one test with no row. `beliefs_after_rounds_on_the_triangle` holds the beliefs of the triangle K after fixed round counts from a start of ones against hand values, the messages `f0→v0` and `f0→v1` of K after 1 round from a start of ones against hand values, its marginals, and, for each round count from 0 to 13, entry 0 of the belief at variable 0 against entry 0 of the marginal, where the two are not equal. The rows of entry 0 for the round counts from 0 to 13 follow from the hand values of the belief and of the marginal in the same test. `triangle_from_a_start_of_zeros` holds the beliefs of the triangles K and J from a start of zeros, and each of the twelve messages of K and of J after 1 round. The expected value of each of these message rows is `[0, 0]`, which is also the start value. In `beliefs_after_rounds_on_the_triangle`, the expected values of `f0→v0` and `f0→v1` after 1 round are not the start value. `triangle_is_not_a_tree` holds, for K and for J, the node count 6, the edge count 6 and `is_tree`, which returns `false`. `triangle_j_from_a_start_of_ones` has no row: it holds the belief of J at variable 0 from a start of ones at rounds 0 and 1, and its marginal.
 
 use tendrel_rules::brute_force_marginal;
 
@@ -172,6 +172,12 @@ fn triangle_is_not_a_tree() -> anyhow::Result<()> {
     let k = triangle_k()?;
     let j = triangle_j()?;
     let mut report = Report::default();
+    for (name, graph) in [("K", &k), ("J", &j)] {
+        let node_count = graph.cardinalities().len() + graph.factor_count();
+        let edge_count: usize = graph.scopes().map(|(_, scope)| scope.len()).sum();
+        report.same(&format!("{name}, node count"), &node_count, &6);
+        report.same(&format!("{name}, edge count"), &edge_count, &6);
+    }
     report.same("K, is_tree", &k.is_tree(), &false);
     report.same("J, is_tree", &j.is_tree(), &false);
     report.finish();
