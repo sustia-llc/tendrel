@@ -15,18 +15,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `run` and `run_schedule` are one run of a factor graph by a schedule.
     Each one returns an `Outcome`, with `beliefs`, `message` and
     `message_count`, or an `EngineError`. `Job` names the job of an
-    `EngineError::Rule`.
+    `EngineError::Rule`. `run_schedule` returns `NotATree` for a graph that
+    is not a tree.
   - `Engine` has `new`, `with_parent`, `cancellation_token`, `spawn_run` and
     `shutdown`.
 - `crates/graph`: `MessageId`, `Schedule`, `ScheduleError`, the function
   `levels`, and the methods `FactorGraph::inputs` and
-  `FactorGraph::belief_inputs`.
+  `FactorGraph::belief_inputs`. `Incidence` is an index of a graph, from
+  `FactorGraph::incidence`, with `is_tree`, `factors_of`, `inputs` and
+  `belief_inputs`.
 - `crates/rules`: the function `belief`.
 - `crates/core`: the min-plus carrier `Tropical`.
 - `crates/engine/tests/`: the test files `run.rs`, `errors.rs`,
   `lifecycle.rs`, `carrier.rs` and `executor.rs`, with the helper module
   `common/`.
-- `crates/graph/tests/schedule.rs` and `crates/rules/tests/belief_rule.rs`.
+- `crates/graph/tests/schedule.rs`, `crates/graph/tests/incidence.rs` and
+  `crates/rules/tests/belief_rule.rs`.
 - `crates/core/tests/semiring_laws.rs`: the laws on `Tropical`.
 - `docs/diagrams/`: the diagrams `lean-modules.svg`, `bridge.svg` and
   `engine-run.svg`.
@@ -35,14 +39,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `Cargo.toml`: the member `crates/engine`, and the workspace dependencies
+  `tendrel-rules`, `tokio`, `tokio-rayon` and `tokio-util`.
+- `crates/rules`: `variable_to_factor` takes an `Incidence` as its second
+  argument.
+- `THIRD-PARTY.md`: one row for `Executor`.
+- `CLAUDE.md` names four members.
 - `README.md`: the section Layout has the name Architecture, with the items
   of the four crates. The section Results has the text of the section
   State at `v0.3.2`, which went.
-
-- `Cargo.toml`: the member `crates/engine`, and the workspace dependencies
-  `tendrel-rules`, `tokio`, `tokio-rayon` and `tokio-util`.
-- `THIRD-PARTY.md`: one row for `Executor`.
-- `CLAUDE.md` names four members.
 
 ## [0.3.2] - 2026-11-26
 

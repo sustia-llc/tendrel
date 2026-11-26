@@ -53,7 +53,7 @@ At `v0.3.3`, the Lean library holds 64 theorems in five modules, and
 `THEOREM_MAP.md` has 18 rows. Each row pairs one theorem with a Rust test.
 Forty-six theorems have an opt-out line and no row. Twelve are scope facts of
 a Lean fixture, two are graph facts of a Lean fixture, and thirty-two are
-proof steps. The workspace has 171 tests.
+proof steps. The workspace has 176 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -74,17 +74,25 @@ submits one job for each belief. A job runs on the rayon thread pool of an
 `Executor`. The run returns an `Outcome`, with the beliefs and with each
 message.
 
-The function `run_schedule` takes a schedule from its caller and does the
-last two steps. It returns `NotATree` for a graph that is not a tree.
+The first job of `run` also builds an `Incidence`, an index of the graph.
+The index lists the factors of each variable and holds the result of the
+tree test. A run reads the inputs of each job from it. The rules
+`variable_to_factor` and `belief` read from it the count of their inputs.
 
-A run awaits each job of a level before it goes on or returns. After the
-jobs of a level ended, a panic of a job resumes in the run. If no job
-panicked, the first error of a rule returns as `EngineError::Rule`, with the
-job that failed.
+The function `run_schedule` takes a schedule from its caller. It submits
+one job that builds the index, and then does the last two steps. It returns
+`NotATree` for a graph that is not a tree.
+
+A run whose future is polled to its end awaits each job of a level before
+it goes on or returns. After the jobs of a level ended, a panic of a job
+resumes in the run. If no job panicked, the first error of a rule returns as
+`EngineError::Rule`, with the job that failed. A task that is aborted, and a
+future that is dropped, leave their submitted jobs on the pool.
 
 A run reads its cancellation token before the schedule, before each level
 and before the beliefs. Each job also reads the token at its start, and a
-job that finds it cancelled calls no rule. The run then returns `Cancelled`.
+job that finds it cancelled calls no rule. If no job of that level panicked
+or returned an error, the run then returns `Cancelled`.
 
 `run` and `run_schedule` are async functions. The tests
 `star_with_no_runtime` and `star_schedule_with_no_runtime` drive them with
@@ -111,6 +119,7 @@ the two rules. `THEOREM_MAP.md` has no row for a test of the engine:
   - `MessageId`, `Schedule` and `levels`.
   - `FactorGraph::inputs` and `FactorGraph::belief_inputs`, the messages that
     a message or a belief reads.
+  - `Incidence`, an index of a graph from `FactorGraph::incidence`.
 - `crates/rules`: the package `tendrel-rules`, with `brute_force_marginal`,
   the two rules `variable_to_factor` and `factor_to_variable`, and `belief`.
 - `crates/engine`: the package `tendrel-engine`.
