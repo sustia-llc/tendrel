@@ -5,11 +5,11 @@ Mathlib under `lean/`. `THEOREM_MAP.md` pairs a Lean theorem of the
 library with a Rust witness test. A theorem with no row has the line
 `-- WITNESS: none (<reason>)` above it.
 
-## State at `v0.3.1`
+## State at `v0.3.2`
 
 This release holds a semiring trait with an exact rational carrier and a
 factor graph with a tree test. It also holds a brute-force marginal and two
-synchronous sum-product rules. The Lean library `Tendrel` holds 39 theorems.
+synchronous sum-product rules. The Lean library `Tendrel` holds 64 theorems.
 
 Two are about the elimination of a variable. One is an equality for a
 variable in the scope of one factor, and one is a countermodel on the graph
@@ -28,10 +28,18 @@ round, and one is in the graph `apart` after each count of rounds. Two are
 graph facts of `apart`: its incidence graph has no cycle, and it is not
 connected. Eighteen are steps of the proof of the tree statement.
 
-`THEOREM_MAP.md` has 15 rows. Each row pairs one theorem with a Rust test.
-Twenty-four theorems have an opt-out
-line and no row. Five are scope facts of a Lean fixture, one is a graph fact
-of a Lean fixture, and eighteen are the proof steps.
+Twenty-five are in the module `Cycle`, about the graph `triangle` of three
+factors on three variables. Two are graph facts: its incidence graph is
+connected, and it has a cycle. One states that one round from the zero
+messages gives the zero messages. One is about `triangleK`, a triangle over
+`ℕ`. It states that the belief at the variable `0` is not the marginal,
+after each count of rounds from the unit messages. Seven are scope facts,
+and fourteen are steps of a proof.
+
+`THEOREM_MAP.md` has 18 rows. Each row pairs one theorem with a Rust test.
+Forty-six theorems have an opt-out line and no row. Twelve are scope facts
+of a Lean fixture, two are graph facts of a Lean fixture, and thirty-two are
+proof steps.
 
 ## Layout
 
@@ -43,8 +51,8 @@ of a Lean fixture, and eighteen are the proof steps.
 - `crates/rules`: the package `tendrel-rules`, with `brute_force_marginal`,
   `variable_to_factor` and `factor_to_variable`.
 - `lean/`: the Lake project. `lean/Tendrel.lean` is the library root, and
-  `lean/Tendrel/` holds the modules `Belief`, `FactorGraph`, `Fixtures`
-  and `SumProduct`.
+  `lean/Tendrel/` holds the modules `Belief`, `Cycle`, `FactorGraph`,
+  `Fixtures` and `SumProduct`.
   `lean/TendrelLint.lean` is a build-time linter for the test library
   `lean/TendrelTest/`.
 - `THEOREM_MAP.md`: Lean theorem, Rust test, anchor.

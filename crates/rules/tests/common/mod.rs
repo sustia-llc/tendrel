@@ -1,4 +1,4 @@
-//! The helpers that the test targets `messages`, `formalization_lean` and `beliefs` share: `Exact` values, the identifiers of a fixture graph, the star, the chain and T3 with the hand marginals of each one, the report that collects the mismatches of one test, one rule call on held messages, the belief at a variable, and the beliefs after a count of rounds.
+//! The helpers that the test targets `messages`, `formalization_lean` and `beliefs` share: `Exact` values, the identifiers of a fixture graph, the star, the chain and T3 with the hand marginals of each one, the report that collects the mismatches of one test, one rule call on held messages, the belief at a variable, the beliefs after a count of rounds, and the messages after a count of rounds.
 
 use std::fmt::Debug;
 
@@ -12,6 +12,13 @@ pub type Rule = Result<Vec<Exact>, RulesError>;
 /// The belief at one variable: its entries, or the text that says why the test has no belief.
 #[allow(dead_code, reason = "the test target `messages` uses no `Belief`")]
 pub type Belief = Result<Vec<Exact>, String>;
+
+/// One message of `messages_from`: its entries, or the text that says why the round has no entries for it.
+#[allow(
+    dead_code,
+    reason = "two of the three test targets that include this file use no `Message`"
+)]
+pub type Message = Belief;
 
 pub fn q(numer: i64, denom: i64) -> Exact {
     Exact::new(numer.into(), denom.into())
@@ -43,6 +50,18 @@ fn show_belief(observed: Option<&Belief>) -> String {
         Some(Ok(values)) => show(values),
         Some(Err(reason)) => format!("no belief ({reason})"),
         None => "no belief (the list of beliefs has no entry for the variable)".to_owned(),
+    }
+}
+
+#[allow(
+    dead_code,
+    reason = "two of the three test targets that include this file call no `show_message`"
+)]
+fn show_message(observed: Option<&Message>) -> String {
+    match observed {
+        Some(Ok(values)) => show(values),
+        Some(Err(reason)) => format!("no message ({reason})"),
+        None => "no message (the family has no slot for it)".to_owned(),
     }
 }
 
@@ -102,11 +121,23 @@ impl Report {
     /// Adds one line when `observed` is not `Some(Ok(_))` of the entries `expected`.
     #[allow(dead_code, reason = "the test target `messages` calls no `belief`")]
     pub fn belief(&mut self, what: &str, observed: Option<&Belief>, expected: &[Exact]) {
+        self.entries(what, observed, expected, show_belief);
+    }
+
+    /// Adds one line when `observed` is not `Some(Ok(_))` of the entries `expected`. The line holds `what`, the text that `show_observed` returns for `observed`, and `expected`.
+    #[allow(dead_code, reason = "the test target `messages` calls no `entries`")]
+    fn entries(
+        &mut self,
+        what: &str,
+        observed: Option<&Belief>,
+        expected: &[Exact],
+        show_observed: fn(Option<&Belief>) -> String,
+    ) {
         let equal = matches!(observed, Some(Ok(values)) if values.as_slice() == expected);
         if !equal {
             self.failures.push(format!(
                 "{what}: observed {}, expected {}",
-                show_belief(observed),
+                show_observed(observed),
                 show(expected)
             ));
         }
@@ -126,6 +157,51 @@ impl Report {
                 show_result(marginal)
             ));
         }
+    }
+
+    /// Adds one line when `belief` is not `Some(Ok(_))` with an entry at the position `entry`, when `marginal`, a result of `brute_force_marginal`, is not `Ok(_)` with an entry at that position, or when the two entries are `==`.
+    #[allow(
+        dead_code,
+        reason = "two of the three test targets that include this file call no `belief_entry_is_not_marginal`"
+    )]
+    pub fn belief_entry_is_not_marginal(
+        &mut self,
+        what: &str,
+        belief: Option<&Belief>,
+        marginal: &Rule,
+        entry: usize,
+    ) {
+        let of_belief = match belief {
+            Some(Ok(values)) => values.get(entry),
+            _ => None,
+        };
+        let of_marginal = match marginal {
+            Ok(values) => values.get(entry),
+            Err(_) => None,
+        };
+        let differ = matches!((of_belief, of_marginal), (Some(b), Some(m)) if b != m);
+        if !differ {
+            let shown_belief = match of_belief {
+                Some(value) => value.to_string(),
+                None => format!("no entry {entry} of {}", show_belief(belief)),
+            };
+            let shown_marginal = match of_marginal {
+                Some(value) => value.to_string(),
+                None => format!("no entry {entry} of {}", show_result(marginal)),
+            };
+            self.failures.push(format!(
+                "{what}: observed belief entry {shown_belief}, observed brute_force_marginal entry {shown_marginal}, expected two entries that are not equal"
+            ));
+        }
+    }
+
+    /// Adds one line when `observed`, a message of `messages_from`, is not `Some(Ok(_))` of the entries `expected`.
+    #[allow(
+        dead_code,
+        reason = "two of the three test targets that include this file call no `message`"
+    )]
+    pub fn message(&mut self, what: &str, observed: Option<&Message>, expected: &[Exact]) {
+        self.entries(what, observed, expected, show_message);
     }
 
     /// One rule call of a test in level order, on inputs with their names. With each input `Some(Ok(_))`, it calls `rule` on the input messages, adds one line when the result is not `Ok(_)` of `expected`, and returns `Some` of the result. In other cases it makes no call, adds one line "not computed" that names each input that is not `Some(Ok(_))`, and returns `None`.
@@ -526,16 +602,26 @@ fn step(graph: &FactorGraph<Exact>, old: &Round) -> Round {
     }
 }
 
+/// The round with the count `n`: the result of `n` calls of `step` from round 0, where each message holds `start` at each entry.
+#[allow(
+    dead_code,
+    reason = "the test target `messages` calls no `round_after`"
+)]
+fn round_after(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Round {
+    let mut round = start_round(graph, start);
+    for _ in 0..n {
+        round = step(graph, &round);
+    }
+    round
+}
+
 /// The belief at each variable of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. The result has one entry for each variable, in the order of the variable positions. The belief at a variable is `product` of each message from a factor to it, in the order of the factor positions. For a message that is `Err` in round `n`, or that has no slot there, the belief is `Err` of a text that holds the name of the message, `n`, the round count of its `Cause` and the text of its `Cause`.
 #[allow(
     dead_code,
     reason = "the test target `messages` calls no `rounds_from`"
 )]
 pub fn rounds_from(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Vec<Belief> {
-    let mut round = start_round(graph, start);
-    for _ in 0..n {
-        round = step(graph, &round);
-    }
+    let round = round_after(graph, start, n);
     (0..graph.cardinalities().len())
         .map(|position| {
             let into: Vec<(String, Result<&[Exact], String>)> = graph
@@ -567,4 +653,44 @@ pub fn rounds_from(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Vec<B
             product(graph, position, &named)
         })
         .collect()
+}
+
+/// The messages of one round, in two families. For the factor at the position `f` and the position `p` of its scope, `to_factor[f][p]` is the message from the variable at `p` to the factor, and `to_variable[f][p]` is the message from the factor to that variable.
+#[allow(
+    dead_code,
+    reason = "two of the three test targets that include this file use no `Messages`"
+)]
+pub struct Messages {
+    pub to_factor: Vec<Vec<Message>>,
+    pub to_variable: Vec<Vec<Message>>,
+}
+
+/// The messages of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. A message that is `Err` in round `n` is `Err` of a text that holds `n`, the round count of its `Cause` and the text of its `Cause`.
+#[allow(
+    dead_code,
+    reason = "two of the three test targets that include this file call no `messages_from`"
+)]
+pub fn messages_from(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Messages {
+    let round = round_after(graph, start, n);
+    let text = |family: Vec<Vec<Held>>| -> Vec<Vec<Message>> {
+        family
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .map(|message| {
+                        message.map_err(|cause| {
+                            format!(
+                                "no entries after {n} rounds; the first failure is in round {}: {}",
+                                cause.round, cause.text
+                            )
+                        })
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    Messages {
+        to_factor: text(round.to_factor),
+        to_variable: text(round.to_variable),
+    }
 }

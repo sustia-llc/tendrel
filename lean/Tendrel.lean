@@ -6,6 +6,7 @@ module
 
 public import Mathlib.Init
 public import Tendrel.Belief
+public import Tendrel.Cycle
 public import Tendrel.FactorGraph
 public import Tendrel.Fixtures
 public import Tendrel.SumProduct
