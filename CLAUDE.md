@@ -28,7 +28,9 @@ Run each command in its own shell call, with its output in a log file.
   nothing and exit 1),
   `cargo tree --duplicates --all-features` (must exit 0 and print nothing
   on stdout),
-  `cargo nextest run` and `cargo nextest run --all-features`.
+  `cargo nextest run`, `cargo nextest run --all-features` and
+  `cargo run --locked -p tendrel-engine --example factor_tree` (must
+  exit 0).
 - Wasm gate:
   `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`
   and `cargo check --locked --lib -p tendrel-core --target wasm32-wasip1`.

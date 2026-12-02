@@ -4,6 +4,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `crates/engine/examples/factor_tree.rs`: one run of the engine on the
+  factor graph of Kschischang, Frey, Loeliger 2001, Example 1, with a check
+  of the levels, the count of the messages of the run, the beliefs and the
+  count of pool calls.
+- `README.md`: the section Examples.
+- `.github/workflows/rust.yml`: a step that runs the example.
+
+### Changed
+
+- `THEOREM_MAP.md`: the anchors of twelve rows. Five cite a section of
+  Kschischang, Frey, Loeliger 2001, and seven read `no paper anchor`.
+- `README.md`: the sentence on the anchor of record.
+
 ## [0.3.3] - 2026-11-26
 
 ### Added
