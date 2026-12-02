@@ -7,9 +7,9 @@ what those rules give. `THEOREM_MAP.md` is the bridge: it pairs a Lean theorem
 of the library with a Rust witness test. A theorem with no row has the line
 `-- WITNESS: none (<reason>)` above it.
 
-Anchor of record for the two rules: F. R. Kschischang, B. J. Frey and
-H.-A. Loeliger, *Factor graphs and the sum-product algorithm*, IEEE Trans.
-Inf. Theory 47(2), 2001, DOI 10.1109/18.910572. Citations use its equation
+Anchor of record: F. R. Kschischang, B. J. Frey and H.-A. Loeliger, *Factor
+graphs and the sum-product algorithm*, IEEE Trans. Inf. Theory 47(2), 2001,
+DOI 10.1109/18.910572. Citations use its equation numbers and its section
 numbers.
 
 ## Results
