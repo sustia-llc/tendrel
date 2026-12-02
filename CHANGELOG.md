@@ -8,7 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `crates/engine/examples/factor_tree.rs`: one run of the engine on the
   factor graph of Kschischang, Frey, Loeliger 2001, Example 1, with a check
-  of the levels, the beliefs and the count of pool calls.
+  of the levels, the count of the messages of the run, the beliefs and the
+  count of pool calls.
 - `README.md`: the section Examples.
 - `.github/workflows/rust.yml`: a step that runs the example.
 

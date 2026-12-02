@@ -198,10 +198,10 @@ the public API. The file holds the tables of the five factors. The example
 prints the levels that `levels` gives for the graph, the belief of each
 variable in a run with `StaticScheduler`, and the count of the pool calls.
 Level `k` holds the messages of step `k + 1` of Fig. 7 of the paper. The
-example returns an error when a level, a belief or the count is not the
-expected value in the file, and when a belief is not the
-`brute_force_marginal` of its variable. It also returns an error when the
-count of the messages of the run is not that of the levels. CI runs it.
+example returns an error when a level, a belief, the count of the messages
+of the run or the count of the pool calls is not the expected value in the
+file, and when a belief is not the `brute_force_marginal` of its variable.
+CI runs it.
 
 ```sh
 cargo run --locked -p tendrel-engine --example factor_tree

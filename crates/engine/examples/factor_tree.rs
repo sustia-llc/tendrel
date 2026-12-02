@@ -1,4 +1,4 @@
-//! One run of the engine on the factor graph of Kschischang, Frey and Loeliger 2001, Example 1, equation (2), Fig. 1: five variables of cardinality 2 and five factors with tables over `Exact`. The example prints the levels of the schedule, the belief of each variable and the count of the pool calls of the run. It returns an error when the count of the levels is not 5, when the count of the entries of a level is not the count of its distinct messages, when the set of the messages of a level is not the expected set, when the count of the messages of the run is not the count of the messages of the levels, when the count of the beliefs is not 5, when a belief is not the expected marginal or not the brute-force marginal of its variable, and when the count of the pool calls is not 24.
+//! One run of the engine on the factor graph of Kschischang, Frey and Loeliger 2001, Example 1, equation (2), Fig. 1: five variables of cardinality 2 and five factors with tables over `Exact`. The example prints the levels of the schedule, the belief of each variable and the count of the pool calls of the run. It returns an error when the count of the levels is not that of `LEVELS`, when the count of the entries of a level is not the count of its distinct messages, when the set of the messages of a level is not the set of `LEVELS`, when the count of the messages of the run is not `MESSAGES`, when the count of the beliefs is not that of `MARGINALS`, when a belief is not the marginal of `MARGINALS` or not the brute-force marginal of its variable, and when the count of the pool calls is not `POOL_CALLS`.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -40,6 +40,9 @@ const MARGINALS: [[i64; 2]; 5] = [
     [1700, 2368],
 ];
 
+/// The expected count of the messages of the run: 2 for each of the 9 pairs of a factor and a variable of its scope.
+const MESSAGES: usize = 18;
+
 /// The expected count of the pool calls of the run: 1 job for the schedule, 18 jobs for the messages and 5 jobs for the beliefs.
 const POOL_CALLS: usize = 24;
 
@@ -79,12 +82,13 @@ async fn main() -> anyhow::Result<()> {
         LEVELS.len()
     );
     for (number, (level, expected)) in schedule.levels().iter().zip(LEVELS).enumerate() {
-        let observed: BTreeSet<String> = level.iter().map(ToString::to_string).collect();
+        let texts: Vec<String> = level.iter().map(ToString::to_string).collect();
+        let observed: BTreeSet<String> = texts.iter().cloned().collect();
         let expected: BTreeSet<String> = expected.iter().map(|&text| text.to_owned()).collect();
         ensure!(
-            level.len() == observed.len(),
-            "the count of the entries of level {number} against the count of its distinct messages: observed {}, expected {}",
-            level.len(),
+            texts.len() == observed.len(),
+            "the entries of level {number}: {} entries, {} distinct, in {texts:?}",
+            texts.len(),
             observed.len()
         );
         ensure!(
@@ -102,17 +106,16 @@ async fn main() -> anyhow::Result<()> {
     )
     .await
     .context("the run")?;
-    ensure!(
-        outcome.message_count() == schedule.message_count(),
-        "the count of the messages of the run against the count of the messages of the levels: observed {}, expected {}",
-        outcome.message_count(),
-        schedule.message_count()
-    );
 
     let beliefs = outcome.beliefs();
     for (position, belief) in beliefs.iter().enumerate() {
         println!("belief of variable {position}: {}", show(belief));
     }
+    ensure!(
+        outcome.message_count() == MESSAGES,
+        "the count of the messages of the run: observed {}, expected {MESSAGES}",
+        outcome.message_count()
+    );
     ensure!(
         beliefs.len() == MARGINALS.len(),
         "the count of the beliefs: observed {}, expected {}",
