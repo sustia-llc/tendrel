@@ -127,6 +127,8 @@ the two rules. `THEOREM_MAP.md` has no row for a test of the engine:
   - `Scheduler`: a sealed trait, with the implementation `StaticScheduler`.
   - `run`, `run_schedule`, `Outcome`, `EngineError` and `Job`.
   - `Engine`: a cancellation token and a tracker of the spawned runs.
+  - `examples/factor_tree.rs`: one run on the factor graph of Example 1 of
+    the paper.
 - `crates/rules/tests/formalization_lean/`: the witness tests, each with the
   line `/// THEOREM_MAP: <id>`.
 - `lean/`: the Lake project, pinned by `lean/lean-toolchain`,
@@ -167,6 +169,7 @@ wasm check.
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo nextest run
+cargo run --locked -p tendrel-engine --example factor_tree
 cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
 cargo check --locked --lib -p tendrel-core --target wasm32-wasip1
 # scripts and bridge (no Lean needed)
@@ -185,6 +188,21 @@ env -C lean lake build > lean/.lake/lake-build.log 2>&1   # must exit 0
 python3 -I scripts/check_lake_log.py lean/.lake/lake-build.log   # must exit 0
 python3 -I scripts/print_axioms.py
 python3 -I scripts/probe_selftest.py
+```
+
+## Examples
+
+`crates/engine/examples/factor_tree.rs` runs the engine on the factor graph
+of Example 1 of the paper (equation (2), Fig. 1), on `Exact` values through
+the public API. The paper gives no tables for this graph, so the file holds
+its own. The example prints the levels of the schedule, the belief of each
+variable and the count of the pool calls. The five levels are the five steps
+of Fig. 7 of the paper. The example returns an error when a level, a belief
+or the count is not the expected value in the file, and when a belief is not
+the `brute_force_marginal` of its variable. CI runs it.
+
+```sh
+cargo run -p tendrel-engine --example factor_tree
 ```
 
 ## Documentation

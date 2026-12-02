@@ -73,6 +73,7 @@ jobs:
           fi
       - run: cargo nextest run
       - run: cargo nextest run --all-features
+      - run: cargo run --locked -p tendrel-engine --example factor_tree
   wasm-check:
     runs-on: ubuntu-latest
     steps:
