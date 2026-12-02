@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.3.3` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.3.4` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -49,7 +49,7 @@ The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
   the variable `0` is not the marginal, after each count of rounds from the
   unit messages (`belief_iterate_triangle_zero_ne`).
 
-At `v0.3.3`, the Lean library holds 64 theorems in five modules, and
+At `v0.3.4`, the Lean library holds 64 theorems in five modules, and
 `THEOREM_MAP.md` has 18 rows. Each row pairs one theorem with a Rust test.
 Forty-six theorems have an opt-out line and no row. Twelve are scope facts of
 a Lean fixture, two are graph facts of a Lean fixture, and thirty-two are
