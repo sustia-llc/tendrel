@@ -4,6 +4,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `docs/diagrams/engine-run.svg`: `Incidence` in the box of `tendrel-graph`,
+  and `graph.incidence()` in step 1 of the run.
+
 ## [0.3.4] - 2026-12-02
 
 ### Added

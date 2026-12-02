@@ -40,7 +40,7 @@
         <rect x="64" y="210" width="36" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
         <text x="82" y="219" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CRATE</text>
         <text x="176" y="242" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">tendrel-graph</text>
-        <text x="176" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FactorGraph · is_tree</text>
+        <text x="176" y="260" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">FactorGraph · Incidence · is_tree</text>
         <text x="176" y="274" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">MessageId · Schedule · levels</text>
 
         <!-- tendrel-rules -->
@@ -67,8 +67,9 @@
         <rect x="64" y="410" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
         <text x="84" y="419" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STEP 1</text>
         <text x="184" y="442" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Schedule</text>
-        <text x="184" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1 job: scheduler.schedule</text>
-        <text x="184" y="474" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">StaticScheduler: levels(graph)</text>
+        <text x="184" y="457" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1 job: scheduler.schedule,</text>
+        <text x="184" y="469" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">then graph.incidence()</text>
+        <text x="184" y="481" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">StaticScheduler: levels(graph)</text>
 
         <!-- Step: levels -->
         <rect x="368" y="404" width="256" height="88" rx="6" fill="#f5f5f5"/>
