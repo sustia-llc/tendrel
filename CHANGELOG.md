@@ -14,8 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- `THEOREM_MAP.md`: five rows cite a section of Kschischang, Frey, Loeliger
-  2001, and seven rows read `no paper anchor`.
+- `THEOREM_MAP.md`: the anchors of twelve rows. Five cite a section of
+  Kschischang, Frey, Loeliger 2001, and seven read `no paper anchor`.
+- `README.md`: the sentence on the anchor of record.
 
 ## [0.3.3] - 2026-11-26
 

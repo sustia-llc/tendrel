@@ -9,8 +9,8 @@ of the library with a Rust witness test. A theorem with no row has the line
 
 Anchor of record: F. R. Kschischang, B. J. Frey and H.-A. Loeliger, *Factor
 graphs and the sum-product algorithm*, IEEE Trans. Inf. Theory 47(2), 2001,
-DOI 10.1109/18.910572. Citations use its equation numbers and its section
-numbers.
+DOI 10.1109/18.910572. Citations use its equation, section, example and
+figure numbers.
 
 ## Results
 
@@ -194,15 +194,17 @@ python3 -I scripts/probe_selftest.py
 
 `crates/engine/examples/factor_tree.rs` runs the engine on the factor graph
 of Example 1 of the paper (equation (2), Fig. 1), on `Exact` values through
-the public API. The paper gives no tables for this graph, so the file holds
-its own. The example prints the levels of the schedule, the belief of each
-variable and the count of the pool calls. The five levels are the five steps
-of Fig. 7 of the paper. The example returns an error when a level, a belief
-or the count is not the expected value in the file, and when a belief is not
-the `brute_force_marginal` of its variable. CI runs it.
+the public API. The file holds the tables of the five factors. The example
+prints the levels that `levels` gives for the graph, the belief of each
+variable in a run with `StaticScheduler`, and the count of the pool calls.
+Level `k` holds the messages of step `k + 1` of Fig. 7 of the paper. The
+example returns an error when a level, a belief or the count is not the
+expected value in the file, and when a belief is not the
+`brute_force_marginal` of its variable. It also returns an error when the
+count of the messages of the run is not that of the levels. CI runs it.
 
 ```sh
-cargo run -p tendrel-engine --example factor_tree
+cargo run --locked -p tendrel-engine --example factor_tree
 ```
 
 ## Documentation

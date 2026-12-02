@@ -1,9 +1,9 @@
-//! One run of the engine on the factor graph of Kschischang, Frey and Loeliger 2001, Example 1, equation (2), Fig. 1: five variables of cardinality 2 and five factors with tables over `Exact`. The example prints the levels of the schedule, the belief of each variable and the count of the pool calls of the run. It returns an error when a level is not the expected set of messages, when a belief is not the expected marginal or not the brute-force marginal, and when the count is not the expected count.
+//! One run of the engine on the factor graph of Kschischang, Frey and Loeliger 2001, Example 1, equation (2), Fig. 1: five variables of cardinality 2 and five factors with tables over `Exact`. The example prints the levels of the schedule, the belief of each variable and the count of the pool calls of the run. It returns an error when the count of the levels is not 5, when the count of the entries of a level is not the count of its distinct messages, when the set of the messages of a level is not the expected set, when the count of the messages of the run is not the count of the messages of the levels, when the count of the beliefs is not 5, when a belief is not the expected marginal or not the brute-force marginal of its variable, and when the count of the pool calls is not 24.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use tendrel_core::Exact;
 use tendrel_engine::{Executor, StaticScheduler, run};
 use tendrel_graph::{FactorGraph, levels};
@@ -63,9 +63,11 @@ async fn main() -> anyhow::Result<()> {
         .iter()
         .map(|&(scope, table)| (scope.to_vec(), exact(table)))
         .collect();
-    let graph = Arc::new(FactorGraph::new(CARDINALITIES.to_vec(), factors)?);
+    let graph = Arc::new(
+        FactorGraph::new(CARDINALITIES.to_vec(), factors).context("the build of the graph")?,
+    );
 
-    let schedule = levels(&graph)?;
+    let schedule = levels(&graph).context("the levels")?;
     for (number, level) in schedule.levels().iter().enumerate() {
         let texts: Vec<String> = level.iter().map(ToString::to_string).collect();
         println!("level {number}: {}", texts.join(" "));
@@ -80,19 +82,32 @@ async fn main() -> anyhow::Result<()> {
         let observed: BTreeSet<String> = level.iter().map(ToString::to_string).collect();
         let expected: BTreeSet<String> = expected.iter().map(|&text| text.to_owned()).collect();
         ensure!(
+            level.len() == observed.len(),
+            "the count of the entries of level {number} against the count of its distinct messages: observed {}, expected {}",
+            level.len(),
+            observed.len()
+        );
+        ensure!(
             observed == expected,
             "the messages of level {number}: observed {observed:?}, expected {expected:?}"
         );
     }
 
-    let executor = Arc::new(Executor::new()?);
+    let executor = Arc::new(Executor::new().context("the build of the executor")?);
     let outcome = run(
         Arc::clone(&executor),
         Arc::clone(&graph),
         StaticScheduler,
         CancellationToken::new(),
     )
-    .await?;
+    .await
+    .context("the run")?;
+    ensure!(
+        outcome.message_count() == schedule.message_count(),
+        "the count of the messages of the run against the count of the messages of the levels: observed {}, expected {}",
+        outcome.message_count(),
+        schedule.message_count()
+    );
 
     let beliefs = outcome.beliefs();
     for (position, belief) in beliefs.iter().enumerate() {
@@ -113,7 +128,8 @@ async fn main() -> anyhow::Result<()> {
             show(belief),
             show(&expected)
         );
-        let brute_force = brute_force_marginal(&graph, variable)?;
+        let brute_force = brute_force_marginal(&graph, variable)
+            .with_context(|| format!("the brute-force marginal of variable {position}"))?;
         ensure!(
             *belief == brute_force,
             "the belief of variable {position} against the brute-force marginal: observed {}, expected {}",
