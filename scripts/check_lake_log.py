@@ -1,71 +1,107 @@
 #!/usr/bin/env python3
-"""Check a `lake build` log for warning lines and for the `tendrelTest` audit line.
+"""Check a `lake build` log for warning lines and for the audit line of the test library.
+
+Reads `REPO_ROOT/lean/lakefile.lean` and takes the library names `<L>`,
+`<L>Lint` and `<T>` from it with `lakefile_names.library_names`. A given
+REPO_ROOT is used as written, symbolic links not resolved. REPO_ROOT
+defaults to the parent of the folder of the absolute path of this script, `.`
+and `..` segments removed, symbolic links not resolved. `<T>` is the name of
+the one library line whose name ends in `Test`, and it is a letter followed by
+letters, digits or `_`; `<L>` is `<T>` without `Test` and is not empty; one
+library line has the name `<L>` and one has the name `<L>Lint`; `<t>` is `<T>`
+with its first letter in lower case. The module `lakefile_names` is a file of
+the folder of this script, symbolic links resolved.
 
 Reads the file at LOG as UTF-8, undecodable bytes replaced, and splits it into
-lines at `\\n`. Exit 0 when no line contains `warning:` and exactly one line
-matches `tendrelTest audit: [0-9]+ files`, printing
-`check_lake_log: ok (1 audit line, 0 warning lines)`; exit 1 otherwise,
-printing `LOG:line: <the line>` per warning line, then
-`LOG: <n> audit line(s), expected exactly 1` when the count is not 1, or
-`LOG: missing` / `LOG: not readable: <error>` alone when the file cannot be
-read, then the number of failures; exit 2, printing the usage line on stderr,
-when the argument count is not 1.
+lines at `\\n`. It removes each control sequence from a line: `ESC [`, then
+bytes from `0` to `?`, then bytes from space to `/`, then one byte from `@`
+to `~`. It then splits the line into pieces at `\\r`. A warning is a piece
+that contains `warning:`, or the line itself when it contains `warning:` and
+no piece does. An audit piece starts with
+`info: <T>/Audit.lean:<n>:<n>: <t> audit: <n> files, <n> imported`.
 
-Usage: check_lake_log.py LOG
+Exit 0 when the log has no warning and exactly one audit piece, printing
+`check_lake_log: ok (1 audit line, 0 warning lines)`; exit 1 otherwise,
+printing `LOG:line: <the text>` per warning, then
+`LOG: <n> audit line(s), expected exactly 1` when the count is not 1, then
+`check_lake_log: failed (<n> warning line(s), <n> audit line(s))`; or, when
+the log cannot be read, `LOG: missing` / `LOG: not readable: <error>`, then
+`check_lake_log: failed (log not read)`; or, when `library_names` gives a
+failure line, that line, which names the lakefile, then
+`check_lake_log: failed (library names not read)`, with the log not read;
+exit 2, printing the usage line on stderr, when the argument count is not 1 or
+2. While it runs, a character that stdout cannot encode is printed as a
+backslash escape.
+
+Usage: check_lake_log.py LOG [REPO_ROOT]
 """
 
 from __future__ import annotations
 
 import re
 import sys
+from pathlib import Path
 
-USAGE = "Usage: check_lake_log.py LOG"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lakefile_names  # noqa: E402
+
+USAGE = "Usage: check_lake_log.py LOG [REPO_ROOT]"
 WARNING = "warning:"
-AUDIT_RE = re.compile(r"tendrelTest audit: [0-9]+ files")
+CSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
-def scan(text: str) -> tuple[list[tuple[int, str]], int]:
-    """The (line number, line) pairs of the lines of `text` that contain `warning:`, in line order, and the
-    number of lines that match `tendrelTest audit: [0-9]+ files`. Lines are the pieces of `text` between `\\n`."""
+def audit_re(name: str) -> re.Pattern[str]:
+    """The pattern of the start of the audit line of the test library `name`:
+    `info: <name>/Audit.lean:<n>:<n>: <name with a lower-case first letter> audit: <n> files, <n> imported`."""
+    lower = name[0].lower() + name[1:]
+    return re.compile(
+        rf"info: {re.escape(name)}/Audit\.lean:[0-9]+:[0-9]+: {re.escape(lower)} audit: [0-9]+ files, [0-9]+ imported"
+    )
+
+
+def scan(text: str, audit: re.Pattern[str]) -> tuple[list[tuple[int, str]], int]:
+    """The (line number, text) pairs of the warnings of `text`, in order, and the number of pieces that
+    `audit` matches at their start. Lines are the parts of `text` between `\\n`. The pieces of a line are its
+    parts between `\\r`, after each match of `CSI_RE` is removed from the line. The warnings of a line are
+    its pieces that contain `warning:`; when no piece does and the line itself contains `warning:`, the
+    one warning is the line with one trailing `\\r` removed."""
     warnings: list[tuple[int, str]] = []
     audits = 0
     for lineno, line in enumerate(text.split("\n"), start=1):
-        if WARNING in line:
-            warnings.append((lineno, line))
-        if AUDIT_RE.search(line):
-            audits += 1
+        pieces = CSI_RE.sub("", line).split("\r")
+        hits = [piece for piece in pieces if WARNING in piece]
+        if not hits and WARNING in line:
+            hits = [line.removesuffix("\r")]
+        warnings.extend((lineno, hit) for hit in hits)
+        audits += sum(1 for piece in pieces if audit.match(piece))
     return warnings, audits
 
 
-def check(log: str) -> list[str]:
-    """The failures of the `lake build` log at the path `log`: the file is missing or not readable; else each
-    warning line as `log:line: <the line>`, then the audit line count when it is not 1."""
-    try:
-        with open(log, "rb") as handle:
-            text = handle.read().decode("utf-8", errors="replace")
-    except FileNotFoundError:
-        return [f"{log}: missing"]
-    except OSError as exc:
-        return [f"{log}: not readable: {exc.strerror or exc}"]
-    warnings, audits = scan(text)
-    failures = [f"{log}:{lineno}: {line}" for lineno, line in warnings]
+def report(log: str, root: Path) -> int:
+    names, failure = lakefile_names.library_names(root)
+    if names is None:
+        print(failure)
+        print("check_lake_log: failed (library names not read)")
+        return 1
+    text, failure = lakefile_names.read(log)
+    if text is None:
+        print(failure)
+        print("check_lake_log: failed (log not read)")
+        return 1
+    warnings, audits = scan(text, audit_re(names.test))
+    for lineno, piece in warnings:
+        print(f"{log}:{lineno}: {piece}")
     if audits != 1:
-        failures.append(f"{log}: {audits} audit line(s), expected exactly 1")
-    return failures
-
-
-def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print(USAGE, file=sys.stderr)
-        return 2
-    failures = check(argv[1])
-    for f in failures:
-        print(f)
-    if failures:
-        print(f"check_lake_log: {len(failures)} failure(s)")
+        print(f"{log}: {audits} audit line(s), expected exactly 1")
+    if warnings or audits != 1:
+        print(f"check_lake_log: failed ({len(warnings)} warning line(s), {audits} audit line(s))")
         return 1
     print("check_lake_log: ok (1 audit line, 0 warning lines)")
     return 0
+
+
+def main(argv: list[str]) -> int:
+    return lakefile_names.run_script(argv, __file__, USAGE, 1, report)
 
 
 if __name__ == "__main__":
