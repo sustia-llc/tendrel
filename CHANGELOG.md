@@ -26,19 +26,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `sha256sum --check --strict scripts/lean-bridge.sha256`,
   `scripts/test_lakefile_names.py` and `scripts/test_check_copies.py`. The
   `lean` workflow also starts on a change of `scripts/lakefile_names.py`.
-- The files `scripts/*.py` are copies of the gate scripts of the plugin
-  `lean-bridge` 0.4.1. `scripts/test_check_lake_log.py` has 49 tests,
+- The files `scripts/*.py` are copies of the gate scripts and their test
+  files of the plugin `lean-bridge` 0.4.1.
+  `scripts/test_check_lake_log.py` has 49 tests,
   `scripts/test_check_lean_source.py` 78, `scripts/test_check_theorem_map.py`
   187, `scripts/test_print_axioms.py` 78 and `scripts/test_probe_selftest.py`
   38. The changes of the gates, per script:
 - `scripts/check_lean_source.py`, `scripts/check_theorem_map.py`,
   `scripts/print_axioms.py` and `scripts/probe_selftest.py`:
   - Each exits 2 with its usage line on a wrong argument count.
-  - Each reads the library names from `lean/lakefile.lean`. It fails with
-    one line that names the lakefile when the file is missing, when the
-    count of `lean_lib` names that end in `Test` is not 1, and when the
-    count of `lean_lib` lines with the name `Tendrel`, or with the name
-    `TendrelLint`, is not 1.
+  - Each reads the library names from `lean/lakefile.lean`. The test library
+    is the one `lean_lib` name that ends in `Test`. The library is that name
+    without `Test`, and the linter is the library name with `Lint`. Each
+    script fails with one line that names the lakefile when the file is
+    missing, when the count of names that end in `Test` is not 1, and when
+    the count of `lean_lib` lines for the library, or for the linter, is
+    not 1.
   - The default root is the parent of the folder of the script, with
     symbolic links not resolved.
 - `scripts/check_lake_log.py`:
@@ -55,9 +58,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `check_lake_log: failed (<n> warning line(s), <n> audit line(s))`,
     `check_lake_log: failed (log not read)` or
     `check_lake_log: failed (library names not read)`.
-- These five scripts:
-  - A `lean/` that is a symlink to a folder is one failure line.
-  - A character that stdout cannot encode is printed as a backslash escape.
+- `scripts/check_lake_log.py`, `scripts/check_lean_source.py`,
+  `scripts/print_axioms.py` and `scripts/probe_selftest.py`: a `lean/` that
+  is a symlink to a folder is one failure line.
+- These five scripts: a character that stdout cannot encode is printed as a
+  backslash escape.
 - `scripts/check_lean_source.py`:
   - `sorryAx` is a hit, also written `«sorryAx»` or `_root_.sorryAx`. It is
     no hit under `lean/TendrelTest/Plant/`.
@@ -85,9 +90,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     fails.
   - The lines of a library file, of `THEOREM_MAP.md` and of a `.rs` file are
     split at `"\n"` only.
-  - A library file or a `THEOREM_MAP.md` that cannot be read or is not
-    UTF-8, a folder under `lean/` that cannot be listed and a symlink to a
-    folder under `lean/` are each one failure line.
+  - A library file and a `THEOREM_MAP.md` that cannot be read or is not
+    UTF-8 are each one failure line.
 - `scripts/print_axioms.py`:
   - A missing `Tendrel.Linter.allowedAxioms` gives one line that names
     `lean/TendrelLint.lean` and the constant.
