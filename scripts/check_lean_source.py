@@ -1,17 +1,50 @@
 #!/usr/bin/env python3
-"""Find `sorry`/`admit`/`native_decide` terms, the word `native` (as in
-`decide +native` or `(config := { native := true })`) and `axiom`
-declarations in the Lean sources under lean/.
+"""Find the words `sorry`, `admit`, `native_decide` and `sorryAx`, the word
+`native` (as in `decide +native` or `(config := { native := true })`) and the
+keyword `axiom` in the Lean sources under lean/.
 
-Scans every `*.lean` file under lean/ outside lean/.lake, after blanking line
+Scans every `*.lean` file under lean/ that the walk of `lean_sources` finds,
+after blanking line
 comments (`--`), nested block comments and docstrings (`/- … -/`), string
 literals (`"…"`, raw `r"…"` / `r#"…"#`; the `{…}` holes of a string that
 directly follows an identifier ending in `!`, such as `s!`, `m!` or `f!`, stay
-code) and char literals. Exit 0 when lean/ is a directory that holds such a
-file, no hit occurs and no file ends inside a block comment, a string
-literal, a `{…}` hole or a raw string literal, printing the number of files
-scanned; exit 1 otherwise, printing `path:line: <kind>` per hit and per file
-that ends inside one of those, with the line where the innermost one opens.
+code) and char literals. The word `sorryAx` is also a hit when written
+`«sorryAx»`, `_root_.sorryAx` or `_root_.«sorryAx»`. The keyword `axiom` is a
+hit where it starts a command (`command_scan`): outside each `«…»`, with no
+bracket `(`, `[`, `{` or `⟨` open before it in the file, and not directly after
+a word of `NAME_BEFORE`. The keyword scan reads a file to the bracket that
+stays open: no `axiom` after that bracket is a hit, and the file is one failure
+line. The walk does not enter a folder named `.lake` and
+does not follow a symlink to a folder; a lean/ that is a symlink to a folder is
+one failure line, and no file is read. Exit 0 when lean/ is a directory that
+holds such a file, the walk lists every folder that it enters and meets no
+symlink to a folder outside `.lake`,
+`lakefile_names.library_names` reads the library names of
+lean/lakefile.lean, every file is read as UTF-8, no hit occurs and no file
+ends inside a block comment, a
+string literal, a `{…}` hole, a raw string literal or a bracket of its blanked
+code that stays open, printing the number of
+files scanned; exit 1 otherwise, printing `path:line: <kind>` per hit and per
+file that ends inside one of those, with the line where the innermost one
+opens, or, for a file that ends inside none of the first four, the line of the
+first bracket that stays open,
+one line with the path per file that cannot be read or is not UTF-8,
+per folder that the walk cannot list and per symlink to a folder; or those
+folder and symlink lines and the one failure line of `library_names`, with no
+file scanned; exit
+2, printing the usage line on stderr, when the argument count is not 0 or 1.
+A line number counts the `"\\n"` characters before the hit.
+
+The word `sorryAx` is not a hit in a file of the folder `lean/<T>/Plant/` or
+of a folder below it, where `<T>` is the test library name that
+`library_names` reads; `sorry`, `admit`, `native_decide`, `native` and `axiom`
+are hits in such a file.
+
+REPO_ROOT has its symbolic links resolved. It defaults to the parent of the
+folder of the absolute path of this script, `.` and `..` segments removed,
+symbolic links not resolved. While the script runs, a character that stdout
+cannot encode is printed as a backslash escape. The module `lakefile_names`
+is a file of the folder of this script, symbolic links resolved.
 
 Usage: check_lean_source.py [REPO_ROOT]
 """
@@ -23,13 +56,109 @@ import re
 import sys
 from pathlib import Path
 
-MODIFIERS = r"(?:(?:private|protected|public|scoped|meta|noncomputable|unsafe|partial|nonrec)\s+)*"
-PREFIX = r"(?:(?:open|set_option)\b[^\n]*?\bin\s+)*(?:@\[[^\]]*\]\s*)*"
-SORRY_RE = re.compile(r"(?<![\w.'`«])(sorry|admit|native_decide)(?![\w'»])")
-NATIVE_RE = re.compile(r"(?<![\w.'`«])native(?![\w'»])")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lakefile_names  # noqa: E402
+
+USAGE = "Usage: check_lean_source.py [REPO_ROOT]"
+
+WORD_START = r"(?<![\w.'`«])"
+WORD_END = r"(?![\w'»])"
+SORRY_AX = "sorryAx"
+SORRY_RE = re.compile(
+    rf"{WORD_START}(?:(sorry|admit|native_decide)|(?:_root_\.)?(?:«{SORRY_AX}»|{SORRY_AX})){WORD_END}"
+)
+NATIVE_RE = re.compile(rf"{WORD_START}native{WORD_END}")
 CHAR_RE = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'")
 RAW_RE = re.compile(r'r(#*)"')
-AXIOM_RE = re.compile(rf"^\s*{PREFIX}{MODIFIERS}axiom\b")
+PLANT = "Plant"
+PLANT_EXEMPT = SORRY_AX
+
+# The characters of a Lean identifier, from the Lean 4.36.0 source `src/lean/Init/Meta/Defs.lean`: `isLetterLike`
+# (line 101), `isSubScriptAlnum` (line 114), `isIdFirst` (line 120) and `isIdRest` (line 133). `Char.isAlpha` and
+# `Char.isAlphanum` are the ASCII letters and digits (`src/lean/Init/Data/Char/Basic.lean`, lines 121 and 146).
+LETTER_LIKE = (
+    "α-κμ-ω"  # 0x3b1 to 0x3c9 without 0x3bb
+    "Α-ΟΡ΢Τ-Ω"  # 0x391 to 0x3a9 without 0x3a0 and 0x3a3
+    "ϊ-ϻ"
+    "ἀ-῾"
+    "℀-⅏"
+    "\U0001d49c-\U0001d59f"
+    "À-ÖØ-öø-ÿ"  # 0xc0 to 0xff without 0xd7 and 0xf7
+    "Ā-ſ"
+)
+SUBSCRIPT = "₀-₉ₐ-ₜᵢ-ᵪⱼ"
+ID_FIRST = "A-Za-z_" + LETTER_LIKE
+ID_REST = ID_FIRST + "0-9'!?" + SUBSCRIPT
+COMPONENT = rf"(?:[{ID_FIRST}][{ID_REST}]*|«[^»\n]*»)"
+NAME = rf"{COMPONENT}(?:\.{COMPONENT})*"
+NAME_BEFORE = frozenset(
+    "fun λ ∀ ∃ let have def abbrev instance opaque axiom structure class inductive".split()
+)
+
+
+def command_word_re(words: str) -> re.Pattern[str]:
+    """The pattern that `command_words` reads for the words of `words`, a regular expression alternation such
+    as `theorem|lemma`."""
+    return re.compile(
+        rf"«[^»\n]*»|(?P<open>[(\[{{⟨])|(?P<close>[)\]}}⟩])|{WORD_START}(?P<word>{words}){WORD_END}"
+    )
+
+
+AXIOM_RE = command_word_re("axiom")
+
+
+def word_before(code: str, pos: int) -> str:
+    """The word that ends before the index `pos` of `code`, white space skipped: the longest run of letters,
+    digits, `_`, `'`, `!` and `?` that ends there, or `""` when `.`, a backtick or `«` stands directly before
+    that run; with no such run, the one character there, or `""` at the start of `code`."""
+    end = pos
+    while end and code[end - 1].isspace():
+        end -= 1
+    start = end
+    while start and (code[start - 1].isalnum() or code[start - 1] in "_'!?"):
+        start -= 1
+    if start == end:
+        return code[max(end - 1, 0) : end]
+    return "" if start and code[start - 1] in ".`«" else code[start:end]
+
+
+def command_scan(code: str, pattern: re.Pattern[str]) -> tuple[list[tuple[int, int]], int | None]:
+    """The (start, end) index pairs, in order, of the words of `pattern` (`command_word_re`) that start a
+    command in `code`, a Lean source that `blank_code` blanked, and the index of the bracket that stays open,
+    or `None`. A word of `pattern` stands with no word
+    character, `.`, `'`, backtick or `«` directly before it and no word character, `'` or `»` directly after
+    it, and outside each `«…»` that opens and closes on one line. It starts a command when both hold: no
+    bracket is open at it, where each `(`, `[`, `{` and `⟨` outside a `«…»` before it in `code` opens a bracket
+    and each `)`, `]`, `}` and `⟩` closes the last open one, of any kind, or none when none is open, so a word
+    in a syntax quotation `` `( … ) `` starts no command; and `word_before` at the word is not in
+    `NAME_BEFORE`, the words after which Lean reads a name or a binder. The bracket that stays open is the
+    first opening bracket of `code` that is open at the end of `code`; no word after it starts a command."""
+    found: list[tuple[int, int]] = []
+    opened: list[int] = []
+    for m in pattern.finditer(code):
+        if m.group("open"):
+            opened.append(m.start())
+        elif m.group("close"):
+            if opened:
+                opened.pop()
+        elif m.group("word") and not opened and word_before(code, m.start("word")) not in NAME_BEFORE:
+            found.append(m.span("word"))
+    return found, opened[0] if opened else None
+
+
+def command_words(code: str, pattern: re.Pattern[str]) -> list[tuple[int, int]]:
+    """The index pairs of `command_scan(code, pattern)`."""
+    return command_scan(code, pattern)[0]
+
+
+def open_bracket(code: str) -> tuple[int, str] | None:
+    """For `code`, a Lean source that `blank_code` blanked: the line of the bracket that stays open
+    (`command_scan`) and the description ``a bracket `<the bracket character>` with no closing bracket``, or
+    `None` when no bracket stays open. A line number counts the `"\\n"` characters before the bracket."""
+    at = command_scan(code, AXIOM_RE)[1]
+    if at is None:
+        return None
+    return code.count("\n", 0, at) + 1, f"a bracket `{code[at]}` with no closing bracket"
 
 
 class Unterminated(ValueError):
@@ -147,15 +276,21 @@ def strip_code(src: str) -> str:
 
 
 def code_hits(code: str) -> list[tuple[int, str]]:
-    """The (line, kind) hits in `code`, a Lean source that `blank_code` blanked."""
+    """The (line, kind) hits in `code`, a Lean source that `blank_code` blanked. The lines of `code` are the
+    texts between its `"\\n"` characters, numbered from 1. A word stands with no word character, `.`, `'`,
+    backtick or `«` directly before it and no word character, `'` or `»` directly after it. Per line the hits
+    are: each word `sorry`, `admit` and `native_decide`, with the word as the kind, and each word `sorryAx`,
+    `«sorryAx»`, `_root_.sorryAx` and `_root_.«sorryAx»`, with the kind `sorryAx`, in the order of the line;
+    then each word `native`, with the kind `native`; then each `axiom` among `command_words(code, AXIOM_RE)`,
+    with the kind `axiom declaration`."""
     hits: list[tuple[int, str]] = []
-    for lineno, line in enumerate(code.splitlines(), start=1):
+    axioms = [code.count("\n", 0, start) + 1 for start, _ in command_words(code, AXIOM_RE)]
+    for lineno, line in enumerate(code.split("\n"), start=1):
         for m in SORRY_RE.finditer(line):
-            hits.append((lineno, m.group(1)))
+            hits.append((lineno, m.group(1) or SORRY_AX))
         for _ in NATIVE_RE.finditer(line):
             hits.append((lineno, "native"))
-        if AXIOM_RE.match(line):
-            hits.append((lineno, "axiom declaration"))
+        hits.extend((lineno, "axiom declaration") for _ in range(axioms.count(lineno)))
     return hits
 
 
@@ -165,46 +300,111 @@ def scan(text: str) -> list[tuple[int, str]]:
     return code_hits(strip_code(text))
 
 
-def lean_sources(lean: Path) -> list[Path]:
+def lean_sources(lean: Path) -> tuple[list[Path], list[tuple[Path, str]]]:
+    """The `.lean` files under the folder `lean`, sorted, and the failures of the walk as (path, reason) pairs.
+    The walk does not enter a folder named `.lake`, and it reports nothing for it. It does not follow a symlink
+    to a folder. The failures: one for each folder that it cannot list, and one for each symlink to a folder
+    whose name is not `.lake`. When `lean` itself is a symlink, it gives no file and the one failure
+    (`lean`, `lakefile_names.SYMLINKED`), and lists no folder."""
+    if lean.is_symlink():
+        return [], [(lean, lakefile_names.SYMLINKED)]
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(lean):
-        dirnames[:] = [d for d in dirnames if d != ".lake"]
-        found.extend(Path(dirpath) / f for f in filenames if f.endswith(".lean"))
-    return sorted(found)
+    failures: list[tuple[Path, str]] = []
+
+    def unlisted(error: OSError) -> None:
+        failures.append((Path(error.filename), f"cannot be read ({type(error).__name__})"))
+
+    for folder, dirs, files in os.walk(lean, onerror=unlisted):
+        here = Path(folder)
+        entered: list[str] = []
+        for d in sorted(dirs):
+            if d == ".lake":
+                continue
+            if (here / d).is_symlink():
+                failures.append((here / d, lakefile_names.SYMLINKED))
+            else:
+                entered.append(d)
+        dirs[:] = entered
+        found.extend(here / f for f in files if f.endswith(".lean"))
+    return sorted(found), failures
+
+
+def read_source(path: Path) -> tuple[str | None, str | None]:
+    """The bytes of the file `path`, decoded as strict UTF-8 with each `"\\r"` kept, and no reason; or no text
+    and the reason: `is not UTF-8` when the bytes are not UTF-8, `cannot be read (<class>)` when the read
+    raises an `OSError` of that class."""
+    try:
+        return path.read_bytes().decode("utf-8"), None
+    except UnicodeDecodeError:
+        return None, "is not UTF-8"
+    except OSError as error:
+        return None, f"cannot be read ({type(error).__name__})"
+
+
+def in_plant_folder(parts: tuple[str, ...], test: str) -> bool:
+    """Whether the first three of `parts`, the segments of a path from the repo root, are `lean`, `test` and
+    `Plant`."""
+    return parts[:3] == ("lean", test, PLANT)
 
 
 def check(root: Path) -> list[str]:
-    """The failures of the repo at `root`: `lean/` is not a directory, or holds no `.lean` file outside `.lake`;
-    else, per file in line order, each hit of its blanked source and, when the file ends inside a block comment,
-    a string literal, a `{…}` hole or a raw string literal, that construct at the line where it opens."""
+    return report(root)[0]
+
+
+def report(root: Path) -> tuple[list[str], int]:
+    """The failures of the repo at `root` and the number of `.lean` files that `lean_sources(root / "lean")`
+    finds. The failures: `lean/` is not a directory, with the number 0; else each failure of the walk; then,
+    when the walk finds no file and has no failure, that `lean/` holds no `.lean` file outside `.lake`; else,
+    when it finds a file, the failure line of `lakefile_names.library_names(root)`, with no source file read;
+    else, per file, one line when `read_source` does not read it, or, in line order, each hit of its blanked
+    source and, when the file ends inside a block comment, a string literal, a `{…}` hole or a raw string
+    literal, that construct at the line where it opens, or, when it ends inside none of those and a bracket
+    of its blanked source stays open, the line `ends inside …` of `open_bracket` at the line of that bracket.
+    A hit of the kind `sorryAx` is left out for a file
+    that `in_plant_folder` accepts with the test library name of `library_names`. Each path under `lean/` is
+    printed from `root`."""
     lean = root / "lean"
     if not lean.is_dir():
-        return [f"{lean}: not a directory"]
-    sources = lean_sources(lean)
+        return [f"{lean}: not a directory"], 0
+    sources, unwalked = lean_sources(lean)
+    failures = [f"{path.relative_to(root)}: {reason}" for path, reason in unwalked]
     if not sources:
-        return [f"{lean}: no `.lean` file outside `.lake`"]
-    failures: list[str] = []
+        return failures or [f"{lean}: no `.lean` file outside `.lake`"], 0
+    names, failure = lakefile_names.library_names(root)
+    if names is None:
+        return [*failures, failure], len(sources)
     for path in sources:
-        code, still_open = blank_code(path.read_text(encoding="utf-8"))
+        text, unread = read_source(path)
+        if text is None:
+            failures.append(f"{path.relative_to(root)}: {unread}")
+            continue
+        code, still_open = blank_code(text)
         hits = code_hits(code)
+        if in_plant_folder(path.relative_to(root).parts, names.test):
+            hits = [hit for hit in hits if hit[1] != PLANT_EXEMPT]
+        if still_open is None:
+            still_open = open_bracket(code)
         if still_open is not None:
             hits.append((still_open[0], f"ends inside {still_open[1]}"))
             hits.sort(key=lambda hit: hit[0])
         for lineno, kind in hits:
             failures.append(f"{path.relative_to(root)}:{lineno}: {kind}")
-    return failures
+    return failures, len(sources)
 
 
-def main(argv: list[str]) -> int:
-    root = Path(argv[1]).resolve() if len(argv) > 1 else Path(__file__).resolve().parent.parent
-    failures = check(root)
+def command(root: Path) -> int:
+    failures, count = report(root)
     for f in failures:
         print(f)
     if failures:
         print(f"check_lean_source: {len(failures)} hit(s)")
         return 1
-    print(f"check_lean_source: ok ({len(lean_sources(root / 'lean'))} file(s))")
+    print(f"check_lean_source: ok ({count} file(s))")
     return 0
+
+
+def main(argv: list[str]) -> int:
+    return lakefile_names.run_script(argv, __file__, USAGE, 0, command, resolve=True)
 
 
 if __name__ == "__main__":

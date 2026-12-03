@@ -145,10 +145,18 @@ the two rules. `THEOREM_MAP.md` has no row for a test of the engine:
   against the allowlist `propext`, `Classical.choice`, `Quot.sound`.
 - `scripts/probe_selftest.py`: `print_axioms.py` against a planted module of
   `sorry` and `native_decide` constants.
-- `scripts/check_lean_source.py`: `sorry`, `admit` and `native_decide` terms
-  and `axiom` declarations in the sources under `lean/`.
+- `scripts/check_lean_source.py`: `sorry`, `admit`, `native_decide` and
+  `sorryAx` terms, the word `native`, and `axiom` declarations in the
+  sources under `lean/`.
 - `scripts/check_lake_log.py`: `warning:` lines and the count of audit lines
   in a `lake build` log.
+- `scripts/lakefile_names.py`: the module that reads the three library names
+  from `lean/lakefile.lean` for the other scripts.
+- `scripts/check_copies.py`: each file that `scripts/lean-bridge.sha256`
+  lists, against the sha256 hash of its line.
+- `scripts/lean-bridge.sha256`: the list of the files `scripts/*.py`, each
+  with its sha256 hash. Its first line holds the version of the plugin
+  `lean-bridge` that the files are copies of.
 
 ## WebAssembly
 
@@ -173,6 +181,10 @@ cargo run --locked -p tendrel-engine --example factor_tree
 cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
 cargo check --locked --lib -p tendrel-core --target wasm32-wasip1
 # scripts and bridge (no Lean needed)
+python3 -I scripts/check_copies.py
+sha256sum --check --strict scripts/lean-bridge.sha256
+python3 -I scripts/test_lakefile_names.py
+python3 -I scripts/test_check_copies.py
 python3 -I scripts/test_check_theorem_map.py
 python3 -I scripts/test_print_axioms.py
 python3 -I scripts/test_check_lean_source.py

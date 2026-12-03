@@ -34,12 +34,20 @@ Run each command in its own shell call, with its output in a log file.
 - Wasm gate:
   `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`
   and `cargo check --locked --lib -p tendrel-core --target wasm32-wasip1`.
-- Bridge gate: `python3 -I scripts/test_check_theorem_map.py`,
+- Bridge gate: `python3 -I scripts/check_copies.py`,
+  `sha256sum --check --strict scripts/lean-bridge.sha256`,
+  `python3 -I scripts/test_lakefile_names.py`,
+  `python3 -I scripts/test_check_copies.py`,
+  `python3 -I scripts/test_check_theorem_map.py`,
   `python3 -I scripts/test_print_axioms.py`,
   `python3 -I scripts/test_check_lean_source.py`,
   `python3 -I scripts/test_probe_selftest.py`,
   `python3 -I scripts/test_check_lake_log.py`, then
   `python3 -I scripts/check_theorem_map.py`.
+  The files `scripts/*.py` are copies of the plugin `lean-bridge`.
+  `scripts/lean-bridge.sha256` lists each one with its sha256 hash, and its
+  first line holds the plugin version. The first two commands compare the
+  files with that list. No file of `scripts/` is edited in this repo.
 - Lean gates, in order:
   1. `env -C lean lake exe cache get`, then
      `env -C lean lake build --no-build Mathlib`. If one of the two exits
@@ -48,7 +56,14 @@ Run each command in its own shell call, with its output in a log file.
      `env -C lean lake build > <log> 2>&1`, which must exit 0. Then
      `python3 -I scripts/check_lake_log.py <log>` must exit 0. It fails on
      a line with `warning:`, and when the log does not hold exactly one
-     line `tendrelTest audit: <n> files`.
+     audit line. An audit line starts with `info: TendrelTest/Audit.lean:`,
+     a position, and `tendrelTest audit: <n> files, <n> imported`. The
+     script reads the `lean_lib` lines of `lean/lakefile.lean`. The test
+     library is the one name that ends in `Test`, here `TendrelTest`. The
+     library is that name without `Test`, and the linter is the library
+     name with `Lint`. The script fails when the count of names that end in
+     `Test` is not 1, and when the count of lines for the library, or for
+     the linter, is not 1.
   3. `python3 -I scripts/check_lean_source.py`.
   4. `python3 -I scripts/print_axioms.py`. It needs the build of step 2.
   5. `python3 -I scripts/probe_selftest.py`.
@@ -71,7 +86,9 @@ Run each command in its own shell call, with its output in a log file.
   it. `lean/TendrelTest/Audit.lean` imports it.
 - `lean/TendrelTest/Plant/` holds three plant modules. Each one holds a
   linter error under `#guard_msgs`.
-- The module docstring of each script under `scripts/` states its exit rule.
+- The module docstring of each of these scripts of `scripts/` states its
+  exit rule: `check_copies.py`, `check_lake_log.py`, `check_lean_source.py`,
+  `check_theorem_map.py`, `print_axioms.py` and `probe_selftest.py`.
 
 ## Lifecycle of a proof and witness change
 
