@@ -4,10 +4,104 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/lean-bridge.sha256`: the list of the files `scripts/*.py`, each
+  with its sha256 hash. Its first line holds the version of the plugin
+  `lean-bridge` that the files are copies of.
+- `scripts/check_copies.py`: exits 1 when a file that
+  `scripts/lean-bridge.sha256` lists is missing, is a symlink or does not
+  have the hash of its line. `scripts/test_check_copies.py` has 43 tests.
+- `scripts/lakefile_names.py`: the module that reads the three library names
+  from `lean/lakefile.lean` for the other scripts.
+  `scripts/test_lakefile_names.py` has 34 tests.
+- `.gitattributes`: the `text` attribute is unset for `scripts/*.py` and for
+  `scripts/lean-bridge.sha256`.
+
 ### Changed
 
 - `docs/diagrams/engine-run.svg`: `Incidence` in the box of `tendrel-graph`,
   and `graph.incidence()` in step 1 of the run.
+- The `theorem-map` workflow runs `scripts/check_copies.py`,
+  `sha256sum --check --strict scripts/lean-bridge.sha256`,
+  `scripts/test_lakefile_names.py` and `scripts/test_check_copies.py`. The
+  `lean` workflow also starts on a change of `scripts/lakefile_names.py`.
+- The files `scripts/*.py` are copies of the gate scripts of the plugin
+  `lean-bridge` 0.4.1. `scripts/test_check_lake_log.py` has 49 tests,
+  `scripts/test_check_lean_source.py` 78, `scripts/test_check_theorem_map.py`
+  187, `scripts/test_print_axioms.py` 78 and `scripts/test_probe_selftest.py`
+  38. The changes of the gates, per script:
+- `scripts/check_lean_source.py`, `scripts/check_theorem_map.py`,
+  `scripts/print_axioms.py` and `scripts/probe_selftest.py`:
+  - Each exits 2 with its usage line on a wrong argument count.
+  - Each reads the library names from `lean/lakefile.lean`. It fails with
+    one line that names the lakefile when the file is missing, when the
+    count of `lean_lib` names that end in `Test` is not 1, and when the
+    count of `lean_lib` lines with the name `Tendrel`, or with the name
+    `TendrelLint`, is not 1.
+  - The default root is the parent of the folder of the script, with
+    symbolic links not resolved.
+- `scripts/check_lake_log.py`:
+  - It takes the repo root as an optional second argument.
+  - It reads the library names from `lean/lakefile.lean` before it reads the
+    log. It fails with one line that names the lakefile on each lakefile
+    that fails the four scripts above.
+  - An audit line starts with
+    `info: TendrelTest/Audit.lean:<n>:<n>: tendrelTest audit: <n> files, <n> imported`.
+  - It removes each control sequence that starts with `ESC [` from a line,
+    and then splits the line at `"\r"`. Each piece that contains `warning:`
+    is one warning, and each piece that starts as an audit line is counted.
+  - The last line of a run that fails is
+    `check_lake_log: failed (<n> warning line(s), <n> audit line(s))`,
+    `check_lake_log: failed (log not read)` or
+    `check_lake_log: failed (library names not read)`.
+- These five scripts:
+  - A `lean/` that is a symlink to a folder is one failure line.
+  - A character that stdout cannot encode is printed as a backslash escape.
+- `scripts/check_lean_source.py`:
+  - `sorryAx` is a hit, also written `«sorryAx»` or `_root_.sorryAx`. It is
+    no hit under `lean/TendrelTest/Plant/`.
+  - `axiom` is a hit where it starts a command, also after other text on
+    its line. It is no hit with a bracket open before it in the file.
+  - A file that ends with a bracket open is one failure line.
+  - A symlink to a folder under `lean/`, a folder that cannot be listed and
+    a file that cannot be read or is not UTF-8 are each one failure line.
+  - The lines of a file are split at `"\n"` only.
+- `scripts/check_theorem_map.py`:
+  - A root `Cargo.toml` with a `[package]` table and no `[workspace]` table
+    gives the one witness folder `tests/formalization_lean/`, and the
+    `[lints]` rule does not run.
+  - It reads the optional file `lean-bridge.toml` of the repo root. Each
+    string of its key `witness_forbidden_text` is a forbidden text of a
+    witness file. A `lean-bridge.toml` that is not valid, or that holds
+    another key, is one failure.
+  - `theorem` and `lemma` are read where they start a command, also after
+    other text on their line. A name can start with a letter outside ASCII.
+    A `theorem` or `lemma` with no name after it, or with a scan keyword as
+    its name, is one failure.
+  - A library file that ends with a bracket open is one failure line, and no
+    declaration after that bracket is read.
+  - A tag with no row fails. A tag in a file that its row does not name
+    fails.
+  - The lines of a library file, of `THEOREM_MAP.md` and of a `.rs` file are
+    split at `"\n"` only.
+  - A library file or a `THEOREM_MAP.md` that cannot be read or is not
+    UTF-8, a folder under `lean/` that cannot be listed and a symlink to a
+    folder under `lean/` are each one failure line.
+- `scripts/print_axioms.py`:
+  - A missing `Tendrel.Linter.allowedAxioms` gives one line that names
+    `lean/TendrelLint.lean` and the constant.
+  - A library file that cannot be read, is not UTF-8 or ends with a bracket
+    open is one failure line, and so is a `theorem` or `lemma` with no name
+    after it. With such a line, no `lake` command runs.
+- `scripts/probe_selftest.py`:
+  - It fails with one line, and writes no file, when `lean/Tendrel.lean` is
+    missing, cannot be read, is not UTF-8, or has no `public import` line
+    and no `module` line.
+  - It writes `lean/Tendrel.lean` with each `"\r"` and each `"\n"` as it
+    read them.
+  - A failure line of `print_axioms.py` that holds `: depends on ` and names
+    no constant is reported as unexpected.
 
 ## [0.3.4] - 2026-12-02
 
