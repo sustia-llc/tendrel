@@ -31,7 +31,7 @@ fn row_over_its_sum(weights: &[Exact], i: usize) -> Vec<Option<Exact>> {
 }
 
 #[test]
-fn div_checked_on_exact() -> Result<(), Error> {
+fn div_checked_on_exact() {
     check("(1/2) / 0", &q(1, 2).div_checked(&q(0, 1)), &None);
     check(
         "(1/2) / (1/4)",
@@ -44,17 +44,20 @@ fn div_checked_on_exact() -> Result<(), Error> {
         &q(-1, 2).div_checked(&q(1, 4)),
         &Some(q(-2, 1)),
     );
-    Ok(())
+    check(
+        "(1/2) / (-1/4)",
+        &q(1, 2).div_checked(&q(-1, 4)),
+        &Some(q(-2, 1)),
+    );
 }
 
 #[test]
-fn generic_over_the_carrier() -> Result<(), Error> {
+fn generic_over_the_carrier() {
     check(
         "(1/2 + 1/3) / (1/4)",
         &sum_over(&q(1, 2), &q(1, 3), &q(1, 4)),
         &Some(q(10, 3)),
     );
-    Ok(())
 }
 
 #[test]
@@ -94,6 +97,16 @@ fn zero_mass_row() -> Result<(), Error> {
     let state = Kernel::state(x.tensor(&y)?, weights.clone())?;
     let cond = conditional(&state, &x, &y)?;
 
+    check(
+        "row 0 over its sum",
+        &row_over_its_sum(&weights, 0),
+        &vec![Some(q(1, 6)), Some(q(1, 3)), Some(q(1, 2))],
+    );
+    check(
+        "column 0 of the conditional",
+        &cond.column(0),
+        &Some([q(1, 6), q(1, 3), q(1, 2)].as_slice()),
+    );
     check(
         "row 1 over its sum",
         &row_over_its_sum(&weights, 1),
