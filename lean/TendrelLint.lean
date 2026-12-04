@@ -12,8 +12,8 @@ public import Mathlib.Init
 /-!
 # TendrelTest linter
 
-Two command linters, active in every `TendrelTest` module (`TendrelTest` or `TendrelTest.*`) that
-imports this module:
+Two command linters, active in every `TendrelTest` module
+(`TendrelTest` or `TendrelTest.*`) that imports this module:
 
 * Check A (`exampleAxiomsLinter`): for every `commandCtx` environment in the command's info trees,
   each constant of the current module that is absent from the post-command environment is an error
@@ -22,15 +22,16 @@ imports this module:
 * Check B (a stateful linter): a command after which the current module holds a constant
   (`env.constants.map₂`) that it did not hold before the command is an error.
 
-With `linter.tendrelTest.verbose` set to `true` by a top-level `set_option` (`linter.all` does
-not set it), Check A logs one info message per inspected hidden constant.
+With `linter.tendrelTest.verbose` set to `true` by a top-level `set_option`
+(`linter.all` does not set it), Check A logs one info message per inspected hidden constant.
 
-In every `TendrelTest` module that imports this module, `#guard_msgs` and `#guard_panic` are errors
-unless the module is in the plant list `plants`.
+In every `TendrelTest` module that imports this module, `#guard_msgs` and
+`#guard_panic` are errors unless the module is in the plant list `plants`.
 
-The command `#tendrel_test_audit` checks the `.lean` files of the `TendrelTest` library, the module
-data of the imported `TendrelTest` modules, the commands of the file that runs it, and the import
-and the commands of the lint module `TendrelTest.Lint`.
+The command `#tendrel_test_audit` checks the `.lean` files of the
+`TendrelTest` library, the module data of the imported
+`TendrelTest` modules, the commands of the file that runs it, and the import and the
+commands of the lint module `TendrelTest.Lint`.
 -/
 
 meta section
@@ -42,7 +43,8 @@ namespace Tendrel.Linter
 /-- Logs one info message per hidden constant that Check A inspects. -/
 public register_option linter.tendrelTest.verbose : Bool := {
   defValue := false
-  descr := "log one info message per hidden constant inspected by the TendrelTest linter"
+  descr :=
+    "log one info message per hidden constant inspected by the TendrelTest linter"
 }
 
 /-- The axioms an inspected constant may depend on: the elements of `allowedAxioms.ordered`. -/
@@ -77,8 +79,8 @@ def hasExampleComponent (n : Name) : Bool :=
 def inTestLibrary : CommandElabM Bool :=
   return (← getEnv).header.mainModule.getRoot == `TendrelTest
 
-/-- Check A, in every `TendrelTest` module that imports this module: every constant of the
-current module that is present in an info-tree command-context environment but absent from the
+/-- Check A, in every `TendrelTest` module that imports this module: every constant of
+the current module that is present in an info-tree command-context environment but absent from the
 post-command environment depends only on axioms in `allowedAxioms`, and has an `_example` name
 component. -/
 def exampleAxiomsLinter : Linter where run stx := do
@@ -95,16 +97,17 @@ def exampleAxiomsLinter : Linter where run stx := do
         if verbose then
           logInfoAt stx m!"tendrelTest: hidden constant {n} axioms {axs}"
         unless hasExampleComponent n do
-          logErrorAt stx m!"tendrelTest: hidden constant {n} has no `_example` name component"
+          logErrorAt stx
+            m!"tendrelTest: hidden constant {n} has no `_example` name component"
         let bad := axs.filter (!allowedAxioms.contains ·)
         unless bad.isEmpty do
-          logErrorAt stx m!"tendrelTest: hidden constant {n} depends on axioms outside \
-            {allowedAxiomsText}: {bad}"
+          logErrorAt stx m!"tendrelTest: hidden constant {n} depends on axioms \
+            outside {allowedAxiomsText}: {bad}"
 
 initialize addLinter exampleAxiomsLinter
 
-/-- Check B, in every `TendrelTest` module that imports this module: the `post` phase of a
-stateful linter whose state is the set of constants of the current module after the previous
+/-- Check B, in every `TendrelTest` module that imports this module: the `post` phase
+of a stateful linter whose state is the set of constants of the current module after the previous
 command; a constant not in that set is an error. -/
 def newConstantsPost (stx : Syntax) (prev : NameSet) (_ : Option Unit) (_ : PrevStateFn)
     (_ : PreStateFn) : CommandElabM NameSet := do
@@ -183,8 +186,9 @@ def parseCommands (env : Environment) (path : System.FilePath) :
 /-- The module whose file runs `#lint`; the file that runs the audit imports it directly. -/
 def lintModule : Name := `TendrelTest.Lint
 
-/-- Whether the command `c` is `#lint in Tendrel`: the Batteries `#lint` command with no `+` or `-`
-modifier, no `*`, no `only`, no linter name, and the project `Tendrel`. -/
+/-- Whether the command `c` is `#lint in Tendrel`: the Batteries `#lint` command
+with no `+` or `-` modifier, no `*`, no `only`, no linter name,
+and the project `Tendrel`. -/
 def isLintCommand (c : Syntax) : Bool :=
   match c with
   | `(command| #lint in $project:ident) => project.getId.eraseMacroScopes == `Tendrel
@@ -205,18 +209,20 @@ def countCommands (stx : Syntax) (env : Environment) (path : System.FilePath) (w
       count := count + 1
     else unless c.isOfKind ``Lean.Parser.Command.moduleDoc do
       let line := (ictx.fileMap.toPosition (c.getPos?.getD 0)).line
-      logErrorAt stx m!"tendrelTest audit: {path}:{line}: command {c.getKind} in {what}"
+      logErrorAt stx
+        m!"tendrelTest audit: {path}:{line}: command {c.getKind} in {what}"
   return count
 
-/-- The audit: every `.lean` file of the `TendrelTest` library is a loaded module; every loaded
-`TendrelTest` module imports the linter module directly, holds no constant and no extension
-entry outside `allowedExtensions`, except that a module of `plants` holds exactly its
-constant and its listed entries; every `.lean` file under `TendrelTest/Plant/` is a module of
-`plants`, and every module of `plants` is imported; the running file imports the linter module,
+/-- The audit: every `.lean` file of the `TendrelTest` library is a loaded module;
+every loaded `TendrelTest` module imports the linter module directly,
+holds no constant and no extension entry outside `allowedExtensions`, except that a module of
+`plants` holds exactly its constant and its listed entries; every `.lean` file under
+`TendrelTest/Plant/` is a module of `plants`, and every module of `plants` is imported;
+the running file imports the linter module, parses without a parser message, and holds,
+after its header, only module docstrings and exactly one `#tendrel_test_audit` command;
+the running file imports `lintModule` directly, and the file of `lintModule` exists,
 parses without a parser message, and holds, after its header, only module docstrings and
-exactly one `#tendrel_test_audit` command; the running file imports `lintModule` directly, and
-the file of `lintModule` exists, parses without a parser message, and holds, after its header,
-only module docstrings and exactly one command that `isLintCommand` accepts, `#lint in Tendrel`;
+exactly one command that `isLintCommand` accepts, `#lint in Tendrel`;
 any other form of `#lint` there is an error. Each violation is an error; one info message states
 the number of files and of audited modules. -/
 def audit (stx : Syntax) : CommandElabM Unit := do
@@ -228,14 +234,16 @@ def audit (stx : Syntax) : CommandElabM Unit := do
   let file ← IO.FS.realPath (← getFileName)
   let some srcRoot := (List.range main.components.length).foldlM
       (fun (p : System.FilePath) _ => p.parent) file
-    | throwErrorAt stx m!"tendrelTest audit: no source root for {file} and module {main}"
+    | throwErrorAt stx
+        m!"tendrelTest audit: no source root for {file} and module {main}"
   let dir := srcRoot / root.toString
   let files := (← dir.walkDir).filter (·.extension == some "lean") |>.push (dir.addExtension "lean")
   let plantDir := (dir / "Plant").toString ++ "/"
   for f in files do
     let some m ← try pure (some (← moduleNameOfFileName f srcRoot))
         catch e => do
-          logErrorAt stx m!"tendrelTest audit: no module name for {f}: {e.toMessageData}"
+          logErrorAt stx
+            m!"tendrelTest audit: no module name for {f}: {e.toMessageData}"
           pure none
       | continue
     if m != main && (env.header.moduleNames.contains m).not then
@@ -245,16 +253,19 @@ def audit (stx : Syntax) : CommandElabM Unit := do
   for p in plants do
     unless env.header.moduleNames.contains p.module do
       logErrorAt stx m!"tendrelTest audit: plant {p.module} is not imported by {main}"
-  let audits ← countCommands stx env file "the audit file" (·.isOfKind ``tendrelTestAudit)
+  let audits ← countCommands stx env file "the audit file"
+    (·.isOfKind ``tendrelTestAudit)
   unless audits == 1 do
-    logErrorAt stx m!"tendrelTest audit: {file}: {audits} `#tendrel_test_audit` commands, not 1"
+    logErrorAt stx m!"tendrelTest audit: {file}: {audits} \
+      `#tendrel_test_audit` commands, not 1"
   unless env.header.imports.any (·.module == lintModule) do
     logErrorAt stx m!"tendrelTest audit: {main} does not import {lintModule}"
   let lintFile := modToFilePath srcRoot lintModule "lean"
   if ← lintFile.pathExists then
     let lints ← countCommands stx env lintFile "the lint file" isLintCommand
     unless lints == 1 do
-      logErrorAt stx m!"tendrelTest audit: {lintFile}: {lints} `#lint in Tendrel` commands, not 1"
+      logErrorAt stx m!"tendrelTest audit: {lintFile}: {lints} \
+        `#lint in Tendrel` commands, not 1"
   else
     logErrorAt stx m!"tendrelTest audit: {lintFile} does not exist"
   let mut audited : Nat := 0
@@ -278,15 +289,18 @@ def audit (stx : Syntax) : CommandElabM Unit := do
       let e := privateToUserName ext
       let plantEntry := plant.any (·.entries.contains (e, es.size))
       if es.size > 0 && !allowedExtensions.contains e && !plantEntry then
-        logErrorAt stx m!"tendrelTest audit: {m} adds {es.size} entries to extension {ext}"
+        logErrorAt stx
+          m!"tendrelTest audit: {m} adds {es.size} entries to extension {ext}"
     if let some p := plant then
       if let some c := p.const then
         unless d.constNames.contains c do
           logErrorAt stx m!"tendrelTest audit: plant {m} does not define {c}"
       for (e, c) in p.entries do
         unless d.entries.any fun (ext, es) => privateToUserName ext == e && es.size == c do
-          logErrorAt stx m!"tendrelTest audit: plant {m} does not add {c} entries to {e}"
-  logInfoAt stx m!"tendrelTest audit: {files.size} files, {audited} imported {root} modules"
+          logErrorAt stx
+            m!"tendrelTest audit: plant {m} does not add {c} entries to {e}"
+  logInfoAt stx m!"tendrelTest audit: {files.size} files, {audited} imported \
+    {root} modules"
 
 public section
 
@@ -294,8 +308,8 @@ public section
 @[command_elab tendrelTestAudit]
 def elabTendrelTestAudit : CommandElab := audit
 
-/-- In a `TendrelTest` module that is not in `plants`, an error naming the command `cmd` and the
-module; in every other module, defers to the builtin elaborator of `cmd`. -/
+/-- In a `TendrelTest` module that is not in `plants`, an error naming the command
+`cmd` and the module; in every other module, defers to the builtin elaborator of `cmd`. -/
 def plantOnly (cmd : String) : CommandElab := fun _ => do
   let m := (← getEnv).header.mainModule
   unless (← inTestLibrary) && !isPlant m do throwUnsupportedSyntax
