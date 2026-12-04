@@ -141,15 +141,15 @@ Run each command in its own shell call, with its output in a log file.
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run
   `lake update`.
-- The pin of peluang is one commit in four places: the tag in
-  `lean/lakefile.lean`, the rev in `lean/lake-manifest.json`, the tag in
-  the root `Cargo.toml` and the block in `Cargo.lock`. A move of the pin
-  changes the four places in one commit. The rev of the manifest is the
-  commit of the lock block. That commit also changes the tag in the two
-  sentences of `README.md` that name it, and the tag and the commit in the
-  pin line of this file. At the new tag, the `lean/lean-toolchain` file of
-  peluang and the Mathlib rev of its `lean/lake-manifest.json` equal those
-  of this repo.
+- The pin of peluang is one commit of peluang. Four places hold it for
+  Lake and Cargo: the tag in `lean/lakefile.lean`, the rev in
+  `lean/lake-manifest.json`, the tag in the root `Cargo.toml` and the block
+  in `Cargo.lock`. Three places name it in text: the two sentences of
+  `README.md` with the tag, and the pin line of this file. A move of the
+  pin changes the seven places in one commit of this repo. The rev of the
+  manifest is the commit of the lock block. At the new tag, the
+  `lean/lean-toolchain` file of peluang and the Mathlib rev of its
+  `lean/lake-manifest.json` equal those of this repo.
 - Lean sources hold no `sorry`, `admit` or `native_decide` term, no word
   `native`, no `axiom` command and, outside `lean/TendrelTest/Plant/`, no
   `sorryAx` term (`scripts/check_lean_source.py`).

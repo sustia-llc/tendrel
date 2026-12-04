@@ -19,9 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   method `div_checked`. `Exact` implements it with a call of peluang's
   `Prob::div_checked`. `Tropical` does not implement it.
 - `crates/core/tests/prob_carrier.rs`: five tests. Two are on `div_checked`
-  of `Exact`. Two compare a row of a state over its sum with a column of
-  peluang's `conditional`, one of them at a row of zero mass. One calls
-  peluang's `as_equal` on two kernels that differ in one column.
+  of `Exact`, with a zero, a positive and a negative divisor. Two compare
+  each row of a state over its sum with a column of peluang's
+  `conditional`. The state of the second one has a row of zero mass. One
+  calls peluang's `as_equal` on two kernels that differ in one column.
 - `README.md`: the section "The dependency on peluang".
 - `CLAUDE.md`: the pin of peluang, two commands that print its commit, two
   commands that compare its Lean pin with the pin of this repo, and the
@@ -47,9 +48,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The two wasm checks of `tendrel-core` compile `peluang`.
 - `THIRD-PARTY.md`: a row for the signature of `div_checked`.
 - `docs/diagrams/engine-run.svg`: `ProbCarrier` in the box of
-  `tendrel-core`.
-- `docs/diagrams/engine-run.svg`: `Incidence` in the box of `tendrel-graph`,
-  and `graph.incidence()` in step 1 of the run.
+  `tendrel-core`, `Incidence` in the box of `tendrel-graph`, and
+  `graph.incidence()` in step 1 of the run.
 - The `theorem-map` workflow runs `scripts/check_copies.py`,
   `sha256sum --check --strict scripts/lean-bridge.sha256`,
   `scripts/test_lakefile_names.py` and `scripts/test_check_copies.py`. The
