@@ -233,8 +233,9 @@ theorem marginal_clamp_div_eq_cond_mass (G : FactorGraph.{0, v, 0, 0} V F ℚ≥
   rw [sum_pairState_mass, ite_eq_right (div_ne_zero hy hZ), pairState_mass, sum_marginal_clamp,
     div_div_div_cancel_right₀ hZ]
 
-/-- On a clamped graph that is a tree, the belief over its sum is the mass of
-`FinStoch.cond`. -/
+/-- On a clamped graph that is a tree, with a total that is not `0` and evidence of mass that is
+not `0`: after `n` rounds, with `n + 1` not less than the count of the variables and the factors
+of the clamped graph, the belief over its sum is the mass of `FinStoch.cond`. -/
 theorem belief_iterate_clamp_div_eq_cond_mass (G : FactorGraph.{0, v, 0, 0} V F ℚ≥0)
     [Fintype V] [DecidableEq V] [Fintype F] [DecidableEq F] [∀ u, Fintype (G.dom u)]
     [∀ u, DecidableEq (G.dom u)] (hZ : G.total ≠ 0) (e v : V) (y : G.dom e)

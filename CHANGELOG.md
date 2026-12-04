@@ -39,10 +39,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `tendrel-rules`: the error enum `ReferenceError`, with the variants
   `Rules`, `Peluang` and `UnknownValue`.
 - `tendrel-rules`: the dependency `peluang` at the tag `v0.5.8`.
-- `crates/rules/tests/`: 16 tests. Twelve are the witness tests of the new
+- `crates/rules/tests/`: 17 tests. Twelve are the witness tests of the new
   rows, in `formalization_lean/joint_tests.rs` and
   `formalization_lean/conditional_tests.rs`. One more test of
-  `conditional_tests.rs` has no row. `normalize.rs` has one test, and
+  `conditional_tests.rs` has no row. `normalize.rs` has two tests, and
   `reference.rs` has two.
 - `crates/engine/tests/normalized.rs`: one test. It runs the engine on a
   chain with evidence at one variable, and compares `normalize` of a belief
@@ -61,6 +61,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `README.md`: the results on the joint state and on the normalised belief
   with evidence, the counts, the exports of `tendrel-rules`, and the two
   modules of `Peluang` that the library imports.
+- `docs/diagrams/lean-modules.svg`: the modules `Joint` and `Conditional`,
+  and the two modules of `Peluang` that they import.
 
 ## [0.4.0] - 2026-12-04
 

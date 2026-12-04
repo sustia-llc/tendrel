@@ -51,19 +51,21 @@ The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 
 `THEOREM_MAP.md` has rows for the joint state of a factor graph over the
 nonnegative rationals, and for the normalised belief with evidence at one
-variable. On a tree, with evidence of mass that is not 0, the belief over its
-sum is the mass of peluang's `FinStoch.cond` on the state of the evidence
-variable and the query variable. At evidence of mass 0, `normalize` returns
-the error `ZeroSum`, and peluang's `conditional` returns the uniform column.
+variable. On a tree, with evidence of mass that is not 0, and after a count
+of rounds that is not less than the count of the variables and the factors,
+the belief over its sum is the mass of peluang's `FinStoch.cond` on the state
+of the evidence variable and the query variable. At evidence of mass 0,
+`normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
+the uniform column.
 
 At `v0.4.1`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
-a Lean fixture, and thirty-eight are proof steps. The workspace has 205
+a Lean fixture, and thirty-eight are proof steps. The workspace has 206
 tests.
 
-![The five modules of the Lean library at v0.4.0](docs/diagrams/lean-modules.svg)
+![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
 ![A Lean theorem, its row, its witness](docs/diagrams/bridge.svg)
 
