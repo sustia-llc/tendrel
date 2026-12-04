@@ -6,17 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- `scripts/lean-bridge.sha256`: the list of the files `scripts/*.py`, each
-  with its sha256 hash. Its first line holds the version of the plugin
-  `lean-bridge` that the files are copies of.
+- `scripts/lean-bridge.sha256`: the list of the 22 files that the plugin
+  `lean-bridge` writes, each with its sha256 hash. They are the 14 files
+  `scripts/*.py`, `lean/TendrelLint.lean`, `Audit.lean`, `Lint.lean` and
+  the three files of `Plant/` under `lean/TendrelTest/`, and the workflow
+  files `.github/workflows/lean.yml` and
+  `.github/workflows/theorem-map.yml`. Its first line holds the plugin
+  version.
 - `scripts/check_copies.py`: exits 1 when a file that
   `scripts/lean-bridge.sha256` lists is missing, is a symlink or does not
   have the hash of its line. `scripts/test_check_copies.py` has 43 tests.
 - `scripts/lakefile_names.py`: the module that reads the three library names
   from `lean/lakefile.lean` for the other scripts.
   `scripts/test_lakefile_names.py` has 34 tests.
-- `.gitattributes`: the `text` attribute is unset for `scripts/*.py` and for
-  `scripts/lean-bridge.sha256`.
+- `.gitattributes`: the `text` attribute is unset for
+  `scripts/lean-bridge.sha256` and for each file that it lists.
 
 ### Changed
 
@@ -26,8 +30,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `sha256sum --check --strict scripts/lean-bridge.sha256`,
   `scripts/test_lakefile_names.py` and `scripts/test_check_copies.py`. The
   `lean` workflow also starts on a change of `scripts/lakefile_names.py`.
+  In that workflow, a failure of `scripts/check_lake_log.py` prints an
+  `::error::` line that names the script.
+- `lean/TendrelTest/Instances.lean` is a `module` file with
+  `public import Tendrel` and a `public section`. The root file
+  `lean/TendrelTest.lean` imports it, and `lean/TendrelTest/Audit.lean` does
+  not import it directly.
 - The files `scripts/*.py` are copies of the gate scripts and their test
-  files of the plugin `lean-bridge` 0.4.1.
+  files of the plugin `lean-bridge` 0.5.0.
   `scripts/test_check_lake_log.py` has 49 tests,
   `scripts/test_check_lean_source.py` 78, `scripts/test_check_theorem_map.py`
   187, `scripts/test_print_axioms.py` 78 and `scripts/test_probe_selftest.py`

@@ -44,10 +44,15 @@ Run each command in its own shell call, with its output in a log file.
   `python3 -I scripts/test_probe_selftest.py`,
   `python3 -I scripts/test_check_lake_log.py`, then
   `python3 -I scripts/check_theorem_map.py`.
-  The files `scripts/*.py` are copies of the plugin `lean-bridge`.
+  The plugin `lean-bridge` writes these files: the files `scripts/*.py`,
+  the linter `lean/TendrelLint.lean`, `Audit.lean`, `Lint.lean` and
+  `Plant/*.lean` under `lean/TendrelTest/`, and the workflow files
+  `.github/workflows/lean.yml` and `.github/workflows/theorem-map.yml`.
   `scripts/lean-bridge.sha256` lists each one with its sha256 hash, and its
   first line holds the plugin version. The first two commands compare the
-  files with that list. No file of `scripts/` is edited in this repo.
+  files with that list. No listed file is edited in this repo. A new module
+  of `TendrelTest` gets a `public import` line in the root file
+  `lean/TendrelTest.lean`.
 - Lean gates, in order:
   1. `env -C lean lake exe cache get`, then
      `env -C lean lake build --no-build Mathlib`. If one of the two exits
@@ -81,9 +86,10 @@ Run each command in its own shell call, with its output in a log file.
   Check B, the plant list and the command `#tendrel_test_audit`.
 - `lean/TendrelTest/Lint.lean` runs `#lint in Tendrel`.
 - `lean/TendrelTest/Audit.lean` runs `#tendrel_test_audit`.
-- `lean/TendrelTest/Instances.lean` holds one `example` for each instance
-  of the library. It imports `TendrelLint`, so Check A and Check B run on
-  it. `lean/TendrelTest/Audit.lean` imports it.
+- `lean/TendrelTest/Instances.lean` is a `module` file. It holds one
+  `example` for each instance of the library. It imports `TendrelLint`, so
+  Check A and Check B run on it. The root file `lean/TendrelTest.lean`
+  imports it.
 - `lean/TendrelTest/Plant/` holds three plant modules. Each one holds a
   linter error under `#guard_msgs`.
 - The module docstring of each of these scripts of `scripts/` states its
@@ -118,8 +124,9 @@ Run each command in its own shell call, with its output in a log file.
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run
   `lake update`.
-- Lean sources hold no `sorry`, no `admit`, no `native_decide` and no
-  `axiom` declaration (`scripts/check_lean_source.py`).
+- Lean sources hold no `sorry`, `admit` or `native_decide` term, no word
+  `native`, no `axiom` command and, outside `lean/TendrelTest/Plant/`, no
+  `sorryAx` term (`scripts/check_lean_source.py`).
 - Tags `vX.Y.Z` are pins. `CHANGELOG.md` follows Keep a Changelog.
 
 ## Gotchas

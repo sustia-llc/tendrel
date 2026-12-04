@@ -1,2 +1,8 @@
 /scripts/*.py -text
 /scripts/lean-bridge.sha256 -text
+/lean/TendrelLint.lean -text
+/lean/TendrelTest/Audit.lean -text
+/lean/TendrelTest/Lint.lean -text
+/lean/TendrelTest/Plant/*.lean -text
+/.github/workflows/lean.yml -text
+/.github/workflows/theorem-map.yml -text
