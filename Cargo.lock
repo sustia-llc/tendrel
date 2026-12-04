@@ -133,6 +133,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "peluang"
+version = "0.5.8"
+source = "git+https://github.com/sustia-llc/peluang?tag=v0.5.8#128f5276db44e5ca7faaa81fdea0a13c66752b02"
+dependencies = [
+ "num-bigint",
+ "num-rational",
+ "num-traits",
+ "thiserror",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -195,16 +206,17 @@ dependencies = [
 
 [[package]]
 name = "tendrel-core"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "num-bigint",
  "num-rational",
  "num-traits",
+ "peluang",
 ]
 
 [[package]]
 name = "tendrel-engine"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "tendrel-core",
@@ -218,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-graph"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "thiserror",
@@ -226,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-rules"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "tendrel-core",

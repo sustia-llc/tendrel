@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/graph", "crates/rules", "crates/engine"]
 
 [workspace.package]
-version = "0.3.4"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -14,6 +14,7 @@ anyhow = "1.0.104"
 num-bigint = "0.4"
 num-rational = "0.4.2"
 num-traits = "0.2.19"
+peluang = { git = "https://github.com/sustia-llc/peluang", tag = "v0.5.8" }
 tendrel-core = { path = "crates/core" }
 tendrel-graph = { path = "crates/graph" }
 tendrel-rules = { path = "crates/rules" }
