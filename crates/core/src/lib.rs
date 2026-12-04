@@ -1,4 +1,4 @@
-//! The core crate of a message-passing inference engine. The crate exports the trait `Semiring`, the exact carrier `Exact` and the min-plus carrier `Tropical`.
+//! The core crate of a message-passing inference engine. The crate exports the traits `Semiring` and `ProbCarrier`, the exact carrier `Exact` and the min-plus carrier `Tropical`.
 
 use num_traits::{One, Zero};
 
@@ -32,6 +32,18 @@ impl Semiring for Exact {
 
     fn mul(&self, other: &Self) -> Self {
         self * other
+    }
+}
+
+/// A semiring with a division.
+pub trait ProbCarrier: Semiring {
+    /// The quotient of `self` by `other`, or `None` when `other` is `Self::zero()`.
+    fn div_checked(&self, other: &Self) -> Option<Self>;
+}
+
+impl ProbCarrier for Exact {
+    fn div_checked(&self, other: &Self) -> Option<Self> {
+        <Self as peluang::prob::Prob>::div_checked(self, other)
     }
 }
 
