@@ -6,8 +6,8 @@ declare. Their licenses travel with the packages (Mathlib: Apache-2.0).
 
 | item | from | license | where |
 |---|---|---|---|
-| the Lake project files, the lint, the test shell and the workflows | `sustia-llc/peluang` at `v0.5.0` | MIT | `lean/lakefile.lean`, `lean/lean-toolchain`, `lean/lake-manifest.json`, `lean/Tendrel.lean`, `lean/TendrelLint.lean`, `lean/TendrelTest.lean`, `lean/TendrelTest/`, `.github/workflows/`, `rust-toolchain.toml` |
-| the gate scripts and their test files | the plugin `lean-bridge`, at the version in line 1 of `scripts/lean-bridge.sha256` | MIT | `scripts/*.py` |
+| the Lake project files, the two library roots and the `rust` workflow | `sustia-llc/peluang` at `v0.5.0` | MIT | `lean/lakefile.lean`, `lean/lean-toolchain`, `lean/lake-manifest.json`, `lean/Tendrel.lean`, `lean/TendrelTest.lean`, `.github/workflows/rust.yml`, `rust-toolchain.toml` |
+| the gate scripts and their test files, the lint, the test shell and the `lean` and `theorem-map` workflows | the plugin `lean-bridge`, at the version in line 1 of `scripts/lean-bridge.sha256` | MIT | each file that `scripts/lean-bridge.sha256` lists |
 | the trait `Semiring` (its supertrait list and its four method signatures), the alias `Exact`, and the `impl` of the trait for `Exact` | `sustia-llc/peluang` at `v0.5.1`, `src/prob.rs`, the trait `Prob` | MIT | `crates/core/src/lib.rs` |
 | the type `Executor`, with `new`, `with_num_threads` and `run` | `sustia-llc/peluang` at `v0.5.5`, `src/exec.rs` | MIT | `crates/engine/src/lib.rs` |
 
@@ -16,8 +16,7 @@ Changes to the copied files:
 - the rename of `Peluang` to `Tendrel`;
 - the pin at Lean `v4.36.0`, Mathlib `v4.36.0` and Rust `1.100.0`;
 - library roots that hold imports and no declaration;
-- changes to the audit of `lean/TendrelLint.lean`;
-- changes to each workflow;
+- changes to the `rust` workflow;
 - the rename of the trait `Prob` to `Semiring`, without its methods
   `div_checked`, `is_nonneg`, `approx_eq` and `is_normalized`, and with
   new docstrings;

@@ -154,9 +154,12 @@ the two rules. `THEOREM_MAP.md` has no row for a test of the engine:
   from `lean/lakefile.lean` for the other scripts.
 - `scripts/check_copies.py`: each file that `scripts/lean-bridge.sha256`
   lists, against the sha256 hash of its line.
-- `scripts/lean-bridge.sha256`: the list of the files `scripts/*.py`, each
-  with its sha256 hash. Its first line holds the version of the plugin
-  `lean-bridge` that the files are copies of.
+- `scripts/lean-bridge.sha256`: the list of the files that the plugin
+  `lean-bridge` writes, each with its sha256 hash. They are the files
+  `scripts/*.py`, `lean/TendrelLint.lean`, `Audit.lean`, `Lint.lean` and
+  `Plant/*.lean` under `lean/TendrelTest/`, and the workflow files
+  `.github/workflows/lean.yml` and `.github/workflows/theorem-map.yml`. Its
+  first line holds the plugin version.
 
 ## WebAssembly
 
