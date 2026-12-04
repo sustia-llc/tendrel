@@ -49,6 +49,11 @@ fn div_checked_on_exact() {
         &q(1, 2).div_checked(&q(-1, 4)),
         &Some(q(-2, 1)),
     );
+    check(
+        "(1/3) / (1/2)",
+        &q(1, 3).div_checked(&q(1, 2)),
+        &Some(q(2, 3)),
+    );
 }
 
 #[test]
