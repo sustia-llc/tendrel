@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.3.4` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.4.0` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -49,11 +49,11 @@ The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
   the variable `0` is not the marginal, after each count of rounds from the
   unit messages (`belief_iterate_triangle_zero_ne`).
 
-At `v0.3.4`, the Lean library holds 64 theorems in five modules, and
+At `v0.4.0`, the Lean library holds 64 theorems in five modules, and
 `THEOREM_MAP.md` has 18 rows. Each row pairs one theorem with a Rust test.
 Forty-six theorems have an opt-out line and no row. Twelve are scope facts of
 a Lean fixture, two are graph facts of a Lean fixture, and thirty-two are
-proof steps. The workspace has 183 tests.
+proof steps. The workspace has 188 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -109,11 +109,21 @@ the two rules. `THEOREM_MAP.md` has no row for a test of the engine:
 
 ![The four crates and the steps of one engine run](docs/diagrams/engine-run.svg)
 
+## The dependency on peluang
+
+tendrel takes `sustia-llc/peluang` at the tag `v0.5.8`, for Lake and for
+Cargo. peluang states and proves almost-sure equality, the conditional
+`cond` of `FinStoch` and the uniqueness of a conditional up to almost-sure
+equality. Its `THEOREM_MAP.md` at that tag pairs each one with a Rust test.
+`THEOREM_MAP.md` of tendrel has no row for a theorem of peluang.
+
 ## Architecture
 
 - `Cargo.toml`: the workspace root, with no package.
-- `crates/core`: the package `tendrel-core`, with the trait `Semiring`, the
-  exact rational carrier `Exact` and the min-plus carrier `Tropical`.
+- `crates/core`: the package `tendrel-core`, with the traits `Semiring` and
+  `ProbCarrier`, the exact rational carrier `Exact` and the min-plus carrier
+  `Tropical`. `ProbCarrier` is a `Semiring` with the method `div_checked`.
+  `Exact` implements it, and `Tropical` does not.
 - `crates/graph`: the package `tendrel-graph`.
   - `FactorGraph` and its tree test `is_tree`.
   - `MessageId`, `Schedule` and `levels`.
@@ -230,9 +240,10 @@ theorem.
 
 ## Acknowledgments
 
-The Lake project files, the trait shape of `Semiring` and the type
-`Executor` are adapted from
-[`sustia-llc/peluang`](https://github.com/sustia-llc/peluang) (MIT). The
+`tendrel-core` and the Lake project depend on
+[`sustia-llc/peluang`](https://github.com/sustia-llc/peluang) (MIT) at the
+tag `v0.5.8`. The Lake project files, the trait shape of `Semiring`, the
+signature of `div_checked` and the type `Executor` are adapted from it. The
 gate scripts, the lint, the test shell and the `lean` and `theorem-map`
 workflows come from the plugin `lean-bridge` (MIT). See `THIRD-PARTY.md`.
 Mathlib's `SimpleGraph`, with `IsTree` and `IsAcyclic`, is

@@ -7,7 +7,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/engine` (`tendrel-engine`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.3.4` the Lean library holds 64 theorems, and
+above it. At `v0.4.0` the Lean library holds 64 theorems, and
 `THEOREM_MAP.md` has 18 rows.
 
 ## Build & Test
@@ -76,6 +76,13 @@ Run each command in its own shell call, with its output in a log file.
   `lean/lakefile.lean` requires Mathlib at `v4.36.0`.
   `lean/lake-manifest.json` holds the Mathlib rev
   `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`.
+- Pin of peluang: `lean/lakefile.lean` requires `Peluang` from
+  `sustia-llc/peluang` at the tag `v0.5.8`, subfolder `lean`. The root
+  `Cargo.toml` takes `peluang` at the same tag. The commit is
+  `128f5276db44e5ca7faaa81fdea0a13c66752b02`. Two commands print it, and
+  the two outputs must hold the same commit:
+  `jq -r '.packages[] | select(.name == "Peluang") | .rev' lean/lake-manifest.json`
+  and `rg -o 'sustia-llc/peluang\?tag=.*' Cargo.lock`.
 - Rust toolchain: `rust-toolchain.toml`, channel `1.100.0`, with the
   targets `wasm32-unknown-unknown` and `wasm32-wasip1`.
 
@@ -89,6 +96,10 @@ Run each command in its own shell call, with its output in a log file.
 - `lean/TendrelTest/Instances.lean` is a `module` file. It holds one
   `example` for each instance of the library. It imports `TendrelLint`, so
   Check A and Check B run on it. The root file `lean/TendrelTest.lean`
+  imports it.
+- `lean/TendrelTest/Peluang.lean` is a `module` file with three `example`
+  commands. Two apply a theorem of the package `Peluang`, and one names a
+  theorem of the library. It imports `TendrelLint`, and the root file
   imports it.
 - `lean/TendrelTest/Plant/` holds three plant modules. Each one holds a
   linter error under `#guard_msgs`.
@@ -124,6 +135,11 @@ Run each command in its own shell call, with its output in a log file.
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run
   `lake update`.
+- The pin of peluang is one commit in four places: the tag in
+  `lean/lakefile.lean`, the rev in `lean/lake-manifest.json`, the tag in
+  the root `Cargo.toml` and the block in `Cargo.lock`. A move of the pin
+  changes the four places in one commit. The rev of the manifest is the
+  commit of the lock block.
 - Lean sources hold no `sorry`, `admit` or `native_decide` term, no word
   `native`, no `axiom` command and, outside `lean/TendrelTest/Plant/`, no
   `sorryAx` term (`scripts/check_lean_source.py`).
