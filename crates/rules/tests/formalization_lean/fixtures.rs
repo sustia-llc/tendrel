@@ -1,4 +1,4 @@
-//! The fixtures of the witness tests over `Exact`: the pair, the pair with a zero row, the indicator chain, apart with weights, the chain with weights, the triangles K and J, the kernel chain, the chain of ones, the chain with a zero row and the chain with a zero factor. The chain is the fixture of `common`. Also two helpers on a graph, which are the graph with evidence at one variable and the object of peluang for its assignments, and the sum of the entries of a rule result.
+//! The fixtures of the witness tests over `Exact`: the pair, the pair with a zero row, the indicator chain, apart with weights, the chain with weights, the triangles K and J, the kernel chain, the chain of ones, the chain of zeros and ones and the chain with a zero row. The chain is the fixture of `common`. Also two helpers on a graph, which are the graph with evidence at one variable and the object of peluang for its assignments, and the sum of the entries of a rule result.
 
 use peluang::finset::FinObj;
 use tendrel_core::{Exact, Semiring};
@@ -96,6 +96,17 @@ pub fn chain_of_ones() -> anyhow::Result<FactorGraph<Exact>> {
     )?)
 }
 
+/// The chain of zeros and ones: the scopes of the chain, with the table `[0, 0, 0, 0]` at factor 0 and the table `[1, 1, 1, 1]` at factor 1.
+pub fn chain_of_zeros_and_ones() -> anyhow::Result<FactorGraph<Exact>> {
+    Ok(FactorGraph::new(
+        vec![2, 2, 2],
+        vec![
+            (vec![0, 1], ints(&[0, 0, 0, 0])),
+            (vec![1, 2], ints(&[1, 1, 1, 1])),
+        ],
+    )?)
+}
+
 /// The scopes of the chain, with the table `first` at factor 0 and the table `[1/2, 1/3, 1/5, 1/7]` of the chain at factor 1.
 fn chain_with_factor_0(first: &[i64]) -> anyhow::Result<FactorGraph<Exact>> {
     Ok(FactorGraph::new(
@@ -110,11 +121,6 @@ fn chain_with_factor_0(first: &[i64]) -> anyhow::Result<FactorGraph<Exact>> {
 /// The chain with a zero row: the chain with the table `[1, 2, 0, 0]` at factor 0, where each entry of the value 1 of variable 0 is 0.
 pub fn chain_with_a_zero_row() -> anyhow::Result<FactorGraph<Exact>> {
     chain_with_factor_0(&[1, 2, 0, 0])
-}
-
-/// The chain with a zero factor: the chain with the table `[0, 0, 0, 0]` at factor 0.
-pub fn chain_with_a_zero_factor() -> anyhow::Result<FactorGraph<Exact>> {
-    chain_with_factor_0(&[0, 0, 0, 0])
 }
 
 /// `graph` with one more factor, last in the list of factors. Its scope is `[e]`, and its table holds 1 at the value `y` and 0 at each other value. The result is `Err` when `graph` has no variable at the position `e`, and when `y` is not below the cardinality of that variable.

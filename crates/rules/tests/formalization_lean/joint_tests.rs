@@ -1,4 +1,4 @@
-//! The witnesses of the six joint rows. `joint_of_the_chain` holds `brute_force_joint` of the chain against hand values, its sum and the sum of `brute_force_marginal` at each variable against `566/105`, `normalize` of it against hand values, column 0 of the state that `Kernel::state` of peluang builds from the normalised weights, and the error of `Kernel::state` on the weights before the division. `joint_of_the_kernel_chain` holds `brute_force_joint` of the kernel chain against hand values, its sum against 1, and the state that `Kernel::state` builds from it against a composite of peluang: the state of factor 0, then the copy of the second object and the kernel of factor 1 beside the identity of the first object. `joint_of_a_total_of_zero` holds `brute_force_joint` of the chain with a zero factor against eight zeros, and `normalize` of it against `ZeroSum`. `sum_of_each_marginal_is_the_total` holds, on the chain, T3 and the kernel chain, the sum of `brute_force_joint` against a hand total, and the sum of `brute_force_marginal` at each variable against that hand total and against the sum of `brute_force_joint`. `total_of_the_kernel_chain_is_one` holds column 0 of the state that `Kernel::state` builds from the table of factor 0 of the kernel chain, the two columns of the kernel that `Kernel::new` builds from the table of factor 1, and the sum of `brute_force_joint` against 1. `total_of_the_chain_of_ones` holds the sum of `brute_force_joint` of the chain of ones against 8.
+//! The witnesses of the six joint rows. `joint_of_the_chain` holds `brute_force_joint` of the chain against hand values, its sum and the sum of `brute_force_marginal` at each variable against `566/105`, `normalize` of it against hand values, column 0 of the state that `Kernel::state` of peluang builds from the normalised weights, and the error of `Kernel::state` on the weights before the division. `joint_of_the_kernel_chain` holds `brute_force_joint` of the kernel chain against hand values, its sum against 1, and the state that `Kernel::state` builds from it against a composite of peluang: the state of factor 0, then the copy of the second object and the kernel of factor 1 beside the identity of the first object. `joint_of_a_total_of_zero` holds `brute_force_joint` of the chain of zeros and ones against eight zeros, its sum against 0, and `normalize` of it against `ZeroSum`. `sum_of_each_marginal_is_the_total` holds, on the chain, T3 and the kernel chain, the sum of `brute_force_joint` against a hand total, and the sum of `brute_force_marginal` at each variable against that hand total and against the sum of `brute_force_joint`. `total_of_the_kernel_chain_is_one` holds column 0 of the state that `Kernel::state` builds from the table of factor 0 of the kernel chain, the two columns of the kernel that `Kernel::new` builds from the table of factor 1, and the sum of `brute_force_joint` against 1. `total_of_the_chain_of_ones` holds the sum of `brute_force_joint` of the chain of ones against 8.
 
 use peluang::finset::FinObj;
 use peluang::kernel::Kernel;
@@ -8,9 +8,7 @@ use tendrel_graph::FactorGraph;
 use tendrel_rules::{RulesError, brute_force_joint, brute_force_marginal, normalize};
 
 use crate::common::{Report, chain, fac, ints, q, t3, var};
-use crate::fixtures::{
-    chain_of_ones, chain_with_a_zero_factor, joint_object, kernel_chain, sum_of,
-};
+use crate::fixtures::{chain_of_ones, chain_of_zeros_and_ones, joint_object, kernel_chain, sum_of};
 
 /// Column `x` of `kernel`, or a text that says why there is none.
 fn column(
@@ -161,16 +159,21 @@ fn joint_of_the_kernel_chain() -> anyhow::Result<()> {
 /// THEOREM_MAP: Tendrel.total_chain_zero_eq_zero
 #[test]
 fn joint_of_a_total_of_zero() -> anyhow::Result<()> {
-    let g = chain_with_a_zero_factor()?;
+    let g = chain_of_zeros_and_ones()?;
     let mut report = Report::default();
     let joint = brute_force_joint(&g);
     report.value(
-        "chain with a zero factor, brute_force_joint",
+        "chain of zeros and ones, brute_force_joint",
         &joint,
         &ints(&[0, 0, 0, 0, 0, 0, 0, 0]),
     );
+    report.value(
+        "chain of zeros and ones, sum of brute_force_joint, as a list of one entry",
+        &sum_of(&joint),
+        &ints(&[0]),
+    );
     report.error(
-        "chain with a zero factor, normalize of brute_force_joint",
+        "chain of zeros and ones, normalize of brute_force_joint",
         &joint.and_then(|values| normalize(&values)),
         &RulesError::ZeroSum,
     );

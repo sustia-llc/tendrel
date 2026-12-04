@@ -43,7 +43,7 @@ pub enum RulesError {
         source: TryReserveError,
     },
     /// The sum of the values of `normalize` is the zero of the carrier, or the division of a value by that sum has no result.
-    #[error("the sum of the values is zero")]
+    #[error("the sum of the values is zero, or a value has no quotient by the sum")]
     ZeroSum,
 }
 
@@ -108,7 +108,7 @@ pub fn brute_force_marginal<R: Semiring>(
     Ok(marginal)
 }
 
-/// The joint of `graph`, not normalised, with one entry for each assignment of all variables of the graph. Entry `i` is the product of the entries of all factors at assignment `i`, which is `R::one()` for a graph with no factor. Assignment `i` holds the digits of `i` in the cardinalities of the graph, where the last variable changes fastest, which is the count of `brute_force_marginal`. The assignment count is 0 when a variable of the graph has the cardinality 0, and the product of all cardinalities in other cases, which is 1 for a graph with no variable. The checks run in the order `AssignmentCountOverflow`, `Allocation`.
+/// The joint of `graph`, not normalised, with one entry for each assignment of all variables of the graph. Entry `i` is the product of the entries of all factors at assignment `i`, which is `R::one()` for a graph with no factor. Assignment `i` holds the digits of `i` in the cardinalities of the graph, where the last variable changes fastest, which is the order of `brute_force_marginal`. The assignment count is 0 when a variable of the graph has the cardinality 0, and the product of all cardinalities in other cases, which is 1 for a graph with no variable. The checks run in the order `AssignmentCountOverflow`, `Allocation`.
 pub fn brute_force_joint<R: Semiring>(graph: &FactorGraph<R>) -> Result<Vec<R>, RulesError> {
     let cardinalities = graph.cardinalities();
     let assignment_count = if cardinalities.contains(&0) {
