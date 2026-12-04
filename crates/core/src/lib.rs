@@ -14,7 +14,7 @@ pub trait Semiring: Clone + PartialEq + core::fmt::Debug + Send + Sync {
     fn mul(&self, other: &Self) -> Self;
 }
 
-/// The exact carrier: a rational number, positive, zero or negative.
+/// The exact carrier: a rational number, positive, zero or negative. The methods of `Semiring` and `ProbCarrier` on `Exact` take a value whose denominator is not 0.
 pub type Exact = num_rational::Ratio<num_bigint::BigInt>;
 
 impl Semiring for Exact {

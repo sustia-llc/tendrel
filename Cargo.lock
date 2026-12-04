@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "num-bigint",
  "num-rational",
@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-engine"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "tendrel-core",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-graph"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "thiserror",
@@ -238,9 +238,10 @@ dependencies = [
 
 [[package]]
 name = "tendrel-rules"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
+ "peluang",
  "tendrel-core",
  "tendrel-graph",
  "thiserror",

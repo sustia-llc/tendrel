@@ -118,6 +118,30 @@ impl Report {
         }
     }
 
+    /// Adds one line when `observed` is not `Ok` of the entries `expected`. The line holds `what`, the entries of `observed` or the text of its `Err`, and `expected`.
+    #[allow(
+        dead_code,
+        reason = "two of the three test targets that include this file call no `values`"
+    )]
+    pub fn values(
+        &mut self,
+        what: &str,
+        observed: &Result<Vec<Exact>, String>,
+        expected: &[Exact],
+    ) {
+        let equal = matches!(observed, Ok(values) if values.as_slice() == expected);
+        if !equal {
+            let shown = match observed {
+                Ok(values) => show(values),
+                Err(reason) => format!("no value ({reason})"),
+            };
+            self.failures.push(format!(
+                "{what}: observed {shown}, expected {}",
+                show(expected)
+            ));
+        }
+    }
+
     /// Adds one line when `observed` is not `Some(Ok(_))` of the entries `expected`.
     #[allow(dead_code, reason = "the test target `messages` calls no `belief`")]
     pub fn belief(&mut self, what: &str, observed: Option<&Belief>, expected: &[Exact]) {

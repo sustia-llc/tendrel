@@ -2,6 +2,66 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.1] - 2026-12-04
+
+### Added
+
+- `lean/Tendrel/Joint.lean`: `FactorGraph.total`, `FactorGraph.jointObj` and
+  `FactorGraph.joint`, the state of `FinStoch` of a factor graph over `ℚ≥0`
+  with a total that is not 0. Seven theorems: `FactorGraph.sum_marginal`,
+  `FactorGraph.joint_mass`, `total_chain`, `total_chain_of_hom`,
+  `joint_chain_of_hom`, `total_chain_one_ne_one` and
+  `total_chain_zero_eq_zero`. The module imports
+  `Peluang.Instances.FinStoch.Markov`.
+- `lean/Tendrel/Conditional.lean`: `FactorGraph.clamp`, the graph with one
+  more factor for evidence at one variable, `FactorGraph.pairState` and the
+  fixture `pairHalf`. Twelve theorems. Three give the marginal and the
+  belief of the clamped graph, over their sums, as the mass of
+  `FinStoch.cond`: `FactorGraph.marginal_clamp_div_eq_cond_mass`,
+  `FactorGraph.belief_iterate_clamp_div_eq_cond_mass` and
+  `FactorGraph.belief_iterate_clamp_div_eq_cond_mass_of_isTree`.
+  `FactorGraph.isTree_incidence_clamp` states that the clamped graph of a
+  tree is a tree. `marginal_clamp_div_ne_cond_mass_pairHalf` gives evidence
+  of mass 0 where the two sides differ. The module imports
+  `Peluang.Instances.FinStoch.Conditional`.
+- `THEOREM_MAP.md`: 12 rows, for six theorems of each new module. The map
+  has 30 rows, and the library has 83 theorems.
+- `tendrel-rules`: `brute_force_joint`, the product of the factors at each
+  assignment of a graph.
+- `tendrel-rules`: `normalize`, the values of a list over their sum, over a
+  `ProbCarrier`. It returns `ZeroSum` when the sum is the zero of the
+  carrier.
+- `tendrel-rules`: `joint_state`, the joint of a graph as a state of
+  peluang, and `brute_force_conditional`, a column of peluang's conditional
+  for evidence at one variable. Both take a carrier with the bounds
+  `ProbCarrier` and peluang's `Prob`. At evidence of mass 0,
+  `brute_force_conditional` returns peluang's uniform column.
+- `tendrel-rules`: the error enum `ReferenceError`, with the variants
+  `Rules`, `Peluang` and `UnknownValue`.
+- `tendrel-rules`: the dependency `peluang` at the tag `v0.5.8`.
+- `crates/rules/tests/`: 16 tests. Twelve are the witness tests of the new
+  rows, in `formalization_lean/joint_tests.rs` and
+  `formalization_lean/conditional_tests.rs`. One more test of
+  `conditional_tests.rs` has no row. `normalize.rs` has one test, and
+  `reference.rs` has two.
+- `crates/engine/tests/normalized.rs`: one test. It runs the engine on a
+  chain with evidence at one variable, and compares `normalize` of a belief
+  with hand values.
+- `lean/TendrelTest/Instances.lean`: two `example` commands for the
+  instances of `FactorGraph.clamp`, and two on `pairHalf.clamp false true`.
+
+### Changed
+
+- `RulesError` has the new variant `ZeroSum`. A `match` on each variant of
+  the enum needs one more arm.
+- `crates/core/tests/prob_carrier.rs`: `zero_mass_row` runs on a state on a
+  3 by 3 product, with the row masses 1/2, 1/2 and 0.
+- The docstring of `Exact` states the input of the methods of `Semiring`
+  and `ProbCarrier`: a value whose denominator is not 0.
+- `README.md`: the results on the joint state and on the normalised belief
+  with evidence, the counts, the exports of `tendrel-rules`, and the two
+  modules of `Peluang` that the library imports.
+
 ## [0.4.0] - 2026-12-04
 
 ### Added

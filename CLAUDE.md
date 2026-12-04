@@ -7,8 +7,8 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/engine` (`tendrel-engine`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.4.0` the Lean library holds 64 theorems, and
-`THEOREM_MAP.md` has 18 rows.
+above it. At `v0.4.1` the Lean library holds 83 theorems, and
+`THEOREM_MAP.md` has 30 rows.
 
 ## Build & Test
 
@@ -100,7 +100,8 @@ Run each command in its own shell call, with its output in a log file.
 - `lean/TendrelTest/Lint.lean` runs `#lint in Tendrel`.
 - `lean/TendrelTest/Audit.lean` runs `#tendrel_test_audit`.
 - `lean/TendrelTest/Instances.lean` is a `module` file. It holds one
-  `example` for each instance of the library. It imports `TendrelLint`, so
+  `example` for each instance of the library, and two more on
+  `pairHalf.clamp false true`. It imports `TendrelLint`, so
   Check A and Check B run on it. The root file `lean/TendrelTest.lean`
   imports it.
 - `lean/TendrelTest/Peluang.lean` is a `module` file with three `example`
