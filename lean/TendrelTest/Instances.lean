@@ -2,7 +2,9 @@
 Copyright (c) 2026-present all contributors.
 Released under the MIT license as described in the file LICENSE.
 -/
-import Tendrel
+module
+
+public import Tendrel
 import TendrelLint
 
 /-!
@@ -13,6 +15,8 @@ instances on the domains of `FactorGraph.eliminate`, of `FactorGraph.eliminateWi
 `FactorGraph.erase`, of `pair`, of `chain`, of `apart` and of `triangle`. Each one is found by
 instance search.
 -/
+
+public section
 
 universe u v w x
 
