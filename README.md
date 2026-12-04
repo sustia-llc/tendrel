@@ -230,10 +230,12 @@ theorem.
 
 ## Acknowledgments
 
-The Lake project files, the gate scripts, the trait shape of `Semiring` and
-the type `Executor` are adapted from
-[`sustia-llc/peluang`](https://github.com/sustia-llc/peluang) (MIT). See
-`THIRD-PARTY.md`. Mathlib's `SimpleGraph`, with `IsTree` and `IsAcyclic`, is
+The Lake project files, the trait shape of `Semiring` and the type
+`Executor` are adapted from
+[`sustia-llc/peluang`](https://github.com/sustia-llc/peluang) (MIT). The
+gate scripts, the lint, the test shell and the `lean` and `theorem-map`
+workflows come from the plugin `lean-bridge` (MIT). See `THIRD-PARTY.md`.
+Mathlib's `SimpleGraph`, with `IsTree` and `IsAcyclic`, is
 the foundation of the tree statement.
 
 ## License

@@ -124,10 +124,9 @@ Run each command in its own shell call, with its output in a log file.
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run
   `lake update`.
-- Lean sources hold no `sorry`, `admit`, `native_decide` or `sorryAx` term,
-  no word `native` and no `axiom` command
-  (`scripts/check_lean_source.py`). `sorryAx` is no hit under
-  `lean/TendrelTest/Plant/`.
+- Lean sources hold no `sorry`, `admit` or `native_decide` term, no word
+  `native`, no `axiom` command and, outside `lean/TendrelTest/Plant/`, no
+  `sorryAx` term (`scripts/check_lean_source.py`).
 - Tags `vX.Y.Z` are pins. `CHANGELOG.md` follows Keep a Changelog.
 
 ## Gotchas
