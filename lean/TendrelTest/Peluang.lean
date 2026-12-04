@@ -13,10 +13,10 @@ import TendrelLint
 
 Three `example` commands. The first applies `FinStoch.isConditional_cond` to a morphism
 `f : A ⟶ X ⊗ Y` of `FinStoch`: `FinStoch.cond f` is a conditional of `f` on `X`. The second
-applies `CopyDiscardCategory.isConditional_unique_as` to two conditionals `g₁ g₂ : X ⊗ A ⟶ Y` of
-a morphism `f : A ⟶ X ⊗ Y` of `FinStoch`: `g₁` and `g₂` are almost surely equal with respect to
-`Δ[A] ≫ (marginalFst f ▷ A)`. The third is `Tendrel.FactorGraph.marginal_eliminate` with every
-argument explicit.
+applies `CategoryTheory.CopyDiscardCategory.isConditional_unique_as` to two conditionals
+`g₁ g₂ : X ⊗ A ⟶ Y` of a morphism `f : A ⟶ X ⊗ Y` of `FinStoch`: `g₁` and `g₂` are almost
+surely equal with respect to `Δ[A] ≫ (marginalFst f ▷ A)`. The third is
+`Tendrel.FactorGraph.marginal_eliminate` with every argument explicit.
 -/
 
 public section

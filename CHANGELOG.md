@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `128f5276db44e5ca7faaa81fdea0a13c66752b02`.
 - `lean/TendrelTest/Peluang.lean`: three `example` commands, on
   `FinStoch.isConditional_cond`,
-  `CopyDiscardCategory.isConditional_unique_as` and
+  `CategoryTheory.CopyDiscardCategory.isConditional_unique_as` and
   `Tendrel.FactorGraph.marginal_eliminate`. The root file
   `lean/TendrelTest.lean` imports it.
 - `tendrel-core`: the dependency `peluang` at the tag `v0.5.8`, and the
@@ -23,8 +23,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   peluang's `conditional`, one of them at a row of zero mass. One calls
   peluang's `as_equal` on two kernels that differ in one column.
 - `README.md`: the section "The dependency on peluang".
-- `CLAUDE.md`: the pin of peluang, two commands that print its commit, and
-  the rule for a move of the pin.
+- `CLAUDE.md`: the pin of peluang, two commands that print its commit, two
+  commands that compare its Lean pin with the pin of this repo, and the
+  rule for a move of the pin.
 - `scripts/lean-bridge.sha256`: the list of the 22 files that the plugin
   `lean-bridge` writes, each with its sha256 hash. They are the 14 files
   `scripts/*.py`, `lean/TendrelLint.lean`, `Audit.lean`, `Lint.lean` and
@@ -45,6 +46,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The two wasm checks of `tendrel-core` compile `peluang`.
 - `THIRD-PARTY.md`: a row for the signature of `div_checked`.
+- `docs/diagrams/engine-run.svg`: `ProbCarrier` in the box of
+  `tendrel-core`.
 - `docs/diagrams/engine-run.svg`: `Incidence` in the box of `tendrel-graph`,
   and `graph.incidence()` in step 1 of the run.
 - The `theorem-map` workflow runs `scripts/check_copies.py`,

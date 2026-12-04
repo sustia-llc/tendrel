@@ -83,6 +83,12 @@ Run each command in its own shell call, with its output in a log file.
   the two outputs must hold the same commit:
   `jq -r '.packages[] | select(.name == "Peluang") | .rev' lean/lake-manifest.json`
   and `rg -o 'sustia-llc/peluang\?tag=.*' Cargo.lock`.
+  After the first `lake` command, the clone of peluang is the folder
+  `lean/.lake/packages/Peluang`. Two more commands compare its Lean pin
+  with the pin of this repo. The first must print one rev twice, and the
+  second must print nothing:
+  `jq -r '.packages[] | select(.name == "mathlib") | .rev' lean/lake-manifest.json lean/.lake/packages/Peluang/lean/lake-manifest.json`
+  and `diff lean/lean-toolchain lean/.lake/packages/Peluang/lean/lean-toolchain`.
 - Rust toolchain: `rust-toolchain.toml`, channel `1.100.0`, with the
   targets `wasm32-unknown-unknown` and `wasm32-wasip1`.
 
@@ -139,7 +145,11 @@ Run each command in its own shell call, with its output in a log file.
   `lean/lakefile.lean`, the rev in `lean/lake-manifest.json`, the tag in
   the root `Cargo.toml` and the block in `Cargo.lock`. A move of the pin
   changes the four places in one commit. The rev of the manifest is the
-  commit of the lock block.
+  commit of the lock block. That commit also changes the tag in the two
+  sentences of `README.md` that name it, and the tag and the commit in the
+  pin line of this file. At the new tag, the `lean/lean-toolchain` file of
+  peluang and the Mathlib rev of its `lean/lake-manifest.json` equal those
+  of this repo.
 - Lean sources hold no `sorry`, `admit` or `native_decide` term, no word
   `native`, no `axiom` command and, outside `lean/TendrelTest/Plant/`, no
   `sorryAx` term (`scripts/check_lean_source.py`).
