@@ -1,4 +1,4 @@
-//! `joint_state` and `brute_force_conditional` on graphs over `Exact`. `joint_state_on_exact` holds column 0 of the state of the chain against hand values, the state against `Kernel::state` on the object of three factors of 2 elements with those hand values, and the error on the chain with a zero factor. `brute_force_conditional_on_exact` holds three rows of hand values on the chain, the column for one variable as the evidence and the query, the uniform column at evidence of mass 0 on the chain with a zero row, each error of the function, and three calls with two errors each. The chain has three variables of cardinality 2, with the table `[1, 2, 3, 4]` on `[0, 1]` and the table `[1/2, 1/3, 1/5, 1/7]` on `[1, 2]`. The chain with a zero row has the table `[1, 2, 0, 0]` on `[0, 1]`, and the chain with a zero factor has the table `[0, 0, 0, 0]` there. The pair has the cardinalities `[2, 3]` and one factor on `[0, 1]`. Each variable identifier comes from T3, which has four variables.
+//! `joint_state` and `brute_force_conditional` on graphs over `Exact`. `joint_state_on_exact` holds, for the chain and for the pair, column 0 of the state against hand values and the state against `Kernel::state` with those hand values, on the object of three factors of 2 elements for the chain and on the tensor of `FinObj::new(2)` and `FinObj::new(3)` for the pair, and the error on the chain with a zero factor. `brute_force_conditional_on_exact` holds three rows of hand values on the chain, the column for one variable as the evidence and the query, the uniform column at evidence of mass 0 on the chain with a zero row, each error of the function, and three calls with two errors each. The chain has three variables of cardinality 2, with the table `[1, 2, 3, 4]` on `[0, 1]` and the table `[1/2, 1/3, 1/5, 1/7]` on `[1, 2]`. The chain with a zero row has the table `[1, 2, 0, 0]` on `[0, 1]`, and the chain with a zero factor has the table `[0, 0, 0, 0]` there. The pair has the cardinalities `[2, 3]` and one factor on `[0, 1]` with the table `[1/2, 1/3, 1/5, 2, 3, 5]`. Each variable identifier comes from T3, which has four variables.
 
 use peluang::finset::FinObj;
 use peluang::kernel::Kernel;
@@ -34,6 +34,17 @@ fn chain_with_factor_0(first: &[i64]) -> anyhow::Result<FactorGraph<Exact>> {
             (vec![0, 1], ints(first)),
             (vec![1, 2], vec![q(1, 2), q(1, 3), q(1, 5), q(1, 7)]),
         ],
+    )?)
+}
+
+/// The pair: two variables with the cardinalities `[2, 3]`, and one factor on `[0, 1]` with the table `[1/2, 1/3, 1/5, 2, 3, 5]`.
+fn pair() -> anyhow::Result<FactorGraph<Exact>> {
+    Ok(FactorGraph::new(
+        vec![2, 3],
+        vec![(
+            vec![0, 1],
+            vec![q(1, 2), q(1, 3), q(1, 5), q(2, 1), q(3, 1), q(5, 1)],
+        )],
     )?)
 }
 
@@ -116,18 +127,37 @@ fn joint_state_on_exact() -> anyhow::Result<()> {
     let two = FinObj::new(2);
     let object = two.tensor(&two)?.tensor(&two)?;
     let expected = Kernel::state(object, over_the_total.to_vec())?;
+    let pair = pair()?;
+    let of_the_pair = [
+        q(15, 331),
+        q(10, 331),
+        q(6, 331),
+        q(60, 331),
+        q(90, 331),
+        q(150, 331),
+    ];
+    let expected_of_the_pair = Kernel::state(
+        FinObj::new(2).tensor(&FinObj::new(3))?,
+        of_the_pair.to_vec(),
+    )?;
 
-    let observed = joint_state(&chain);
-    let column = observed.as_ref().map(|state| state.column(0));
-    assert!(
-        matches!(column, Ok(Some(values)) if values == over_the_total.as_slice()),
-        "chain, column 0 of joint_state: observed {column:?}, expected Ok(Some({}))",
-        show(&over_the_total)
-    );
-    assert!(
-        matches!(&observed, Ok(state) if *state == expected),
-        "chain, joint_state against Kernel::state on the hand values: observed {observed:?}, expected Ok({expected:?})"
-    );
+    let cases = [
+        ("chain", &chain, over_the_total.as_slice(), &expected),
+        ("pair", &pair, of_the_pair.as_slice(), &expected_of_the_pair),
+    ];
+    for (label, graph, hand, expected) in cases {
+        let observed = joint_state(graph);
+        let column = observed.as_ref().map(|state| state.column(0));
+        assert!(
+            matches!(column, Ok(Some(values)) if values == hand),
+            "{label}, column 0 of joint_state: observed {column:?}, expected Ok(Some({}))",
+            show(hand)
+        );
+        assert!(
+            matches!(&observed, Ok(state) if state == expected),
+            "{label}, joint_state against Kernel::state on the hand values: observed {observed:?}, expected Ok({expected:?})"
+        );
+    }
     check_error(
         "chain with a zero factor, joint_state",
         &joint_state(&with_a_zero_factor),
@@ -142,13 +172,7 @@ fn brute_force_conditional_on_exact() -> anyhow::Result<()> {
     let chain = chain_with_factor_0(&[1, 2, 3, 4])?;
     let with_a_zero_row = chain_with_factor_0(&[1, 2, 0, 0])?;
     let with_a_zero_factor = chain_with_factor_0(&[0, 0, 0, 0])?;
-    let pair = FactorGraph::new(
-        vec![2, 3],
-        vec![(
-            vec![0, 1],
-            vec![q(1, 2), q(1, 3), q(1, 5), q(2, 1), q(3, 1), q(5, 1)],
-        )],
-    )?;
+    let pair = pair()?;
     let ids = [id_of_t3(0)?, id_of_t3(1)?, id_of_t3(2)?];
     let (at_2, at_3) = (id_of_t3(2)?, id_of_t3(3)?);
 

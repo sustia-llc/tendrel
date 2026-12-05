@@ -640,21 +640,23 @@ fn round_after(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Round {
     round
 }
 
-/// The belief at each variable of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. The result has one entry for each variable, in the order of the variable positions. The belief at a variable is `product` of each message from a factor to it, in the order of the factor positions. For a message that is `Err` in round `n`, or that has no slot there, the belief is `Err` of a text that holds the name of the message, `n`, the round count of its `Cause` and the text of its `Cause`.
+/// The belief at each variable of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. The result has one entry for each variable, in the order of the variable positions. The belief at a variable is the result of the rule `tendrel_rules::belief` with the index `graph.incidence()`, on the message of round `n` from each factor with the variable in its scope, in the order of the factor positions. For a message that is `Err` in round `n`, or that has no slot there, the belief is `Err` of a text that holds the name of the message, `n`, the round count of its `Cause` and the text of its `Cause`, with no call of the rule. For a rule result `Err`, the belief is `Err` of a text that holds the position of the variable, `n` and the debug form of the `RulesError`.
 #[allow(
     dead_code,
     reason = "the test target `messages` calls no `rounds_from`"
 )]
 pub fn rounds_from(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Vec<Belief> {
     let round = round_after(graph, start, n);
-    (0..graph.cardinalities().len())
-        .map(|position| {
-            let into: Vec<(String, Result<&[Exact], String>)> = graph
+    let incidence = graph.incidence();
+    graph
+        .variables()
+        .map(|variable| {
+            let position = variable.index();
+            let incoming: Vec<&[Exact]> = graph
                 .scopes()
                 .filter_map(|(factor, scope)| {
                     scope.iter().position(|&w| w == position).map(|place| {
-                        let name = format!("f{}→v{position}", factor.index());
-                        let message = slot(
+                        slot(
                             &round.to_variable,
                             round.number,
                             "from the factor",
@@ -663,19 +665,18 @@ pub fn rounds_from(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Vec<B
                         )
                         .map_err(|cause| {
                             format!(
-                                "the message {name} has no entries after {n} rounds; the first failure is in round {}: {}",
-                                cause.round, cause.text
+                                "the message f{}→v{position} has no entries after {n} rounds; the first failure is in round {}: {}",
+                                factor.index(),
+                                cause.round,
+                                cause.text
                             )
-                        });
-                        (name, message)
+                        })
                     })
                 })
-                .collect();
-            let named: Vec<(&str, Result<&[Exact], String>)> = into
-                .iter()
-                .map(|(name, message)| (name.as_str(), message.clone()))
-                .collect();
-            product(graph, position, &named)
+                .collect::<Result<_, String>>()?;
+            tendrel_rules::belief(graph, &incidence, variable, &incoming).map_err(|error| {
+                format!("the belief at the variable {position} after {n} rounds is Err({error:?})")
+            })
         })
         .collect()
 }
