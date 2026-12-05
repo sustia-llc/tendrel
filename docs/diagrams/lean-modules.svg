@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1280 584" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="lean-modules-title lean-modules-desc" id="lean-modules-root">
+<svg viewBox="0 0 1280 976" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="lean-modules-title lean-modules-desc" id="lean-modules-root">
         <title id="lean-modules-title">The modules of the Lean library and their main declarations</title>
-        <desc id="lean-modules-desc">The five modules of the Tendrel library form one import chain: FactorGraph, SumProduct, Fixtures, Belief and Cycle. FactorGraph imports the big operators of Mathlib, Belief imports SimpleGraph.Acyclic and Cycle imports SimpleGraph.CycleGraph. Belief holds the theorem that the belief on a tree is the marginal, and Cycle holds a triangle where it is not.</desc>
+        <desc id="lean-modules-desc">The Tendrel library has seven modules. FactorGraph, SumProduct, Fixtures, Belief and Cycle form one import chain. Joint imports FactorGraph, and Conditional imports Belief and Joint. FactorGraph and Joint import the big operators of Mathlib, Belief imports SimpleGraph.Acyclic and Cycle imports SimpleGraph.CycleGraph. Joint imports FinStoch.Markov of Peluang, and Conditional imports FinStoch.Conditional of Peluang. Belief holds the theorem that the belief on a tree is the marginal, Cycle holds a triangle where it is not, and Conditional holds the theorem that the belief with evidence, over its sum, is the mass of FinStoch.cond.</desc>
         <defs>
           <marker id="lean-modules-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
         </defs>
@@ -11,8 +11,10 @@
         <!-- Zones -->
         <rect x="40" y="40" width="1200" height="156" rx="8" fill="#ececec" stroke="#2d3142" stroke-width="1" stroke-opacity="0.12"/>
         <text x="56" y="60" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">MATHLIB</text>
-        <rect x="40" y="236" width="1200" height="200" rx="8" fill="#ececec" stroke="#2d3142" stroke-width="1" stroke-opacity="0.12"/>
+        <rect x="40" y="236" width="1200" height="376" rx="8" fill="#ececec" stroke="#2d3142" stroke-width="1" stroke-opacity="0.12"/>
         <text x="56" y="256" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">TENDREL</text>
+        <rect x="40" y="652" width="1200" height="156" rx="8" fill="#ececec" stroke="#2d3142" stroke-width="1" stroke-opacity="0.12"/>
+        <text x="56" y="672" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">PELUANG</text>
 
         <!-- Connectors: A -> B means B imports A -->
         <line x1="160" y1="160" x2="160" y2="284" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
@@ -22,6 +24,12 @@
         <line x1="504" y1="344" x2="536" y2="344" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
         <line x1="744" y1="344" x2="776" y2="344" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
         <line x1="984" y1="344" x2="1016" y2="344" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
+        <line x1="160" y1="404" x2="160" y2="460" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
+        <line x1="880" y1="404" x2="880" y2="460" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
+        <line x1="264" y1="520" x2="776" y2="520" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
+        <line x1="160" y1="696" x2="160" y2="580" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
+        <line x1="880" y1="696" x2="880" y2="580" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
+        <path d="M 56 122 H 48 V 520 H 56" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
 
         <!-- Mathlib: big operators -->
         <rect x="56" y="84" width="208" height="76" rx="6" fill="#f5f5f5"/>
@@ -106,29 +114,70 @@
         <text x="1120" y="370" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">belief_iterate_triangle_zero_ne</text>
         <text x="1120" y="384" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">step_zero_triangle</text>
 
+        <!-- Joint -->
+        <rect x="56" y="460" width="208" height="120" rx="6" fill="#f5f5f5"/>
+        <rect x="56" y="460" width="208" height="120" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="64" y="466" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="84" y="475" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MODULE</text>
+        <rect x="216" y="466" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="236" y="475" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">7 THM</text>
+        <text x="160" y="504" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Joint</text>
+        <text x="160" y="526" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">total · jointObj · joint</text>
+        <text x="160" y="546" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">sum_marginal</text>
+        <text x="160" y="560" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">joint_chain_of_hom</text>
+
+        <!-- Conditional -->
+        <rect x="776" y="460" width="448" height="120" rx="6" fill="#f5f5f5"/>
+        <rect x="776" y="460" width="448" height="120" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="784" y="466" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="804" y="475" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MODULE</text>
+        <rect x="1176" y="466" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="1196" y="475" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">12 THM</text>
+        <text x="1000" y="504" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Conditional</text>
+        <text x="1000" y="526" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">clamp · pairState · pairHalf</text>
+        <text x="1000" y="546" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">belief_iterate_clamp_div_eq_cond_mass_of_isTree</text>
+        <text x="1000" y="560" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">marginal_clamp_div_ne_cond_mass_pairHalf</text>
+
+        <!-- Peluang: FinStoch.Markov -->
+        <rect x="56" y="696" width="208" height="76" rx="6" fill="#f5f5f5"/>
+        <rect x="56" y="696" width="208" height="76" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <rect x="64" y="702" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="84" y="711" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MODULE</text>
+        <text x="160" y="736" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">FinStoch.Markov</text>
+        <text x="160" y="752" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Peluang.Instances</text>
+
+        <!-- Peluang: FinStoch.Conditional -->
+        <rect x="776" y="696" width="208" height="76" rx="6" fill="#f5f5f5"/>
+        <rect x="776" y="696" width="208" height="76" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <rect x="784" y="702" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="804" y="711" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MODULE</text>
+        <text x="880" y="736" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">FinStoch.Conditional</text>
+        <text x="880" y="752" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Peluang.Instances</text>
+
         <!-- Caption -->
-        <text x="40" y="472" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Belief: on a tree, the belief after n rounds is the marginal, for n + 1 the count of the nodes or more.</text>
-        <text x="40" y="492" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Cycle: on triangleK, the belief at the variable 0 is not the marginal, after each count of rounds from the unit messages.</text>
+        <text x="40" y="844" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Belief: on a tree, the belief after n rounds is the marginal, for n + 1 the count of the nodes or more.</text>
+        <text x="40" y="864" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Cycle: on triangleK, the belief at the variable 0 is not the marginal, after each count of rounds from the unit messages.</text>
+        <text x="40" y="884" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Conditional: on a tree, with evidence of mass that is not 0, the belief after n rounds over its sum is the mass of FinStoch.cond, for n the count of the variables and the factors or more.</text>
 
         <!-- Legend strip -->
-        <line x1="40" y1="524" x2="1240" y2="524" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
-        <text x="40" y="540" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <line x1="40" y1="916" x2="1240" y2="916" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+        <text x="40" y="932" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
 
-        <rect x="40" y="552" width="24" height="12" rx="2" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
-        <text x="72" y="562" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Mathlib module</text>
+        <rect x="40" y="944" width="24" height="12" rx="2" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="72" y="954" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Module of Mathlib or Peluang</text>
 
-        <rect x="168" y="552" width="24" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="200" y="562" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Module of lean/Tendrel/</text>
+        <rect x="238" y="944" width="24" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="270" y="954" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Module of lean/Tendrel/</text>
 
-        <rect x="336" y="552" width="24" height="12" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
-        <text x="368" y="562" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Focal: the tree statement</text>
+        <rect x="406" y="944" width="24" height="12" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <text x="438" y="954" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Focal: the tree statement</text>
 
-        <line x1="508" y1="558" x2="536" y2="558" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
-        <text x="544" y="562" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">A → B: B imports A</text>
+        <line x1="578" y1="950" x2="606" y2="950" stroke="#4f5d75" stroke-width="1" marker-end="url(#lean-modules-arrow)"/>
+        <text x="614" y="954" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">A → B: B imports A</text>
 
-        <rect x="664" y="552" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
-        <text x="684" y="561" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">n THM</text>
-        <text x="712" y="562" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">n theorems in the module</text>
+        <rect x="734" y="944" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="754" y="953" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">n THM</text>
+        <text x="782" y="954" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">n theorems in the module</text>
 
-        <text x="872" y="562" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Imports of Mathlib.Tactic are not drawn</text>
+        <text x="942" y="954" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Imports of Mathlib.Tactic are not drawn</text>
       </svg>

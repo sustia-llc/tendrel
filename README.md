@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.4.0` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.4.1` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -49,11 +49,21 @@ The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
   the variable `0` is not the marginal, after each count of rounds from the
   unit messages (`belief_iterate_triangle_zero_ne`).
 
-At `v0.4.0`, the Lean library holds 64 theorems in five modules, and
-`THEOREM_MAP.md` has 18 rows. Each row pairs one theorem with a Rust test.
-Forty-six theorems have an opt-out line and no row. Twelve are scope facts of
-a Lean fixture, two are graph facts of a Lean fixture, and thirty-two are
-proof steps. The workspace has 188 tests.
+`THEOREM_MAP.md` has rows for the joint state of a factor graph over the
+nonnegative rationals, and for the normalised belief with evidence at one
+variable. On a tree, with evidence of mass that is not 0, and after a count
+of rounds that is not less than the count of the variables and the factors,
+the belief over its sum is the mass of peluang's `FinStoch.cond` on the state
+of the evidence variable and the query variable. At evidence of mass 0,
+`normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
+the uniform column.
+
+At `v0.4.1`, the Lean library holds 83 theorems in seven modules, and
+`THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
+Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
+of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
+a Lean fixture, and thirty-eight are proof steps. The workspace has 206
+tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -104,7 +114,9 @@ The Lean library has no theorem about a schedule of levels:
 `rg -i 'level|schedul' lean/Tendrel` prints nothing. The engine tests compare
 a run on three trees with hand values and with the brute-force marginal.
 They also compare each message of a run with the message after `n` rounds of
-the two rules. `THEOREM_MAP.md` has no row for a test of the engine:
+the two rules. One test runs the engine on a chain with evidence at one
+variable, and compares `normalize` of a belief with hand values.
+`THEOREM_MAP.md` has no row for a test of the engine:
 `rg 'crates/engine' THEOREM_MAP.md` prints nothing.
 
 ![The four crates and the steps of one engine run](docs/diagrams/engine-run.svg)
@@ -115,7 +127,11 @@ tendrel takes `sustia-llc/peluang` at the tag `v0.5.8`, for Lake and for
 Cargo. peluang states and proves almost-sure equality, the conditional
 `cond` of `FinStoch` and the uniqueness of a conditional up to almost-sure
 equality. Its `THEOREM_MAP.md` at that tag pairs each one with a Rust test.
-`THEOREM_MAP.md` of tendrel has no row for a theorem of peluang.
+`THEOREM_MAP.md` of tendrel has no row for a theorem of peluang. The Lean
+library imports two modules of `Peluang`:
+`Peluang.Instances.FinStoch.Markov` and
+`Peluang.Instances.FinStoch.Conditional`. `tendrel-core` and `tendrel-rules`
+take the Cargo dependency.
 
 ## Architecture
 
@@ -130,8 +146,16 @@ equality. Its `THEOREM_MAP.md` at that tag pairs each one with a Rust test.
   - `FactorGraph::inputs` and `FactorGraph::belief_inputs`, the messages that
     a message or a belief reads.
   - `Incidence`, an index of a graph from `FactorGraph::incidence`.
-- `crates/rules`: the package `tendrel-rules`, with `brute_force_marginal`,
-  the two rules `variable_to_factor` and `factor_to_variable`, and `belief`.
+- `crates/rules`: the package `tendrel-rules`.
+  - `brute_force_marginal` and `brute_force_joint`.
+  - The two rules `variable_to_factor` and `factor_to_variable`, and
+    `belief`.
+  - `normalize`: a list of values over its sum, with the error `ZeroSum` at
+    a sum of zero and at a value with no quotient by the sum.
+  - `joint_state`: the joint of a graph as a state of peluang.
+  - `brute_force_conditional`: a column of peluang's `conditional` for
+    evidence at one variable.
+  - The error types `RulesError` and `ReferenceError`.
 - `crates/engine`: the package `tendrel-engine`.
   - `Executor`: a rayon thread pool with a count of the submitted jobs.
   - `Scheduler`: a sealed trait, with the implementation `StaticScheduler`.
@@ -143,8 +167,9 @@ equality. Its `THEOREM_MAP.md` at that tag pairs each one with a Rust test.
   line `/// THEOREM_MAP: <id>`.
 - `lean/`: the Lake project, pinned by `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. `lean/Tendrel.lean` is
-  the library root, and `lean/Tendrel/` holds the modules `Belief`, `Cycle`,
-  `FactorGraph`, `Fixtures` and `SumProduct`.
+  the library root, and `lean/Tendrel/` holds the modules `Belief`,
+  `Conditional`, `Cycle`, `FactorGraph`, `Fixtures`, `Joint` and
+  `SumProduct`.
   `lean/TendrelLint.lean` is a build-time linter for the test library
   `lean/TendrelTest/`.
 - `THEOREM_MAP.md`: Lean theorem, Rust test, anchor.
@@ -240,7 +265,7 @@ theorem.
 
 ## Acknowledgments
 
-`tendrel-core` and the Lake project depend on
+`tendrel-core`, `tendrel-rules` and the Lake project depend on
 [`sustia-llc/peluang`](https://github.com/sustia-llc/peluang) (MIT) at the
 tag `v0.5.8`. The Lake project files, the trait shape of `Semiring`, the
 signature of `div_checked` and the type `Executor` are adapted from it. The

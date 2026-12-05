@@ -14,7 +14,7 @@ const TO_FACTOR: [[&str; 2]; 3] = [["v0→f0", "v1→f0"], ["v1→f1", "v2→f1"
 /// The end of the label of a row for the round count `n`: a note for `n == 0`, and the empty text for each other count.
 fn start_note(n: usize) -> &'static str {
     if n == 0 {
-        ", the product of the start messages with no rule call"
+        ", the product of the start messages with no call of a message rule"
     } else {
         ""
     }
@@ -190,7 +190,7 @@ fn triangle_j_from_a_start_of_ones() -> anyhow::Result<()> {
     let one = q(1, 1);
     let mut report = Report::default();
     report.belief(
-        "J, start 1, variable 0, belief after 0 rounds, the product of the start messages with no rule call",
+        "J, start 1, variable 0, belief after 0 rounds, the product of the start messages with no call of a message rule",
         rounds_from(&j, &one, 0).first(),
         &ints(&[1, 1]),
     );

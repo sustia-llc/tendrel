@@ -12,8 +12,10 @@ import TendrelLint
 
 One `example` for each instance of the `Tendrel` library: the `Fintype` and `DecidableEq`
 instances on the domains of `FactorGraph.eliminate`, of `FactorGraph.eliminateWith`, of
-`FactorGraph.erase`, of `pair`, of `chain`, of `apart` and of `triangle`. Each one is found by
-instance search.
+`FactorGraph.erase`, of `FactorGraph.clamp`, of `pair`, of `chain`, of `apart` and of `triangle`.
+Each one is found by instance search. Two more examples are on `pairHalf.clamp false true`: one
+where instance search fails, and one where it succeeds with
+`backward.isDefEq.respectTransparency.types` set to `false`.
 -/
 
 public section
@@ -64,6 +66,25 @@ example {V : Type u} {F : Type v} {R : Type w} (G : FactorGraph V F R)
 
 example {V : Type u} {F : Type v} {R : Type w} (G : FactorGraph V F R)
     [∀ t, DecidableEq (G.dom t)] (g : F) : ∀ t, DecidableEq ((G.erase g).dom t) :=
+  inferInstance
+
+example {V : Type u} {F : Type v} {R : Type w} (G : FactorGraph V F R) [Zero R] [One R]
+    [∀ t, DecidableEq (G.dom t)] [∀ t, Fintype (G.dom t)] (e : V) (y : G.dom e) :
+    ∀ t, Fintype ((G.clamp e y).dom t) :=
+  inferInstance
+
+example {V : Type u} {F : Type v} {R : Type w} (G : FactorGraph V F R) [Zero R] [One R]
+    [∀ t, DecidableEq (G.dom t)] (e : V) (y : G.dom e) :
+    ∀ t, DecidableEq ((G.clamp e y).dom t) :=
+  inferInstance
+
+example : True := by
+  fail_if_success
+    have : ∀ t, Fintype ((pairHalf.clamp false true).dom t) := inferInstance
+  trivial
+
+set_option backward.isDefEq.respectTransparency.types false in
+example : ∀ t, Fintype ((pairHalf.clamp false true).dom t) :=
   inferInstance
 
 example {R : Type w} {α β : Type x} (φ : α → R) (ψ : β → R) [Fintype α] [Fintype β] :

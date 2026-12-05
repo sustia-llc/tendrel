@@ -1,4 +1,4 @@
-//! `ProbCarrier::div_checked` on `Exact` values, the rows of two states on `X ⊗ Y` over their sums beside the columns of peluang's `conditional`, and peluang's `as_equal` on two kernels from `X` to `Y` that differ in column 1. `X` is `FinObj::new(2)` and `Y` is `FinObj::new(3)`. The weight of a state for `(i, j)` is at index `i * 3 + j`.
+//! `ProbCarrier::div_checked` on `Exact` values, the rows of two states on `X ⊗ Y` over their sums beside the columns of peluang's `conditional`, and peluang's `as_equal` on two kernels from `X` to `Y` that differ in column 1. `Y` is `FinObj::new(3)`. `X` is `FinObj::new(3)` in `zero_mass_row`, and `FinObj::new(2)` in each other test. The weight of a state for `(i, j)` is at index `i * 3 + j`.
 
 use peluang::almost_sure::as_equal;
 use peluang::conditional::conditional;
@@ -97,8 +97,18 @@ fn normalized_row_is_the_conditional_column() -> Result<(), Error> {
 
 #[test]
 fn zero_mass_row() -> Result<(), Error> {
-    let (x, y) = (FinObj::new(2), FinObj::new(3));
-    let weights = vec![q(1, 6), q(1, 3), q(1, 2), q(0, 1), q(0, 1), q(0, 1)];
+    let (x, y) = (FinObj::new(3), FinObj::new(3));
+    let weights = vec![
+        q(1, 12),
+        q(1, 6),
+        q(1, 4),
+        q(1, 4),
+        q(1, 8),
+        q(1, 8),
+        q(0, 1),
+        q(0, 1),
+        q(0, 1),
+    ];
     let state = Kernel::state(x.tensor(&y)?, weights.clone())?;
     let cond = conditional(&state, &x, &y)?;
 
@@ -115,11 +125,21 @@ fn zero_mass_row() -> Result<(), Error> {
     check(
         "row 1 over its sum",
         &row_over_its_sum(&weights, 1),
-        &vec![None, None, None],
+        &vec![Some(q(1, 2)), Some(q(1, 4)), Some(q(1, 4))],
     );
     check(
         "column 1 of the conditional",
         &cond.column(1),
+        &Some([q(1, 2), q(1, 4), q(1, 4)].as_slice()),
+    );
+    check(
+        "row 2 over its sum",
+        &row_over_its_sum(&weights, 2),
+        &vec![None, None, None],
+    );
+    check(
+        "column 2 of the conditional",
+        &cond.column(2),
         &Some([q(1, 3), q(1, 3), q(1, 3)].as_slice()),
     );
     Ok(())

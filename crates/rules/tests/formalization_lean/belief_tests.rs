@@ -145,7 +145,7 @@ fn belief_on_apart_with_weights() -> anyhow::Result<()> {
         &ints(&[1, 1]),
     );
     report.belief(
-        "apart with weights, start 1, variable 0, belief after 0 rounds, the product of the start messages with no rule call",
+        "apart with weights, start 1, variable 0, belief after 0 rounds, the product of the start messages with no call of a message rule",
         rounds_from(&g, &q(1, 1), 0).first(),
         &ints(&[1, 1]),
     );

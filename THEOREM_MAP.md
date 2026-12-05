@@ -20,3 +20,15 @@
 | Tendrel.belief_iterate_triangle_zero_ne | crates/rules/tests/formalization_lean/cycle_tests.rs::beliefs_after_rounds_on_the_triangle | Kschischang, Frey, Loeliger 2001, section V |
 | Tendrel.step_zero_triangle | crates/rules/tests/formalization_lean/cycle_tests.rs::triangle_from_a_start_of_zeros | no paper anchor |
 | Tendrel.not_isAcyclic_incidence_triangle | crates/rules/tests/formalization_lean/cycle_tests.rs::triangle_is_not_a_tree | no paper anchor |
+| Tendrel.FactorGraph.sum_marginal | crates/rules/tests/formalization_lean/joint_tests.rs::sum_of_each_marginal_is_the_total | no paper anchor |
+| Tendrel.FactorGraph.joint_mass | crates/rules/tests/formalization_lean/joint_tests.rs::joint_of_the_chain | no paper anchor |
+| Tendrel.total_chain_of_hom | crates/rules/tests/formalization_lean/joint_tests.rs::total_of_the_kernel_chain_is_one | Kschischang, Frey, Loeliger 2001, section III-B, Example 6 |
+| Tendrel.joint_chain_of_hom | crates/rules/tests/formalization_lean/joint_tests.rs::joint_of_the_kernel_chain | Kschischang, Frey, Loeliger 2001, section III-B, Example 6 |
+| Tendrel.total_chain_one_ne_one | crates/rules/tests/formalization_lean/joint_tests.rs::total_of_the_chain_of_ones | no paper anchor |
+| Tendrel.total_chain_zero_eq_zero | crates/rules/tests/formalization_lean/joint_tests.rs::joint_of_a_total_of_zero | no paper anchor |
+| Tendrel.FactorGraph.marginal_clamp | crates/rules/tests/formalization_lean/conditional_tests.rs::marginal_with_evidence_is_a_sum_of_the_joint | no paper anchor |
+| Tendrel.FactorGraph.isTree_incidence_clamp | crates/rules/tests/formalization_lean/conditional_tests.rs::evidence_on_a_tree_gives_a_tree | no paper anchor |
+| Tendrel.FactorGraph.marginal_clamp_div_eq_cond_mass | crates/rules/tests/formalization_lean/conditional_tests.rs::normalized_marginal_with_evidence_is_the_conditional_column | Kschischang, Frey, Loeliger 2001, section III-B, Example 5 |
+| Tendrel.FactorGraph.belief_iterate_clamp_div_eq_cond_mass | crates/rules/tests/formalization_lean/conditional_tests.rs::normalized_belief_is_the_conditional_column | Kschischang, Frey, Loeliger 2001, section III-B, Example 5 |
+| Tendrel.FactorGraph.belief_iterate_clamp_div_eq_cond_mass_of_isTree | crates/rules/tests/formalization_lean/conditional_tests.rs::normalized_belief_on_a_tree_is_the_conditional_column | Kschischang, Frey, Loeliger 2001, section III-B, Example 5 |
+| Tendrel.marginal_clamp_div_ne_cond_mass_pairHalf | crates/rules/tests/formalization_lean/conditional_tests.rs::evidence_of_zero_mass | no paper anchor |

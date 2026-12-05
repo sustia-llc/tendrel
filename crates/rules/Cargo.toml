@@ -10,6 +10,7 @@ rust-version.workspace = true
 doctest = false
 
 [dependencies]
+peluang.workspace = true
 tendrel-core.workspace = true
 tendrel-graph.workspace = true
 thiserror.workspace = true

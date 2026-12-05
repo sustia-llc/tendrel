@@ -1,12 +1,17 @@
-//! The brute-force marginal of a variable of a factor graph, two synchronous sum-product rules, which are the message from a variable to a factor and the message from a factor to a variable, and the belief of a variable. Each one is over a semiring. The rule of a message from a variable and the belief take the index `Incidence` of the graph.
+//! The brute-force marginal of a variable of a factor graph, the brute-force joint of a factor graph, two synchronous sum-product rules, which are the message from a variable to a factor and the message from a factor to a variable, and the belief of a variable. Each one is over a semiring. The rule of a message from a variable and the belief take the index `Incidence` of the graph. Also `normalize`, which divides a list of values by its sum, over a semiring with a division. Also two functions over a carrier that is a semiring with a division and a `Prob` of peluang: `joint_state`, the joint of a factor graph as a state of peluang, and `brute_force_conditional`, a column of the conditional of peluang on the state of two variables.
 
+use std::cmp::Ordering;
 use std::collections::TryReserveError;
 
-use tendrel_core::Semiring;
+use peluang::conditional::{conditional, conditional_snd};
+use peluang::finset::FinObj;
+use peluang::kernel::Kernel;
+use peluang::markov::Compose;
+use tendrel_core::{ProbCarrier, Semiring};
 use tendrel_graph::{FactorGraph, FactorId, Incidence, VarId};
 use thiserror::Error;
 
-/// The reason for which `brute_force_marginal`, `variable_to_factor`, `factor_to_variable` or `belief` rejects its input.
+/// The reason for which `brute_force_marginal`, `brute_force_joint`, `variable_to_factor`, `factor_to_variable`, `belief` or `normalize` rejects its input.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RulesError {
     /// The graph has no variable at the position `variable`.
@@ -37,6 +42,23 @@ pub enum RulesError {
         cardinality: usize,
         source: TryReserveError,
     },
+    /// The sum of the values of `normalize` is the zero of the carrier, or the division of a value by that sum has no result.
+    #[error("the sum of the values is zero, or a value has no quotient by the sum")]
+    ZeroSum,
+}
+
+/// The reason for which `joint_state` or `brute_force_conditional` rejects its input.
+#[derive(Debug, Error)]
+pub enum ReferenceError {
+    /// A check of this crate failed with the error `0`.
+    #[error(transparent)]
+    Rules(#[from] RulesError),
+    /// A call of peluang returned the error `0`.
+    #[error(transparent)]
+    Peluang(#[from] peluang::error::Error),
+    /// The variable at the position `variable` has no value `value`: `value` is not below its cardinality.
+    #[error("the variable {variable} has no value {value}")]
+    UnknownValue { variable: usize, value: usize },
 }
 
 /// The marginal of `variable` in `graph`, not normalised, with one entry for each value of `variable`. Entry `x` is the sum, over each assignment of all variables of the graph that gives `variable` the value `x`, of the product of the entries of all factors at that assignment. The assignment count is 0 when a variable of the graph has the cardinality 0, and the product of all cardinalities in other cases. The checks run in the order `UnknownVariable`, `AssignmentCountOverflow`, `Allocation`.
@@ -84,6 +106,111 @@ pub fn brute_force_marginal<R: Semiring>(
         marginal[x] = marginal[x].add(&term);
     }
     Ok(marginal)
+}
+
+/// The joint of `graph`, not normalised, with one entry for each assignment of all variables of the graph. Entry `i` is the product of the entries of all factors at assignment `i`, which is `R::one()` for a graph with no factor. Assignment `i` holds the digits of `i` in the cardinalities of the graph, where the last variable changes fastest, which is the order of `brute_force_marginal`. The assignment count is 0 when a variable of the graph has the cardinality 0, and the product of all cardinalities in other cases, which is 1 for a graph with no variable. The checks run in the order `AssignmentCountOverflow`, `Allocation`.
+pub fn brute_force_joint<R: Semiring>(graph: &FactorGraph<R>) -> Result<Vec<R>, RulesError> {
+    let cardinalities = graph.cardinalities();
+    let assignment_count = if cardinalities.contains(&0) {
+        0
+    } else {
+        cardinalities
+            .iter()
+            .try_fold(1usize, |count, &c| count.checked_mul(c))
+            .ok_or(RulesError::AssignmentCountOverflow)?
+    };
+    let mut joint = Vec::new();
+    joint
+        .try_reserve_exact(assignment_count)
+        .map_err(|source| RulesError::Allocation {
+            cardinality: assignment_count,
+            source,
+        })?;
+    let mut assignment = vec![0usize; cardinalities.len()];
+    for index in 0..assignment_count {
+        let mut rest = index;
+        for (value, &c) in assignment.iter_mut().zip(cardinalities).rev() {
+            *value = rest % c;
+            rest /= c;
+        }
+        let mut term = R::one();
+        for factor in graph.factors() {
+            let entry = graph.entry(factor, &assignment).expect(
+                "invariant: the assignment holds one value below its cardinality for each \
+                 variable of the graph, and the factor identifier comes from the same graph",
+            );
+            term = term.mul(entry);
+        }
+        joint.push(term);
+    }
+    Ok(joint)
+}
+
+/// The values of `values` over their sum, with one entry for each entry of `values`. The sum starts at `P::zero()` and takes each entry of `values` in order with `Semiring::add`. Entry `i` is `div_checked` of entry `i` of `values` by the sum. The result is `Err(ZeroSum)` when the sum is `P::zero()`, which holds for an empty `values`, and when `div_checked` returns `None` for an entry. The checks run in the order `ZeroSum` for the sum, `Allocation`, `ZeroSum` at the first entry with no quotient.
+pub fn normalize<P: ProbCarrier>(values: &[P]) -> Result<Vec<P>, RulesError> {
+    let sum = values
+        .iter()
+        .fold(P::zero(), |total, value| total.add(value));
+    if sum == P::zero() {
+        return Err(RulesError::ZeroSum);
+    }
+    let mut out = Vec::new();
+    out.try_reserve_exact(values.len())
+        .map_err(|source| RulesError::Allocation {
+            cardinality: values.len(),
+            source,
+        })?;
+    for value in values {
+        out.push(value.div_checked(&sum).ok_or(RulesError::ZeroSum)?);
+    }
+    Ok(out)
+}
+
+/// The joint of `graph` as a state of peluang: `Kernel::state` on the tensor of `FinObj::new(c)` for each cardinality `c` of `graph`, in the order of the variable positions, with `normalize` of `brute_force_joint` of `graph` as its weights. The checks run in the order of `brute_force_joint`, of `normalize`, of `FinObj::tensor` for each variable, and of `Kernel::state`. An error of the first two is `Rules`, and an error of the last two is `Peluang`.
+pub fn joint_state<P: ProbCarrier + peluang::prob::Prob>(
+    graph: &FactorGraph<P>,
+) -> Result<Kernel<P>, ReferenceError> {
+    let weights = normalize(&brute_force_joint(graph)?)?;
+    let mut object = FinObj::unit();
+    for &cardinality in graph.cardinalities() {
+        object = object.tensor(&FinObj::new(cardinality))?;
+    }
+    Ok(Kernel::state(object, weights)?)
+}
+
+/// Column `value` of the conditional of peluang on the pair state of `evidence` and `variable` in `graph`, with one entry for each value of `variable`, where the state is `joint_state(graph)`. With the position of `evidence` below the position of `variable`, the pair state is `Kernel::marginal` of the state at the two positions, and the conditional is `conditional`. With the position of `evidence` above, the pair state is `Kernel::marginal` at the two positions in increasing order, and the conditional is `conditional_snd`. With one position for both, the pair state is `Kernel::marginal` at that position followed by `Kernel::copy`, and the conditional is `conditional`. When the mass of the pair state at `value` of `evidence` is the zero of the carrier, each entry is the uniform weight of peluang, which is 1 over the cardinality of `variable`. The checks run in the order `Rules(UnknownVariable)` for `evidence`, `Rules(UnknownVariable)` for `variable`, `UnknownValue` when `value` is not below the cardinality of `evidence`, the checks of `joint_state`, and those of the calls of peluang, which give `Peluang`.
+pub fn brute_force_conditional<P: ProbCarrier + peluang::prob::Prob>(
+    graph: &FactorGraph<P>,
+    evidence: VarId,
+    value: usize,
+    variable: VarId,
+) -> Result<Vec<P>, ReferenceError> {
+    let cardinalities = graph.cardinalities();
+    let (e, v) = (evidence.index(), variable.index());
+    let of_evidence = *cardinalities
+        .get(e)
+        .ok_or(RulesError::UnknownVariable { variable: e })?;
+    let of_variable = *cardinalities
+        .get(v)
+        .ok_or(RulesError::UnknownVariable { variable: v })?;
+    if value >= of_evidence {
+        return Err(ReferenceError::UnknownValue { variable: e, value });
+    }
+    let state = joint_state(graph)?;
+    let (x, y) = (FinObj::new(of_evidence), FinObj::new(of_variable));
+    let cond = match e.cmp(&v) {
+        Ordering::Less => conditional(&state.marginal(&[e, v])?, &x, &y)?,
+        Ordering::Greater => conditional_snd(&state.marginal(&[v, e])?, &y, &x)?,
+        Ordering::Equal => {
+            let pair = state.marginal(&[e])?.compose(&Kernel::copy(&x)?)?;
+            conditional(&pair, &x, &y)?
+        }
+    };
+    let column = cond.column(value).expect(
+        "invariant: the conditional has one column for each value of `evidence`, and `value` \
+         is below the cardinality of `evidence`",
+    );
+    Ok(column.to_vec())
 }
 
 /// The message from `variable` to `factor` in `graph`, with one entry for each value of `variable`, where `incidence` is the value of `graph.incidence()`. Entry `x` is the product of entry `x` of each message of `incoming`, and `R::one()` when `incoming` is empty. `incoming` holds one message for each factor other than `factor` with `variable` in its scope, in the order of the factor positions. The checks run in the order `UnknownVariable`, `UnknownFactor`, `NotInScope`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation`. The count that `InputCount` expects is the count of the factors other than `factor` in `incidence.factors_of(variable)`, and 0 when that is `None`.
