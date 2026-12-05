@@ -30,7 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   assignment of a graph.
 - `tendrel-rules`: `normalize`, the values of a list over their sum, over a
   `ProbCarrier`. It returns `ZeroSum` when the sum is the zero of the
-  carrier.
+  carrier, and when a value has no quotient by the sum.
 - `tendrel-rules`: `joint_state`, the joint of a graph as a state of
   peluang, and `brute_force_conditional`, a column of peluang's conditional
   for evidence at one variable. Both take a carrier with the bounds
@@ -56,6 +56,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the enum needs one more arm.
 - `crates/core/tests/prob_carrier.rs`: `zero_mass_row` runs on a state on a
   3 by 3 product, with the row masses 1/2, 1/2 and 0.
+- `crates/rules/tests/common/mod.rs`: the helper `rounds_from` builds each
+  belief with a call of `tendrel_rules::belief`, in place of a product in
+  the test file.
 - The docstring of `Exact` states the input of the methods of `Semiring`
   and `ProbCarrier`: a value whose denominator is not 0.
 - `README.md`: the results on the joint state and on the normalised belief

@@ -151,7 +151,7 @@ take the Cargo dependency.
   - The two rules `variable_to_factor` and `factor_to_variable`, and
     `belief`.
   - `normalize`: a list of values over its sum, with the error `ZeroSum` at
-    a sum of zero.
+    a sum of zero and at a value with no quotient by the sum.
   - `joint_state`: the joint of a graph as a state of peluang.
   - `brute_force_conditional`: a column of peluang's `conditional` for
     evidence at one variable.
