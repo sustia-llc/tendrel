@@ -31,7 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `crates/engine/tests/underflow.rs`: two tests, on the `f64` run of two
   chains whose beliefs are subnormal or zero.
 - `crates/engine/tests/run_normalized.rs`: five tests. They run
-  `run_normalized` on `Exact`, at a sum of zero, on four long chains over
+  `run_normalized` on `Exact`, at a sum of zero, on five long chains over
   `f64` and on three `f64` lifts. One runs `Engine::spawn_run_normalized`.
 - `crates/engine/tests/fast/mod.rs`: the helpers of these three test
   targets.
@@ -52,6 +52,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The docstrings of `EngineError` and of its variants `Schedule` and `Rule`
   name `run_normalized`. The docstring of `Engine` names
   `spawn_run_normalized`.
+- The docstring of `Outcome::beliefs` states the belief of an outcome of
+  `run_normalized`: `normalize` of the value of `belief`.
+- The docstring of the trait `Semiring` names its two operations and their
+  identities. The docstrings of `Exact` and `Tropical` say that each is a
+  commutative semiring.
 - The workspace has 222 tests.
 - The 22 files that `scripts/lean-bridge.sha256` lists have the bytes of
   the plugin `lean-bridge` 0.6.0. Eleven files `scripts/*.py` and the list

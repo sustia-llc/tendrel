@@ -169,7 +169,7 @@ pub struct Outcome<R> {
 }
 
 impl<R> Outcome<R> {
-    /// One belief for each variable of the graph, in the order of the variable positions. The belief of a variable is the value of `belief` on the stored messages that `FactorGraph::belief_inputs` names for it: entry `x` is the product of entry `x` of each of them.
+    /// One belief for each variable of the graph, in the order of the variable positions. In an outcome of `run` or of `run_schedule`, the belief of a variable is the value of `belief` on the stored messages that `FactorGraph::belief_inputs` names for it: entry `x` is the product of entry `x` of each of them. In an outcome of `run_normalized`, it is `normalize` of that value.
     pub fn beliefs(&self) -> &[Vec<R>] {
         &self.beliefs
     }
@@ -199,7 +199,7 @@ where
     run_with(executor, graph, scheduler, token, Ok).await
 }
 
-/// One run of `graph` with the schedule of `scheduler`, on the pool of `executor`, where each job returns `normalize` of the result of its rule. It does the steps of `run`, with one change in the job of a message and in the job of a belief: after an `Ok` of `variable_to_factor`, of `factor_to_variable` or of `belief`, the job calls `normalize` on the entries, and the result of `normalize` is the result of the job. The store holds the normalised entries of each message, and each belief of the outcome is normalised. An `Err` of `normalize` returns as `Rule` with that job, as an `Err` of a rule does. `normalize` returns `ZeroSum` when the sum of the entries of a message or of a belief is `P::zero()`, and when `div_checked` returns `None` for an entry.
+/// One run of `graph` with the schedule of `scheduler`, on the pool of `executor`, where each job returns `normalize` of the result of its rule. It does the steps of `run`, with one change in the job of a message and in the job of a belief: after an `Ok` of `variable_to_factor`, of `factor_to_variable` or of `belief`, the job calls `normalize` on the entries, and the result of `normalize` is the result of the job. The store holds the result of `normalize` for each message, and each belief of the outcome is a result of `normalize`. An `Err` of `normalize` returns as `Rule` with that job, as an `Err` of a rule does. `normalize` returns `ZeroSum` when the sum of the entries of a message or of a belief is `P::zero()`, and when `div_checked` returns `None` for an entry.
 pub async fn run_normalized<P, S>(
     executor: Arc<Executor>,
     graph: Arc<FactorGraph<P>>,

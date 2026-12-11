@@ -1,4 +1,4 @@
-//! `run_normalized` with the static scheduler, on a current-thread runtime with a new pool of 4 threads for each run. On the chain, the star and T3 over `Exact`: each belief against `normalize` of the belief of `run`. On `zero_pair` over `Exact`: the beliefs of `run`, and the error of `run_normalized`. On `dyadic_chain(1076)` and on `skewed_chain(n)` for `n` of 537, 538 and 4096 over `f64`: the bits of each belief against its hand value. On the lifts of the chain, the star and T3 to `f64`: each belief entry against `normalize` of the belief of `run` over `Exact`, within `2 * E + c + 1` rounded operations, with `E` of `error_exponents(graph, 1)` and `c` the cardinality of the variable. Through `Engine::spawn_run_normalized` on the chain over `Exact`: each belief against its hand value, and a second run that is spawned before a shutdown.
+//! `run_normalized` with the static scheduler, on a current-thread runtime with a new pool of 4 threads for each run. On the chain, the star and T3 over `Exact`: each belief against `normalize` of the belief of `run`. On `zero_pair` over `Exact`: the beliefs of `run`, and the error of `run_normalized`. On `dyadic_chain(1076)` and on `skewed_chain(n)` for `n` of 536, 537, 538 and 4096 over `f64`: the bits of each belief against its hand value. On the lifts of the chain, the star and T3 to `f64`: each belief entry against `normalize` of the belief of `run` over `Exact`, within `2 * E + c + 1` rounded operations, with `E` of `error_exponents(graph, 1)` and `c` the cardinality of the variable. Through `Engine::spawn_run_normalized` on the chain over `Exact`: each belief against its hand value, and a second run that is spawned before a shutdown.
 
 mod common;
 mod fast;
@@ -190,8 +190,9 @@ fn each_belief(
 
 #[tokio::test(flavor = "current_thread")]
 async fn normalized_run_keeps_long_chains() -> anyhow::Result<()> {
-    let rows: [(&str, Model, usize, [f64; 2]); 4] = [
+    let rows: [(&str, Model, usize, [f64; 2]); 5] = [
         ("dyadic_chain(1076)", dyadic_chain(1076), 1076, [0.5, 0.5]),
+        ("skewed_chain(536)", skewed_chain(536), 536, [0.25, 0.75]),
         ("skewed_chain(537)", skewed_chain(537), 537, [0.25, 0.75]),
         ("skewed_chain(538)", skewed_chain(538), 538, [0.25, 0.75]),
         ("skewed_chain(4096)", skewed_chain(4096), 4096, [0.25, 0.75]),

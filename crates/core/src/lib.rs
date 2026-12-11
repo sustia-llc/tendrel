@@ -2,7 +2,7 @@
 
 use num_traits::{One, Zero};
 
-/// A commutative semiring.
+/// The two operations `add` and `mul` of a carrier, with their identities `zero()` and `one()`.
 pub trait Semiring: Clone + PartialEq + core::fmt::Debug + Send + Sync {
     /// The additive identity.
     fn zero() -> Self;
@@ -14,7 +14,7 @@ pub trait Semiring: Clone + PartialEq + core::fmt::Debug + Send + Sync {
     fn mul(&self, other: &Self) -> Self;
 }
 
-/// The exact carrier: a rational number, positive, zero or negative. The methods of `Semiring` and `ProbCarrier` on `Exact` take a value whose denominator is not 0.
+/// The exact carrier: a rational number, positive, zero or negative. The methods of `Semiring` and `ProbCarrier` on `Exact` take a value whose denominator is not 0. With them, `Exact` is a commutative semiring.
 pub type Exact = num_rational::Ratio<num_bigint::BigInt>;
 
 impl Semiring for Exact {
@@ -77,7 +77,7 @@ impl ProbCarrier for f64 {
     }
 }
 
-/// The min-plus carrier over `Exact`: a finite rational value, or `Infinity`, which is greater than each finite value. `zero()` is `Infinity` and `one()` is `Finite(0)`. `add` is the lesser of its two values. `mul` is the sum of two finite values, and `Infinity` when one of its two values is `Infinity`.
+/// The min-plus carrier over `Exact`: a finite rational value, or `Infinity`, which is greater than each finite value. `zero()` is `Infinity` and `one()` is `Finite(0)`. `add` is the lesser of its two values. `mul` is the sum of two finite values, and `Infinity` when one of its two values is `Infinity`. With them, `Tropical` is a commutative semiring.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tropical {
     /// A finite value.
