@@ -1,4 +1,4 @@
-//! The async engine of the inference engine: an executor on a rayon thread pool, the trait `Scheduler` with the static scheduler, the run of a factor graph by a schedule with the index `Incidence` of the graph from a job of the pool, and an engine that spawns runs on a tokio runtime and shuts them down.
+//! The async engine of the inference engine: an executor on a rayon thread pool, the trait `Scheduler` with the static scheduler, the run of a factor graph by a schedule with the index `Incidence` of the graph from a job of the pool, the run `run_normalized`, where each job returns `normalize` of the result of its rule, and an engine that spawns runs on a tokio runtime and shuts them down.
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -7,11 +7,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tendrel_core::Semiring;
+use tendrel_core::{ProbCarrier, Semiring};
 use tendrel_graph::{
     FactorGraph, FactorId, Incidence, MessageId, Schedule, ScheduleError, VarId, levels,
 };
-use tendrel_rules::{RulesError, belief, factor_to_variable, variable_to_factor};
+use tendrel_rules::{RulesError, belief, factor_to_variable, normalize, variable_to_factor};
 use thiserror::Error;
 use tokio::task::JoinHandle;
 use tokio_rayon::{AsyncThreadPool, rayon};
@@ -98,10 +98,10 @@ impl fmt::Display for Job {
     }
 }
 
-/// The reason for which `run` or `run_schedule` returns no outcome.
+/// The reason for which `run`, `run_normalized` or `run_schedule` returns no outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum EngineError {
-    /// The scheduler of `run` returned this error, or `is_tree()` of the index of the graph of `run_schedule` is `false`.
+    /// The scheduler of `run` or of `run_normalized` returned this error, or `is_tree()` of the index of the graph of `run_schedule` is `false`.
     #[error("the run has no schedule for the graph")]
     Schedule(#[from] ScheduleError),
     /// `Incidence::inputs` of the index of the graph returns `None` for `message`, a message of the schedule.
@@ -119,7 +119,7 @@ pub enum EngineError {
     /// A check of the run found the token cancelled, or a job of a level or of the beliefs found the token cancelled at its start, where no job of that level or of the beliefs panicked or returned an error.
     #[error("the run was cancelled")]
     Cancelled,
-    /// The rule of `job` returned `source`. `job` is the first job in list order with an error, among the jobs of its level or of the beliefs, and no job among them panicked.
+    /// The rule of `job` returned `source`, or `normalize` returned it in that job of `run_normalized`. `job` is the first job in list order with an error, among the jobs of its level or of the beliefs, and no job among them panicked.
     #[error("a rule returned an error in the job of {job}")]
     Rule {
         job: Job,
@@ -196,6 +196,41 @@ where
     R: Semiring + 'static,
     S: Scheduler + Send + 'static,
 {
+    run_with(executor, graph, scheduler, token, Ok).await
+}
+
+/// One run of `graph` with the schedule of `scheduler`, on the pool of `executor`, where each job returns `normalize` of the result of its rule. It does the steps of `run`, with one change in the job of a message and in the job of a belief: after an `Ok` of `variable_to_factor`, of `factor_to_variable` or of `belief`, the job calls `normalize` on the entries, and the result of `normalize` is the result of the job. The store holds the normalised entries of each message, and each belief of the outcome is normalised. An `Err` of `normalize` returns as `Rule` with that job, as an `Err` of a rule does. `normalize` returns `ZeroSum` when the sum of the entries of a message or of a belief is `P::zero()`, and when `div_checked` returns `None` for an entry.
+pub async fn run_normalized<P, S>(
+    executor: Arc<Executor>,
+    graph: Arc<FactorGraph<P>>,
+    scheduler: S,
+    token: CancellationToken,
+) -> Result<Outcome<P>, EngineError>
+where
+    P: ProbCarrier + 'static,
+    S: Scheduler + Send + 'static,
+{
+    run_with(executor, graph, scheduler, token, |entries| {
+        normalize(&entries)
+    })
+    .await
+}
+
+/// What a job does with the `Ok` entries of its rule: the result is the result of the job.
+type Finish<R> = fn(Vec<R>) -> Result<Vec<R>, RulesError>;
+
+/// The steps of `run`, where each job of a message and of a belief returns `finish` of the `Ok` entries of its rule.
+async fn run_with<R, S>(
+    executor: Arc<Executor>,
+    graph: Arc<FactorGraph<R>>,
+    scheduler: S,
+    token: CancellationToken,
+    finish: Finish<R>,
+) -> Result<Outcome<R>, EngineError>
+where
+    R: Semiring + 'static,
+    S: Scheduler + Send + 'static,
+{
     if token.is_cancelled() {
         return Err(EngineError::Cancelled);
     }
@@ -208,7 +243,7 @@ where
                 .map(|schedule| (schedule, job_graph.incidence()))
         })
         .await?;
-    run_levels(&executor, &graph, incidence, &schedule, &token).await
+    run_levels(&executor, &graph, incidence, &schedule, &token, finish).await
 }
 
 /// One run of `graph` with `schedule`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job that calls `graph.incidence()`, and awaits it. When `is_tree()` of that index is `false`, it returns `Schedule(NotATree)`. The store starts with no value. For each level in order: when `token` is cancelled, it returns `Cancelled`. For each message of the level in list order, it reads from the store the value of each message that `Incidence::inputs` of the index gives, where `None` from `inputs` returns `UnknownMessage` and the first input with no value returns `MissingInput`. It submits one job for each message of the level in list order. A job reads a clone of `token` at its start: when the token is cancelled, the job calls no rule, and in other cases it calls `variable_to_factor` with the index or `factor_to_variable`. It awaits each job of the level in list order, and it goes on only after each one ended. Then, when a rule panicked, it resumes the panic of the first such job in list order. Else, when a rule returned an `Err`, it returns `Rule` with the first such job in list order. Else, when a job called no rule, it returns `Cancelled`. Else it writes the value of each message of the level to the store. After the last level: when `token` is cancelled, it returns `Cancelled`. For each variable in the order of the positions, it reads from the store the value of each message that `Incidence::belief_inputs` of the index gives, and the first input with no value returns `MissingBeliefInput`. It submits one job for each variable in the order of the positions, which reads the token as the job of a message does and calls `belief` with the index. It awaits each of these jobs, and then it resumes a panic, returns `Rule` or returns `Cancelled` as a level does. Each read of a level is before the first submit of that level, and each read of a belief is before the first submit of a belief. A drop of the future before its end leaves the jobs that it submitted on the pool.
@@ -229,7 +264,7 @@ where
     if !incidence.is_tree() {
         return Err(EngineError::Schedule(ScheduleError::NotATree));
     }
-    run_levels(&executor, &graph, incidence, &schedule, &token).await
+    run_levels(&executor, &graph, incidence, &schedule, &token, Ok).await
 }
 
 /// How one job of a level or of the beliefs ended: `Err` with the payload when its rule panicked, `Ok(None)` when it found the token cancelled and called no rule, and `Ok(Some(_))` with the result of its rule in other cases.
@@ -294,13 +329,14 @@ where
     Ok(values)
 }
 
-/// The steps of `run_schedule` after its first three, where `incidence` is the value of `graph.incidence()`.
+/// The steps of `run_schedule` after its first three, where `incidence` is the value of `graph.incidence()`, and where each job of a message and of a belief returns `finish` of the `Ok` entries of its rule.
 async fn run_levels<R>(
     executor: &Executor,
     graph: &Arc<FactorGraph<R>>,
     incidence: Incidence,
     schedule: &Schedule,
     token: &CancellationToken,
+    finish: Finish<R>,
 ) -> Result<Outcome<R>, EngineError>
 where
     R: Semiring + 'static,
@@ -340,6 +376,7 @@ where
                         factor_to_variable(&job_graph, factor, variable, &incoming)
                     }
                 }
+                .and_then(finish)
             });
             jobs.push((Job::Message(message), job));
         }
@@ -371,7 +408,7 @@ where
         let job_incidence = Arc::clone(&incidence);
         let job = submit_rule(executor, token, move || {
             let incoming: Vec<&[R]> = inputs.iter().map(|slot| &**slot).collect();
-            belief(&job_graph, &job_incidence, variable, &incoming)
+            belief(&job_graph, &job_incidence, variable, &incoming).and_then(finish)
         });
         jobs.push((Job::Belief(variable), job));
     }
@@ -379,7 +416,7 @@ where
     Ok(Outcome { store, beliefs })
 }
 
-/// An executor, a cancellation token, and a tracker of the tasks that `spawn_run` spawned. A drop of an engine does not cancel its token and does not end its runs.
+/// An executor, a cancellation token, and a tracker of the tasks that `spawn_run` and `spawn_run_normalized` spawned. A drop of an engine does not cancel its token and does not end its runs.
 #[derive(Debug)]
 pub struct Engine {
     executor: Arc<Executor>,
@@ -423,6 +460,25 @@ impl Engine {
         S: Scheduler + Send + 'static,
     {
         self.tracker.spawn(run(
+            Arc::clone(&self.executor),
+            graph,
+            scheduler,
+            self.token.clone(),
+        ))
+    }
+
+    /// Spawns `run_normalized` of `graph` with `scheduler` as a task of the tracker, on the tokio runtime of the calling thread, with the executor of the engine and a clone of its token. The handle that it returns holds the result of the run, and the panic of the run when a rule panicked. It panics when the calling thread has no tokio runtime.
+    #[must_use = "the handle holds the result and the panic of the run"]
+    pub fn spawn_run_normalized<P, S>(
+        &self,
+        graph: Arc<FactorGraph<P>>,
+        scheduler: S,
+    ) -> JoinHandle<Result<Outcome<P>, EngineError>>
+    where
+        P: ProbCarrier + 'static,
+        S: Scheduler + Send + 'static,
+    {
+        self.tracker.spawn(run_normalized(
             Arc::clone(&self.executor),
             graph,
             scheduler,
