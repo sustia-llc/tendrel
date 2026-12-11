@@ -56,7 +56,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `run_normalized`: `normalize` of the value of `belief`.
 - The docstring of the trait `Semiring` names its two operations and their
   identities. The docstrings of `Exact` and `Tropical` say that each is a
-  commutative semiring.
+  commutative semiring. The docstring of `ProbCarrier`, the module docstring
+  of `tendrel-rules` and the first paragraph of `README.md` name the traits
+  `Semiring` and `ProbCarrier` in place of "a semiring".
 - The workspace has 222 tests.
 - The 22 files that `scripts/lean-bridge.sha256` lists have the bytes of
   the plugin `lean-bridge` 0.6.0. Eleven files `scripts/*.py` and the list

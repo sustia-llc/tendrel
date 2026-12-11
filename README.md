@@ -2,10 +2,10 @@
 
 A message-passing inference engine in Rust, beside a Lean 4 library over
 Mathlib under `lean/`. The engine computes the beliefs of a factor graph with
-the sum-product rules, over a semiring. The Lean library states and proves
-what those rules give. `THEOREM_MAP.md` is the bridge: it pairs a Lean theorem
-of the library with a Rust witness test. A theorem with no row has the line
-`-- WITNESS: none (<reason>)` above it.
+the sum-product rules, over a carrier of the trait `Semiring`. The Lean
+library states and proves what those rules give. `THEOREM_MAP.md` is the
+bridge: it pairs a Lean theorem of the library with a Rust witness test. A
+theorem with no row has the line `-- WITNESS: none (<reason>)` above it.
 
 Anchor of record: F. R. Kschischang, B. J. Frey and H.-A. Loeliger, *Factor
 graphs and the sum-product algorithm*, IEEE Trans. Inf. Theory 47(2), 2001,

@@ -14,7 +14,7 @@ pub trait Semiring: Clone + PartialEq + core::fmt::Debug + Send + Sync {
     fn mul(&self, other: &Self) -> Self;
 }
 
-/// The exact carrier: a rational number, positive, zero or negative. The methods of `Semiring` and `ProbCarrier` on `Exact` take a value whose denominator is not 0. With them, `Exact` is a commutative semiring.
+/// The exact carrier: a rational number, positive, zero or negative. The methods of `Semiring` and `ProbCarrier` on `Exact` take a value whose denominator is not 0. With the four methods of `Semiring`, `Exact` is a commutative semiring.
 pub type Exact = num_rational::Ratio<num_bigint::BigInt>;
 
 impl Semiring for Exact {
@@ -35,7 +35,7 @@ impl Semiring for Exact {
     }
 }
 
-/// A semiring with a division.
+/// A `Semiring` with the method `div_checked`.
 pub trait ProbCarrier: Semiring {
     /// The quotient of `self` by `other`, or `None` when `other` is `Self::zero()`.
     fn div_checked(&self, other: &Self) -> Option<Self>;
