@@ -219,6 +219,7 @@ name = "tendrel-engine"
 version = "0.4.1"
 dependencies = [
  "anyhow",
+ "num-traits",
  "tendrel-core",
  "tendrel-graph",
  "tendrel-rules",
