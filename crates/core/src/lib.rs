@@ -1,4 +1,4 @@
-//! The core crate of a message-passing inference engine. The crate exports the traits `Semiring` and `ProbCarrier`, the exact carrier `Exact` and the min-plus carrier `Tropical`.
+//! The core crate of a message-passing inference engine. The crate exports the traits `Semiring` and `ProbCarrier`, the exact carrier `Exact` and the min-plus carrier `Tropical`, and it implements both traits for `f64`.
 
 use num_traits::{One, Zero};
 
@@ -44,6 +44,36 @@ pub trait ProbCarrier: Semiring {
 impl ProbCarrier for Exact {
     fn div_checked(&self, other: &Self) -> Option<Self> {
         <Self as peluang::prob::Prob>::div_checked(self, other)
+    }
+}
+
+/// `Semiring` on `f64`: `zero()` is `0.0`, `one()` is `1.0`, `add` is `self + other` and `mul` is `self * other`, each with the rounding of IEEE 754. The input space is the finite values that are not negative. Outside it, a result follows IEEE 754 with no check.
+impl Semiring for f64 {
+    fn zero() -> Self {
+        0.0
+    }
+
+    fn one() -> Self {
+        1.0
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        self + other
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        self * other
+    }
+}
+
+/// `ProbCarrier` on `f64`: `div_checked` is `None` when `*other == 0.0`, which holds for `0.0` and for `-0.0`, and `Some(self / other)` in other cases, with the rounding of IEEE 754. The input space is the finite values that are not negative. Outside it, a result follows IEEE 754 with no check.
+impl ProbCarrier for f64 {
+    fn div_checked(&self, other: &Self) -> Option<Self> {
+        if *other == 0.0 {
+            None
+        } else {
+            Some(self / other)
+        }
     }
 }
 
