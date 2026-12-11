@@ -2,10 +2,57 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-11
+
+### Added
+
+- `tendrel-core`: `Semiring` and `ProbCarrier` for `f64`. `div_checked` is
+  `None` for a divisor that equals `0.0`. The input space is the finite
+  values that are not negative. Outside it, a result follows IEEE 754 with
+  no check.
+- `tendrel-engine`: `run_normalized`, over a `ProbCarrier`. It does the
+  steps of `run`, and each job returns `normalize` of the result of its
+  rule. An `Err` of `normalize` returns as `EngineError::Rule` with the job.
+- `tendrel-engine`: `Engine::spawn_run_normalized`, which spawns
+  `run_normalized` as a task of the tracker.
+- `crates/core/tests/peluang_pin.rs`: one test. It compares the rev of
+  `Peluang` in `lean/lake-manifest.json` with the commit of `peluang` in
+  `Cargo.lock`.
+- `crates/core/tests/f64_carrier.rs`: one test, on `div_checked` of `f64`
+  at six pairs of values.
+- `crates/rules/tests/normalize_f64.rs`: one test, on `normalize` of eight
+  lists of `f64` values.
+- `crates/engine/tests/differential.rs`: six tests. Four compare a run on
+  `f64` with a run on `Exact`, on 400 generated trees in three
+  configurations and on 8 chains of up to 256 variables. The bound of a
+  belief entry is its count of rounded operations times `2^-52` times the
+  exact value. One compares the bits of the `f64` beliefs on pools of 1 and
+  of 4 threads. One compares the exact run with `brute_force_marginal`.
+- `crates/engine/tests/underflow.rs`: two tests, on the `f64` run of two
+  chains whose beliefs are subnormal or zero.
+- `crates/engine/tests/run_normalized.rs`: five tests. They run
+  `run_normalized` on `Exact`, at a sum of zero, on four long chains over
+  `f64` and on three `f64` lifts. One runs `Engine::spawn_run_normalized`.
+- `crates/engine/tests/fast/mod.rs`: the helpers of these three test
+  targets.
+- `tendrel-engine`: the dev-dependency `num-traits`.
+- `README.md`: one paragraph on `f64` and on `run_normalized`, in the
+  section "The engine".
 
 ### Changed
 
+- The pin of peluang is the tag `v0.5.9`, commit
+  `e3cac18f26a93558d52e994268347cc2fe7f4999`, in the seven places that
+  `CLAUDE.md` names.
+- `lean/Tendrel/Conditional.lean`: the proofs of
+  `FactorGraph.marginal_clamp_div_eq_cond_mass` and of
+  `marginal_clamp_div_ne_cond_mass_pairHalf` rewrite with peluang's
+  `FinStoch.cond_mass_of_sum_ne_zero` and `FinStoch.cond_mass_of_sum_eq_zero`.
+  No statement changes.
+- The docstrings of `EngineError` and of its variants `Schedule` and `Rule`
+  name `run_normalized`. The docstring of `Engine` names
+  `spawn_run_normalized`.
+- The workspace has 222 tests.
 - The 22 files that `scripts/lean-bridge.sha256` lists have the bytes of
   the plugin `lean-bridge` 0.6.0. Eleven files `scripts/*.py` and the list
   changed. `scripts/test_check_copies.py` has 44 tests,

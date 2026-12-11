@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.4.1` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.5.0` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -58,11 +58,11 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.4.1`, the Lean library holds 83 theorems in seven modules, and
+At `v0.5.0`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
-a Lean fixture, and thirty-eight are proof steps. The workspace has 206
+a Lean fixture, and thirty-eight are proof steps. The workspace has 222
 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
@@ -109,6 +109,22 @@ or returned an error, the run then returns `Cancelled`.
 no tokio runtime. `Engine::spawn_run` spawns one run as a task on a tokio
 runtime. `Engine::shutdown` cancels the token of the engine and waits for
 each spawned run.
+
+`f64` implements `Semiring` and `ProbCarrier`, so each rule and `run`
+take a graph over `f64`. No row of `THEOREM_MAP.md` is on `f64`: each
+witness test runs on `Exact`. `run_normalized` does the steps of `run`,
+and each job divides its message or its belief by its sum. It returns
+`EngineError::Rule` with `ZeroSum` when a message or a belief has the
+sum zero. The test target `differential` compares a run on `f64` with a
+run on `Exact`, on 400 generated trees and on 8 chains of up to 256
+variables. The bound of a belief entry is `E * 2^-52` times the exact
+value, where `E` counts the rounded operations of that belief. The
+bound is for table entries that are not negative, in a run with no
+subnormal and no infinite value. On a long chain, `run` on `f64` loses
+its values to underflow. The test `skewed_chain_underflows` holds a
+chain of 537 variables where `normalize` of the `f64` belief is
+`[0, 1]`, and the exact value is `[1/4, 3/4]`. `run_normalized` returns
+`[0.25, 0.75]` on the chains of that test.
 
 The Lean library has no theorem about a schedule of levels:
 `rg -i 'level|schedul' lean/Tendrel` prints nothing. The engine tests compare

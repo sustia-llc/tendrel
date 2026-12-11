@@ -7,7 +7,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/engine` (`tendrel-engine`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.4.1` the Lean library holds 83 theorems, and
+above it. At `v0.5.0` the Lean library holds 83 theorems, and
 `THEOREM_MAP.md` has 30 rows.
 
 ## Build & Test
