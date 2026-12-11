@@ -134,8 +134,8 @@ dependencies = [
 
 [[package]]
 name = "peluang"
-version = "0.5.8"
-source = "git+https://github.com/sustia-llc/peluang?tag=v0.5.8#128f5276db44e5ca7faaa81fdea0a13c66752b02"
+version = "0.5.9"
+source = "git+https://github.com/sustia-llc/peluang?tag=v0.5.9#e3cac18f26a93558d52e994268347cc2fe7f4999"
 dependencies = [
  "num-bigint",
  "num-rational",
