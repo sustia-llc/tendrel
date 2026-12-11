@@ -7,8 +7,15 @@ failure line, the script prints that line, writes no file, runs no `lake`
 and exits 1. It does the same with one line that names lean/<L>.lean when
 that file is missing, cannot be read, is not UTF-8, or has no line that starts
 with `public import ` and no line that is `module`.
-Writes lean/<L>/ProbeSelfTest.lean (constants built with `sorry` and
-`native_decide`, plus a clean theorem), imports it from lean/<L>.lean
+Writes lean/<L>/ProbeSelfTest.lean (six axiom plants, constants built with
+`sorry` and `native_decide`; six kind plants, an `opaque` declaration, two
+`partial def`, one of them in the public section, an `unsafe def`, a
+definition with `@[implemented_by]` and a definition with `@[extern]`; four
+controls, which are no kind plants, a recursive definition `plantRec` and an
+inductive type `PlantTree` of two constructors with `deriving BEq` outside
+the public section, and `pubRec` and `PubTree` of the same form inside it;
+plus a clean theorem and the safe definition that the `implemented_by`
+attribute names), imports it from lean/<L>.lean
 (after the last `public import` line, else after the last `module` line), runs
 `lake build <L>Lint`, then `lake build <L>` and print_axioms.check,
 then restores lean/<L>.lean, deletes the fixture and runs
@@ -20,11 +27,21 @@ write of lean/<L>.lean goes to a temporary file in lean/ that
 `os.replace` moves onto it. When the run ends in an exception, each failed
 restoring step, and a failed restoring build when a step before the restoring
 steps raised or SIGTERM arrived during them, is a note on that exception.
-Refuses to run when the fixture path already exists. Exit 0 when the probe reports a
-disallowed-axiom failure for exactly the planted constants and nothing else,
-and the restoring build succeeds; exit 1 otherwise; exit 2, printing the
-usage line on stderr, when the argument count is not 0 or 1. Requires the
-Mathlib cache.
+Refuses to run when the fixture path already exists. Exit 0, printing
+`probe_selftest: ok (6 axiom plants, 6 kind plants reported)`, when all of
+these hold: the constants for which print_axioms.check gives a
+disallowed-axiom line are exactly the six axiom plants; for each kind plant,
+the kinds of the kind lines of the constants whose name is the plant or
+starts with the plant and a `.` are, taken together, exactly the kinds of the
+plant, which are `opaque` for the `opaque` declaration, `opaque` and `partial`
+for a `partial def`, `unsafe` for the `unsafe def`, `implemented_by` for the
+definition with that attribute and `extern` for the definition with that
+attribute; no kind line names another constant, a control and a constant
+whose name starts with a control and a `.` among them; print_axioms.check
+gives no other failure; and the restoring build succeeds. Exit 1 otherwise, printing
+one line per problem and then `probe_selftest: <n> problem(s)`; exit 2,
+printing the usage line on stderr, when the argument count is not 0 or 1.
+Requires the Mathlib cache.
 
 REPO_ROOT has its symbolic links resolved. It defaults to the parent of the
 folder of the absolute path of this script, `.` and `..` segments removed,
@@ -52,6 +69,7 @@ from check_lean_source import read_source  # noqa: E402
 
 USAGE = "Usage: probe_selftest.py [REPO_ROOT]"
 FLAGGED_RE = re.compile(r"`([^`]+)`: depends on ")
+KIND_RE = re.compile(r"`([^`]+)`: has the kind (\w+(?:, \w+)*) \(")
 
 FIXTURE = """module
 
@@ -64,6 +82,27 @@ theorem outsideSorry : (1 : Nat) = 2 := sorry
 private theorem privSorry : (3 : Nat) = 4 := sorry
 
 def defSorry : Nat := sorry
+
+opaque plantOpaque : Nat
+
+partial def plantPartial (n : Nat) : Nat := plantPartial (n + 1)
+
+unsafe def plantUnsafe : Nat := 0
+
+def plantImpl (n : Nat) : Nat := n + 1
+
+@[implemented_by plantImpl] def plantSpec (n : Nat) : Nat := n
+
+@[extern "lean_nat_add"] def plantExtern (a b : Nat) : Nat := a + b
+
+def plantRec : Nat → Nat
+  | 0 => 0
+  | n + 1 => plantRec n + 2
+
+inductive PlantTree where
+  | leaf : PlantTree
+  | node : PlantTree → PlantTree → PlantTree
+  deriving BEq
 
 end @L@.ProbeSelfTest
 
@@ -82,6 +121,17 @@ theorem nativeThm : (10 : Nat) < 11 := by native_decide
 
 theorem clean (p : Prop) : p ∨ ¬p := Classical.em p
 
+partial def pubPartial (n : Nat) : Nat := pubPartial (n + 1)
+
+def pubRec : Nat → Nat
+  | 0 => 0
+  | n + 1 => pubRec n + 2
+
+inductive PubTree where
+  | leaf : PubTree
+  | node : PubTree → PubTree → PubTree
+  deriving BEq
+
 end @L@.ProbeSelfTest
 
 end
@@ -94,6 +144,14 @@ PLANTED = {
     "@L@.ProbeSelfTest.instInhabitedBox",
     "@L@.ProbeSelfTest.pubSorry",
     "@L@.ProbeSelfTest.nativeThm",
+}
+KIND_PLANTED = {
+    "@L@.ProbeSelfTest.plantOpaque": frozenset({"opaque"}),
+    "@L@.ProbeSelfTest.plantPartial": frozenset({"opaque", "partial"}),
+    "@L@.ProbeSelfTest.pubPartial": frozenset({"opaque", "partial"}),
+    "@L@.ProbeSelfTest.plantUnsafe": frozenset({"unsafe"}),
+    "@L@.ProbeSelfTest.plantSpec": frozenset({"implemented_by"}),
+    "@L@.ProbeSelfTest.plantExtern": frozenset({"extern"}),
 }
 
 
@@ -123,6 +181,47 @@ def flagged(failures: list[str]) -> set[str]:
         if m:
             names.add(m.group(1).split("._native.")[0])
     return names
+
+
+def kinds(failures: list[str]) -> dict[str, set[str]]:
+    """The kinds of each constant that a kind failure of `failures` names. A kind failure starts with a
+    backtick, a name of one character or more that holds no backtick, a backtick, the text
+    `: has the kind `, one or more words joined by `, `, and ` (`; its kinds are those words. Each other
+    failure names no constant."""
+    found: dict[str, set[str]] = {}
+    for f in failures:
+        m = KIND_RE.match(f)
+        if m:
+            found.setdefault(m.group(1), set()).update(m.group(2).split(", "))
+    return found
+
+
+def kind_text(names: set[str] | frozenset[str]) -> str:
+    """The kinds `names` in the order of `pa.KINDS`, then each other name in sorted order, joined by `, `; or
+    `no kind` for an empty set."""
+    known = [kind for kind in pa.KINDS if kind in names]
+    return ", ".join([*known, *sorted(names - set(pa.KINDS))]) or "no kind"
+
+
+def kind_problems(found: dict[str, set[str]], planted: dict[str, frozenset[str]]) -> list[str]:
+    """The problems of the kinds `found` (`kinds`) against the kind plants `planted`, a map from the name of a
+    declaration to its kinds. A constant of `found` belongs to the declaration whose name it has, or whose
+    name followed by `.` starts its name. First, per declaration in sorted order, one problem when the
+    kinds of its constants, taken together, are not its kinds. Then, per constant of `found` in sorted
+    order that belongs to no declaration, one problem."""
+    problems: list[str] = []
+    owned: set[str] = set()
+    for decl in sorted(planted):
+        own = {name for name in found if name == decl or name.startswith(decl + ".")}
+        owned |= own
+        got = set().union(*(found[name] for name in own))
+        if got != planted[decl]:
+            problems.append(
+                f"`{decl}`: planted with the kind {kind_text(planted[decl])}, print_axioms reported {kind_text(got)}"
+            )
+    for name in sorted(set(found) - owned):
+        problems.append(f"`{name}`: kind {kind_text(found[name])} reported by print_axioms but not planted")
+    return problems
 
 
 def terminate(signum: int, frame: object) -> None:
@@ -163,6 +262,7 @@ def run(root: Path) -> list[str]:
         return [names_failure]
     lib = names.lib
     planted = {name.replace("@L@", lib) for name in PLANTED}
+    kind_planted = {name.replace("@L@", lib): wanted for name, wanted in KIND_PLANTED.items()}
     root_file = lean_dir / f"{lib}.lean"
     fixture = lean_dir / lib / "ProbeSelfTest.lean"
     if fixture.exists():
@@ -237,7 +337,8 @@ def run(root: Path) -> list[str]:
         problems.append(f"`{name}`: planted but not reported by print_axioms")
     for name in sorted(got - planted):
         problems.append(f"`{name}`: reported by print_axioms but not planted")
-    others = [f for f in failures if not flagged([f])]
+    problems.extend(kind_problems(kinds(failures), kind_planted))
+    others = [f for f in failures if not flagged([f]) and not kinds([f])]
     problems.extend(f"unexpected print_axioms failure: {f}" for f in others)
     return problems
 
@@ -249,7 +350,7 @@ def command(root: Path) -> int:
     if problems:
         print(f"probe_selftest: {len(problems)} problem(s)")
         return 1
-    print(f"probe_selftest: ok ({len(PLANTED)} planted constants reported)")
+    print(f"probe_selftest: ok ({len(PLANTED)} axiom plants, {len(KIND_PLANTED)} kind plants reported)")
     return 0
 
 

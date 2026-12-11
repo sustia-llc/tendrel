@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1808,7 +1809,7 @@ class CheckTheoremMap(unittest.TestCase):
             root = Path(tmp)
             build(root, lean=LEAN_FILE, row=ROW + "| mathlib:Foo.bar | — | — |\n", test=TEST_FILE)
             code = ctm.main(["check_theorem_map.py", str(root)])
-        expected = "check_theorem_map: ok (1 theorem(s), 2 row(s))\n"
+        expected = "check_theorem_map: ok (1 theorem(s), 2 row(s), 0 forbidden text(s))\n"
         self.assertEqual((code, out.getvalue()), (0, expected), f"expected {expected!r}, observed {out.getvalue()!r}")
 
 
@@ -1855,7 +1856,7 @@ class RootMode(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root_tree(Path(tmp))
             got = main_output(["check_theorem_map.py", tmp])
-        expected = (0, "check_theorem_map: ok (1 theorem(s), 1 row(s))\n", "")
+        expected = (0, "check_theorem_map: ok (1 theorem(s), 1 row(s), 0 forbidden text(s))\n", "")
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
     def test_row_of_the_workspace_form_fails_and_the_line_names_the_root_form(self) -> None:
@@ -2087,6 +2088,38 @@ class ForbiddenText(unittest.TestCase):
         expected = [f"{FACTS}: unknown key `other`; the one key is `witness_forbidden_text`", "sample_tests.rs:1: contains the text `cfg`"]
         self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
 
+    def test_ok_line_holds_the_number_of_strings_of_the_list(self) -> None:
+        for facts, count in (
+            (None, 0),
+            ("", 0),
+            ("# no key\n", 0),
+            ("witness_forbidden_text = []\n", 0),
+            (FACTS_ONE, 1),
+            ('witness_forbidden_text = ["lane-y", "b.c", "(x", "cfgs", "cfgs2"]\n', 5),
+            ('witness_forbidden_text = ["lane-y", "lane-y"]\n', 2),
+        ):
+            with self.subTest(facts=facts), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                build(root, lean=LEAN_FILE, row=ROW, test=TEST_FILE)
+                if facts is not None:
+                    (root / FACTS).write_text(facts, encoding="utf-8")
+                got = main_output(["check_theorem_map.py", str(root)])
+                expected = (0, f"check_theorem_map: ok (1 theorem(s), 1 row(s), {count} forbidden text(s))\n", "")
+                self.assertEqual(got, expected, f"{facts!r}: expected {expected!r}, observed {got!r}")
+
+    def test_report_gives_the_number_of_strings_of_the_list_beside_a_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root, lean=LEAN_FILE, row=ROW, test="// not in the lane-y lane\n" + TEST_FILE)
+            (root / FACTS).write_text('witness_forbidden_text = ["lane-y", "b.c"]\n', encoding="utf-8")
+            failures, theorems, rows, forbidden = ctm.report(root)
+            got = (len(failures), theorems, rows, forbidden)
+        self.assertEqual(got, (1, 1, 1, 2), f"expected (1, 1, 1, 2), observed {got} with the failures {failures}")
+        with tempfile.TemporaryDirectory() as tmp:
+            got = ctm.report(Path(tmp))
+            expected = ([f"{Path(tmp) / 'THEOREM_MAP.md'}: missing"], 0, 0, 0)
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
 
 class CommandLine(unittest.TestCase):
     def test_two_arguments_exit_2_with_the_usage_line(self) -> None:
@@ -2133,8 +2166,10 @@ class ThisRepo(unittest.TestCase):
         rows = len(ctm.map_rows(REPO / "THEOREM_MAP.md")[0])
         theorems = len(ctm.library_decls(REPO / "lean", names.lib)[0])
         self.assertGreater(rows, 0, f"expected one row or more in THEOREM_MAP.md, observed {rows}")
+        facts = REPO / FACTS
+        forbidden = len(tomllib.loads(facts.read_text(encoding="utf-8")).get("witness_forbidden_text", [])) if facts.is_file() else 0
         got = main_output(["check_theorem_map.py"])
-        expected = (0, f"check_theorem_map: ok ({theorems} theorem(s), {rows} row(s))\n", "")
+        expected = (0, f"check_theorem_map: ok ({theorems} theorem(s), {rows} row(s), {forbidden} forbidden text(s))\n", "")
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
 

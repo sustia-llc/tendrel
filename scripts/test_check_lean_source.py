@@ -319,6 +319,100 @@ class Scan(unittest.TestCase):
         self.assertEqual(cls.scan("/-\n\n\n-/\nexample : False := sorry\n"), [(5, "sorry")])
 
 
+class KindWords(unittest.TestCase):
+    def assert_scan(self, src: str, expected: list[tuple[int, str]]) -> None:
+        got = cls.scan(src)
+        self.assertEqual(got, expected, f"{src!r}: expected {expected}, observed {got}")
+
+    def test_each_word_that_starts_a_declaration_is_a_hit_with_the_word_as_the_kind(self) -> None:
+        for src, kind in (
+            ("opaque o : Nat\n", "opaque"),
+            ("unsafe def u : Nat := 0\n", "unsafe"),
+            ("partial def p (n : Nat) : Nat := p (n + 1)\n", "partial"),
+            ("private unsafe def u : Nat := 0\n", "unsafe"),
+            ("@[inline] protected partial def p (n : Nat) : Nat := p (n + 1)\n", "partial"),
+            ("public opaque o : Nat\n", "opaque"),
+        ):
+            with self.subTest(src=src):
+                self.assert_scan(src, [(1, kind)])
+
+    def test_attribute_name_inside_an_attribute_is_a_hit(self) -> None:
+        for src, kind in (
+            ('@[extern "c"]\ndef e (a b : Nat) : Nat := a + b\n', "extern"),
+            ("@[implemented_by f]\ndef s (n : Nat) : Nat := n\n", "implemented_by"),
+            ('@[inline, extern "lean_nat_add"] def e (a b : Nat) : Nat := a + b\n', "extern"),
+            ("@[simp,implemented_by f] def s (n : Nat) : Nat := n\n", "implemented_by"),
+            ("attribute [implemented_by f] s\n", "implemented_by"),
+            ('attribute [local extern "c"] e\n', "extern"),
+        ):
+            with self.subTest(src=src):
+                self.assert_scan(src, [(1, kind)])
+
+    def test_unsafe_term_inside_a_bracket_is_a_hit(self) -> None:
+        for src in (
+            "def a : Nat := (unsafe (f x))\n",
+            "def a : Nat := g (unsafe f x) 1\n",
+            "def a : List Nat := [unsafe f x]\n",
+            "def a : IO Unit := do\n  let v ← pure (unsafe f x)\n",
+        ):
+            with self.subTest(src=src):
+                line = src.count("\n", 0, src.index("unsafe")) + 1
+                self.assert_scan(src, [(line, "unsafe")])
+
+    def test_word_inside_a_bracket_that_stays_open_is_a_hit(self) -> None:
+        self.assert_scan("def a : Nat := (1\npartial def p (n : Nat) : Nat := p (n + 1)\n", [(2, "partial")])
+
+    def test_attribute_name_as_the_name_of_a_definition_a_field_or_a_variable_is_a_hit(self) -> None:
+        for src, kind in (
+            ("def extern : Nat := 1\n", "extern"),
+            ("def implemented_by : Nat := 3\n", "implemented_by"),
+            ("structure S where\n  extern : Nat\n", "extern"),
+            ("def f (implemented_by : Nat) : Nat := 0\n", "implemented_by"),
+        ):
+            with self.subTest(src=src):
+                line = src.count("\n", 0, src.index(kind)) + 1
+                self.assert_scan(src, [(line, kind)])
+
+    def test_longer_identifier_that_starts_or_ends_with_a_word_is_no_hit(self) -> None:
+        for src in (
+            "def f (n : Nat) : Nat := n\npartial_fixpoint\n",
+            "def a : Nat := unsafeCast b\n",
+            "def a : Nat := unsafe' b\n",
+            "def opaqueness := 1\n",
+            "def my_opaque := 1\n",
+            "def isPartial := 1\n",
+            "def partial' := 1\n",
+            "def externC := 1\n",
+            "def isExtern := 1\n",
+            "def implemented_by_x := 1\n",
+            "def not_implemented_by := 1\n",
+            "def a := Lean.Compiler.implemented_by\n",
+            "def a := x.partial\n",
+            "def a := Attr.extern\n",
+            "def n : Lean.Name := `opaque\n",
+            "def n : Lean.Name := `unsafe\n",
+            "def «partial» := 1\n",
+            "def «extern» := 1\n",
+        ):
+            with self.subTest(src=src):
+                self.assert_scan(src, [])
+
+    def test_word_in_a_comment_a_docstring_or_a_string_literal_is_no_hit(self) -> None:
+        for src in (
+            "-- an opaque, unsafe or partial declaration, implemented_by or extern\ndef a := 1\n",
+            "/-- Not partial, not unsafe, not opaque. -/\ndef a := 1\n",
+            "/- extern /- implemented_by -/ partial -/\ndef a := 1\n",
+            'def s : String := "opaque unsafe partial implemented_by extern"\n',
+        ):
+            with self.subTest(src=src):
+                self.assert_scan(src, [])
+
+    def test_hits_of_a_line_keep_the_order_of_the_line(self) -> None:
+        src = '@[extern "c", implemented_by f] private unsafe def u : Nat := sorry\npartial opaque x\n'
+        expected = [(1, "extern"), (1, "implemented_by"), (1, "unsafe"), (1, "sorry"), (2, "partial"), (2, "opaque")]
+        self.assert_scan(src, expected)
+
+
 class Check(unittest.TestCase):
     def test_skips_lake_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -358,7 +452,7 @@ class Check(unittest.TestCase):
                 os.symlink(other, root / link, target_is_directory=True)
                 failures = cls.check(root)
                 code, out, _ = main_output(["check_lean_source.py", str(root)])
-                tail = [f"check_lean_source: {len(expected)} hit(s)"] if expected else ["check_lean_source: ok (2 file(s))"]
+                tail = [f"check_lean_source: {len(expected)} failure(s)"] if expected else ["check_lean_source: ok (2 file(s))"]
                 got = (failures, code, out.splitlines())
                 wanted = (expected, 1 if expected else 0, [*expected, *tail])
                 self.assertEqual(got, wanted, f"symlink {link}: expected {wanted}, observed {got}")
@@ -378,7 +472,7 @@ class Check(unittest.TestCase):
                 got = main_output(["check_lean_source.py", str(root)])
             expected_walk = ([], [(root / "lean", line.partition(": ")[2])])
         self.assertEqual(walked, expected_walk, f"lean_sources: expected {expected_walk}, observed {walked}")
-        expected = (1, f"{line}\ncheck_lean_source: 1 hit(s)\n", "")
+        expected = (1, f"{line}\ncheck_lean_source: 1 failure(s)\n", "")
         self.assertEqual((failures, got), ([line], expected), f"expected {([line], expected)!r}, observed {(failures, got)!r}")
 
     def test_walk_failure_comes_before_the_line_of_a_lakefile_that_does_not_fit(self) -> None:
@@ -425,7 +519,7 @@ class Check(unittest.TestCase):
             (root / "lean" / "Demo" / "C.lean").write_text("theorem t : False := sorry\n", encoding="utf-8")
             got = main_output(["check_lean_source.py", str(root)])
         lines = ["lean/Demo/A.lean: is not UTF-8", "lean/Demo/B.lean: cannot be read (FileNotFoundError)", "lean/Demo/C.lean:1: sorry"]
-        expected = (1, "".join(f"{line}\n" for line in [*lines, "check_lean_source: 3 hit(s)"]), "")
+        expected = (1, "".join(f"{line}\n" for line in [*lines, "check_lean_source: 3 failure(s)"]), "")
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
     def test_reports_path_and_line(self) -> None:
@@ -435,6 +529,22 @@ class Check(unittest.TestCase):
             (root / "lean" / "Demo" / "A.lean").write_text("\ntheorem t : False := sorry\n", encoding="utf-8")
             write_lakefile(root)
             self.assertEqual(cls.check(root), ["lean/Demo/A.lean:2: sorry"])
+
+    def test_kind_word_in_a_comment_a_docstring_or_a_string_literal_of_a_file_is_no_failure(self) -> None:
+        text = (
+            "-- an opaque, unsafe or partial declaration, implemented_by or extern\n"
+            "/-- Not partial, not unsafe, not opaque, not implemented_by, not extern. -/\n"
+            'def s : String := "opaque unsafe partial implemented_by extern"\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean" / "Demo").mkdir(parents=True)
+            (root / "lean" / "Demo" / "A.lean").write_text(text, encoding="utf-8")
+            (root / "lean" / "Demo" / "B.lean").write_text(text + "opaque x : Nat\n", encoding="utf-8")
+            write_lakefile(root)
+            failures = cls.check(root)
+        expected = ["lean/Demo/B.lean:4: opaque"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
 
     def test_file_ending_inside_a_comment_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -557,7 +667,7 @@ class Plant(unittest.TestCase):
             with self.subTest(name=name):
                 got = scan_tree({name: SORRY_AX})
                 line = f"{name}:2: sorryAx"
-                expected = ([line], 1, [line, "check_lean_source: 1 hit(s)"])
+                expected = ([line], 1, [line, "check_lean_source: 1 failure(s)"])
                 self.assertEqual(got, expected, f"{name}: expected {expected}, observed {got}")
 
     def test_each_spelling_of_sorry_ax_is_no_hit_in_the_plant_folder_and_a_hit_outside_it(self) -> None:
@@ -567,7 +677,7 @@ class Plant(unittest.TestCase):
         self.assertEqual(got, expected, f"in the plant folder: expected {expected}, observed {got}")
         got = scan_tree({"lean/DemoTest/X.lean": src})
         lines = [f"lean/DemoTest/X.lean:{n}: sorryAx" for n in (1, 2, 3)]
-        expected = (lines, 1, [*lines, "check_lean_source: 3 hit(s)"])
+        expected = (lines, 1, [*lines, "check_lean_source: 3 failure(s)"])
         self.assertEqual(got, expected, f"outside the plant folder: expected {expected}, observed {got}")
 
     def test_other_kinds_in_the_plant_folder_are_hits(self) -> None:
@@ -584,7 +694,7 @@ class Plant(unittest.TestCase):
             with self.subTest(src=src):
                 got = scan_tree({name: src})
                 lines = [f"{name}:{hit}" for hit in hits]
-                expected = (lines, 1, [*lines, f"check_lean_source: {len(lines)} hit(s)"])
+                expected = (lines, 1, [*lines, f"check_lean_source: {len(lines)} failure(s)"])
                 self.assertEqual(got, expected, f"{src!r}: expected {expected}, observed {got}")
 
     def test_plant_folder_follows_the_test_library_name_of_the_lakefile(self) -> None:
@@ -593,7 +703,80 @@ class Plant(unittest.TestCase):
             with self.subTest(lib=lib):
                 got = scan_tree(files, lib)
                 line = f"{hit}:2: sorryAx"
-                expected = ([line], 1, [line, "check_lean_source: 1 hit(s)"])
+                expected = ([line], 1, [line, "check_lean_source: 1 failure(s)"])
+                self.assertEqual(got, expected, f"library {lib}: expected {expected}, observed {got}")
+
+    def test_each_of_the_five_kind_words_in_the_plant_folder_is_a_hit(self) -> None:
+        for name in ("lean/DemoTest/Plant/X.lean", "lean/DemoTest/Plant/Sub/Y.lean"):
+            with self.subTest(name=name):
+                got = scan_tree({name: KIND_WORDS})
+                lines = [f"{name}:{hit}" for hit in KIND_HITS]
+                expected = (lines, 1, [*lines, "check_lean_source: 5 failure(s)"])
+                self.assertEqual(got, expected, f"{name}: expected {expected}, observed {got}")
+
+
+KIND_WORDS = (
+    "opaque o : Nat\n"
+    "unsafe def u : Nat := 0\n"
+    "partial def p (n : Nat) : Nat := p (n + 1)\n"
+    "@[implemented_by f] def s (n : Nat) : Nat := n\n"
+    '@[extern "c"] def e (a b : Nat) : Nat := a + b\n'
+)
+KIND_HITS = ["1: opaque", "2: unsafe", "3: partial", "4: implemented_by", "5: extern"]
+
+
+class LintFile(unittest.TestCase):
+    def test_partial_in_the_linter_file_is_no_hit_and_the_four_other_words_are_hits(self) -> None:
+        name = "lean/DemoLint.lean"
+        got = scan_tree({name: "partial def p (n : Nat) : Nat := p (n + 1)\n"})
+        expected = ([], 0, ["check_lean_source: ok (2 file(s))"])
+        self.assertEqual(got, expected, f"`partial` alone: expected {expected}, observed {got}")
+        got = scan_tree({name: KIND_WORDS})
+        lines = [f"{name}:{hit}" for hit in KIND_HITS if hit != "3: partial"]
+        expected = (lines, 1, [*lines, "check_lean_source: 4 failure(s)"])
+        self.assertEqual(got, expected, f"the five words: expected {expected}, observed {got}")
+
+    def test_partial_in_each_other_file_is_a_hit(self) -> None:
+        for name in (
+            "lean/DemoTest/Plant/X.lean",
+            "lean/DemoTest/DemoLint.lean",
+            "lean/Demo/DemoLint.lean",
+            "lean/DemoLint/DemoLint.lean",
+            "lean/DemoLint/X.lean",
+            "lean/Demo.lean",
+            "lean/DemoTest.lean",
+            "lean/DemoLintX.lean",
+            "lean/demoLint.lean",
+            "lean/OtherLint.lean",
+        ):
+            with self.subTest(name=name):
+                got = scan_tree({name: "\npartial def p (n : Nat) : Nat := p (n + 1)\n"})
+                line = f"{name}:2: partial"
+                expected = ([line], 1, [line, "check_lean_source: 1 failure(s)"])
+                self.assertEqual(got, expected, f"{name}: expected {expected}, observed {got}")
+
+    def test_other_kinds_in_the_linter_file_are_hits(self) -> None:
+        name = "lean/DemoLint.lean"
+        for src, hit in (
+            ("theorem t : False := sorry\n", "2: sorry"),
+            ("example : 1 < 2 := by native_decide\n", "2: native_decide"),
+            ("axiom a : False\n", "2: axiom declaration"),
+            ("def y : False := sorryAx _\n", "2: sorryAx"),
+        ):
+            with self.subTest(src=src):
+                got = scan_tree({name: "partial def p (n : Nat) : Nat := p (n + 1)\n" + src})
+                line = f"{name}:{hit}"
+                expected = ([line], 1, [line, "check_lean_source: 1 failure(s)"])
+                self.assertEqual(got, expected, f"{src!r}: expected {expected}, observed {got}")
+
+    def test_linter_file_follows_the_library_name_of_the_lakefile(self) -> None:
+        source = "partial def p (n : Nat) : Nat := p (n + 1)\n"
+        files = {"lean/DemoLint.lean": source, "lean/OtherLint.lean": source}
+        for lib, hit in (("Demo", "lean/OtherLint.lean"), ("Other", "lean/DemoLint.lean")):
+            with self.subTest(lib=lib):
+                got = scan_tree(files, lib)
+                line = f"{hit}:1: partial"
+                expected = ([line], 1, [line, "check_lean_source: 1 failure(s)"])
                 self.assertEqual(got, expected, f"library {lib}: expected {expected}, observed {got}")
 
 
@@ -609,7 +792,7 @@ class OpenBracket(unittest.TestCase):
         of the file and `:`, and exit 1; or no line, the ok line of two files and exit 0 when `hits` is empty."""
         got = scan_tree({self.NAME: src})
         lines = [f"{self.NAME}:{hit}" for hit in hits]
-        tail = f"check_lean_source: {len(lines)} hit(s)" if lines else "check_lean_source: ok (2 file(s))"
+        tail = f"check_lean_source: {len(lines)} failure(s)" if lines else "check_lean_source: ok (2 file(s))"
         expected = (lines, 1 if lines else 0, [*lines, tail])
         self.assertEqual(got, expected, f"{src!r}: expected {expected}, observed {got}")
 
@@ -682,7 +865,7 @@ class Lakefile(unittest.TestCase):
                     code, out, err = main_output(["check_lean_source.py", str(root)])
                 after = tree_bytes(root)
                 got = (failures, code, out.replace(str(path), "LAKEFILE"), err)
-                expected = ([line], 1, f"{line}\ncheck_lean_source: 1 hit(s)\n", "")
+                expected = ([line], 1, f"{line}\ncheck_lean_source: 1 failure(s)\n", "")
                 self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
                 self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")
 
@@ -701,7 +884,7 @@ class CommandLine(unittest.TestCase):
             for script in scripts:
                 with self.subTest(script=script), mock.patch.object(cls, "__file__", script):
                     got = main_output(["check_lean_source.py"])
-                    expected = (1, "lean/Other.lean:1: sorry\ncheck_lean_source: 1 hit(s)\n", "")
+                    expected = (1, "lean/Other.lean:1: sorry\ncheck_lean_source: 1 failure(s)\n", "")
                     self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
     def test_given_root_has_its_symbolic_links_resolved(self) -> None:
@@ -711,7 +894,7 @@ class CommandLine(unittest.TestCase):
             link = Path(tmp).resolve() / "link"
             link.symlink_to(real, target_is_directory=True)
             got = main_output(["check_lean_source.py", str(link)])
-        expected = (1, f"{real / 'lean'}: not a directory\ncheck_lean_source: 1 hit(s)\n", "")
+        expected = (1, f"{real / 'lean'}: not a directory\ncheck_lean_source: 1 failure(s)\n", "")
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
     def test_character_that_stdout_cannot_encode_is_printed_as_an_escape(self) -> None:
@@ -723,7 +906,7 @@ class CommandLine(unittest.TestCase):
             code = cls.main(["check_lean_source.py", str(root)])
         out.flush()
         got = (code, raw.getvalue(), out.errors)
-        text = b"lean/Demo.lean:1: ends inside a `{\\u2026}` hole of an interpolated string\ncheck_lean_source: 1 hit(s)\n"
+        text = b"lean/Demo.lean:1: ends inside a `{\\u2026}` hole of an interpolated string\ncheck_lean_source: 1 failure(s)\n"
         expected = (1, text, "strict")
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 

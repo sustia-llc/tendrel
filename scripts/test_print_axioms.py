@@ -34,7 +34,7 @@ end Demo
 
 
 def const(name: str, ranges: tuple[int, int, int, int, int, int] | None, theorem: bool = True, axioms: tuple[str, ...] = ()) -> pa.Const:
-    return pa.Const(name, "Demo", theorem, ranges, axioms)
+    return pa.Const(name, "Demo", theorem, ranges, axioms, (), ranges is not None)
 
 
 CONTRACT_ROW = "CONTRACT\tDemo.Linter.allowedAxioms\ttrue"
@@ -50,12 +50,49 @@ class ParseOutput(unittest.TestCase):
     def test_modules_and_consts(self) -> None:
         r = probe(
             "MODULE\tDemo",
-            "CONST\tDemo.a\tDemo\ttrue\t2:0:3:8:3:14\tpropext,Quot.sound",
-            "CONST\tDemo.Box.mk.inj\tDemo\ttrue\t-\t",
+            "CONST\tDemo.a\tDemo\ttrue\t2:0:3:8:3:14\tpropext,Quot.sound\t",
+            "CONST\tDemo.Box.mk.inj\tDemo\ttrue\t-\t\t",
         )
         self.assertEqual(r.modules, {"Demo"})
-        self.assertEqual(r.consts[0], pa.Const("Demo.a", "Demo", True, (2, 0, 3, 8, 3, 14), ("propext", "Quot.sound")))
-        self.assertEqual(r.consts[1].ranges, None)
+        self.assertEqual(
+            r.consts[0], pa.Const("Demo.a", "Demo", True, (2, 0, 3, 8, 3, 14), ("propext", "Quot.sound"), (), True)
+        )
+        got = (r.consts[1].ranges, r.consts[1].ranged)
+        self.assertEqual(got, (None, False), f"expected (None, False), observed {got}")
+
+    def test_seventh_field_of_a_const_row_is_the_kinds_in_the_order_of_the_row(self) -> None:
+        r = probe(
+            "MODULE\tDemo",
+            "CONST\tDemo.p\tDemo\tfalse\t-\t\topaque",
+            "CONST\tDemo.p._unsafe_rec\tDemo\tfalse\t-\tpropext\tpartial",
+            "CONST\tDemo.q\tDemo\tfalse\t-\t\tunsafe,implemented_by,extern",
+            "CONST\tDemo.r\tDemo\tfalse\t-\t\textern,,opaque",
+            "CONST\tDemo.s\tDemo\tfalse\t-\tpropext\t",
+        )
+        got = [(c.name, c.axioms, c.kinds) for c in r.consts]
+        expected = [
+            ("Demo.p", (), ("opaque",)),
+            ("Demo.p._unsafe_rec", ("propext",), ("partial",)),
+            ("Demo.q", (), ("unsafe", "implemented_by", "extern")),
+            ("Demo.r", (), ("extern", "opaque")),
+            ("Demo.s", ("propext",), ()),
+        ]
+        self.assertEqual((got, r.malformed), (expected, []), f"expected {(expected, [])}, observed {(got, r.malformed)}")
+
+    def test_probe_prints_the_five_kinds_in_their_order_as_the_seventh_field_of_the_const_row(self) -> None:
+        expected = (
+            "        let kinds : List String :=\n"
+            '          (if ci matches .opaqueInfo _ then ["opaque"] else [])\n'
+            '            ++ (if ci.isUnsafe then ["unsafe"] else [])\n'
+            '            ++ (if ci.isPartial then ["partial"] else [])\n'
+            '            ++ (if (Compiler.getImplementedBy? env n).isSome then ["implemented_by"] else [])\n'
+            '            ++ (if isExtern env n then ["extern"] else [])\n'
+            '        IO.println s!"CONST\\t{n}\\t{m}\\t{thm}\\t{pos}\\t{String.intercalate "," (axs.toList.map toString)}'
+            '\\t{String.intercalate "," kinds}"\n'
+        )
+        observed = pa.PROBE[-len(expected) :]
+        self.assertEqual(observed, expected, f"expected the end {expected!r}, observed {observed!r}")
+        self.assertEqual(pa.KINDS, ("opaque", "unsafe", "partial", "implemented_by", "extern"), f"observed {pa.KINDS}")
 
     def test_unrelated_lines_ignored(self) -> None:
         r = pa.parse_output("warning: something\nCONSTANT\ta\tb\nCONST\nMODULES\tDemo\nCONTRACT\nCONTRACTS\ta\ttrue\n")
@@ -65,7 +102,9 @@ class ParseOutput(unittest.TestCase):
     def test_row_with_the_wrong_field_count_is_malformed(self) -> None:
         lines = [
             "CONST\ttoo\tfew",
-            "CONST\ta\tb\ttrue\t-\t\textra",
+            "CONST\ta\tb\ttrue\t-\t",
+            "CONST\ta\tb\ttrue\t-\tpropext",
+            "CONST\ta\tb\ttrue\t-\t\t\textra",
             "MODULE\tDemo\textra",
             "ALLOWED\ta\tb",
             "SKIP\tDemo.a",
@@ -121,6 +160,8 @@ class ParseOutput(unittest.TestCase):
         expected = (
             "import Lean.Util.CollectAxioms\n"
             "import Lean.DeclarationRange\n"
+            "import Lean.Compiler.ImplementedByAttr\n"
+            "import Lean.Compiler.ExternAttr\n"
             "import Demo\n"
             "import DemoLint\n"
             "\n"
@@ -182,12 +223,12 @@ class SourceTheorem(unittest.TestCase):
 
 class Evaluate(unittest.TestCase):
     def test_disallowed_axiom_fails_with_display_name(self) -> None:
-        r = probe("MODULE\tDemo", "CONST\t_private.Demo.0.Demo.h\tDemo\ttrue\t-\tsorryAx")
+        r = probe("MODULE\tDemo", "CONST\t_private.Demo.0.Demo.h\tDemo\ttrue\t-\tsorryAx\t")
         failures = pa.evaluate(r, ["Demo"], [], set(), LIB)
         self.assertEqual(failures, ["`Demo.h`: depends on sorryAx (allowed: Classical.choice, Quot.sound, propext)"])
 
     def test_native_decide_axiom_fails(self) -> None:
-        r = probe("MODULE\tDemo", "CONST\tDemo.d\tDemo\tfalse\t-\tDemo.d._native.native_decide.ax_1_1")
+        r = probe("MODULE\tDemo", "CONST\tDemo.d\tDemo\tfalse\t-\tDemo.d._native.native_decide.ax_1_1\t")
         failures = pa.evaluate(r, ["Demo"], [], set(), LIB)
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("native_decide", failures[0])
@@ -205,7 +246,7 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(failures, ["`Demo.missed`: source theorem of the library that check_theorem_map does not scan"])
 
     def test_missing_allowed_row_fails(self) -> None:
-        r = probe("MODULE\tDemo", "CONST\tDemo.a\tDemo\ttrue\t-\tpropext", allowed=False)
+        r = probe("MODULE\tDemo", "CONST\tDemo.a\tDemo\ttrue\t-\tpropext\t", allowed=False)
         failures = pa.evaluate(r, ["Demo"], ["Demo.a"], {"Demo.a"}, LIB)
         self.assertEqual(failures[0], "probe printed no ALLOWED row (Demo.Linter.allowedAxioms)", failures)
         self.assertEqual(len(failures), 2, failures)
@@ -215,14 +256,198 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(pa.evaluate(r, ["Demo"], [], set(), LIB), ["Demo.Linter.allowedAxioms is empty"])
 
     def test_missing_contract_row_fails(self) -> None:
-        r = probe("MODULE\tDemo", "CONST\tDemo.a\tDemo\ttrue\t-\tpropext", contract=False)
+        r = probe("MODULE\tDemo", "CONST\tDemo.a\tDemo\ttrue\t-\tpropext\t", contract=False)
         failures = pa.evaluate(r, ["Demo"], ["Demo.a"], {"Demo.a"}, LIB)
         expected = ["probe printed no CONTRACT row (Demo.Linter.allowedAxioms)"]
         self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
 
     def test_clean_probe_passes(self) -> None:
-        r = probe("MODULE\tDemo", "MODULE\tDemo.X", "CONST\tDemo.a\tDemo.X\ttrue\t-\tpropext")
+        r = probe("MODULE\tDemo", "MODULE\tDemo.X", "CONST\tDemo.a\tDemo.X\ttrue\t-\tpropext\t")
         self.assertEqual(pa.evaluate(r, ["Demo", "Demo.X"], ["Demo.a"], {"Demo.a"}, LIB), [])
+
+
+NO_KIND = "(a constant of a `Demo` / `Demo.*` module has none of: opaque, unsafe, partial, implemented_by, extern)"
+
+
+RANGE = "2:0:2:4:2:5"
+
+
+def row(name: str, kinds: str, ranges: str = RANGE, module: str = "Demo", axioms: str = "") -> str:
+    """The `CONST` row of the constant `name` of the module `module` that is no theorem, with the fifth field
+    `ranges`, the axioms field `axioms` and the kinds field `kinds`."""
+    return f"CONST\t{name}\t{module}\tfalse\t{ranges}\t{axioms}\t{kinds}"
+
+
+class Kinds(unittest.TestCase):
+    def failures(self, *rows: str) -> list[str]:
+        """The failures of `pa.evaluate` for the library `Demo` on the rows `rows` and a `MODULE` row of `Demo`."""
+        return pa.evaluate(probe("MODULE\tDemo", *rows), ["Demo"], [], set(), LIB)
+
+    def test_each_kind_of_a_library_constant_with_a_range_fails_with_the_kind_line(self) -> None:
+        for kind in ("opaque", "unsafe", "partial", "implemented_by", "extern"):
+            for module in ("Demo", "Demo.X", "Demo.X.Y"):
+                with self.subTest(kind=kind, module=module):
+                    r = probe(f"MODULE\t{module}", row("Demo.c", kind, module=module))
+                    failures = pa.evaluate(r, [module], [], set(), LIB)
+                    expected = [f"`Demo.c`: has the kind {kind} {NO_KIND}"]
+                    self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_kinds_of_one_constant_are_one_line_in_the_order_of_the_five_and_then_of_the_row(self) -> None:
+        failures = self.failures(
+            row("Demo.c", "extern,unsafe,opaque"),
+            row("Demo.b", "zeta,extern,alpha,opaque"),
+            row("Demo.d", "extern,implemented_by,partial,unsafe,opaque"),
+            row("Demo.e", "extern,opaque,extern"),
+        )
+        expected = [
+            f"`Demo.b`: has the kind opaque, extern, zeta, alpha {NO_KIND}",
+            f"`Demo.c`: has the kind opaque, unsafe, extern {NO_KIND}",
+            f"`Demo.d`: has the kind opaque, unsafe, partial, implemented_by, extern {NO_KIND}",
+            f"`Demo.e`: has the kind opaque, extern {NO_KIND}",
+        ]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_constant_with_a_kind_and_no_range_is_not_failed(self) -> None:
+        rows = (
+            row("Demo.f._unsafe_rec", "partial", "-"),
+            row("Demo.T.ctorIdx", "implemented_by", "-"),
+            row("Demo.T.ctorIdx._impl", "unsafe", "-"),
+            row("Demo.g.unsafe_1", "unsafe", "-"),
+            row("Demo.g.unsafe_impl_2", "opaque,implemented_by", "-"),
+            row("Demo.h", "opaque,unsafe,partial,implemented_by,extern", "-"),
+        )
+        for one in rows:
+            with self.subTest(row=one):
+                result = probe("MODULE\tDemo", one)
+                got = ([(c.ranged, bool(c.kinds)) for c in result.consts], pa.evaluate(result, ["Demo"], [], set(), LIB))
+                self.assertEqual(got, ([(False, True)], []), f"expected {([(False, True)], [])}, observed {got}")
+        failures = self.failures(*rows)
+        self.assertEqual(failures, [], f"the six rows together: expected [], observed {failures}")
+        failures = self.failures(*rows, row("Demo.T.ctorIdx.x", "implemented_by"))
+        expected = [f"`Demo.T.ctorIdx.x`: has the kind implemented_by {NO_KIND}"]
+        self.assertEqual(failures, expected, f"with one row that has a range: expected {expected}, observed {failures}")
+
+    def test_constant_with_a_kind_and_a_fifth_field_that_is_not_six_numbers_fails_with_the_kind_line(self) -> None:
+        for field, kind in (("1:2:3", "opaque"), ("", "extern"), ("x", "unsafe"), ("--", "partial")):
+            with self.subTest(field=field):
+                result = probe("MODULE\tDemo", row("Demo.i", kind, field))
+                got = ([(c.ranges, c.ranged) for c in result.consts], pa.evaluate(result, ["Demo"], [], set(), LIB))
+                expected = ([(None, True)], [f"`Demo.i`: has the kind {kind} {NO_KIND}"])
+                self.assertEqual(got, expected, f"expected {expected}, observed {got}")
+
+    def test_opaque_constant_with_a_partial_unsafe_rec_companion_has_the_kinds_opaque_and_partial(self) -> None:
+        for name in ("Demo.p", "_private.Demo.0.Demo.p", "Demo.instOrdT.ord"):
+            for companion_module in ("Demo", "Demo.X", "DemoLint"):
+                with self.subTest(name=name, companion_module=companion_module):
+                    failures = self.failures(
+                        row(name, "opaque"), row(f"{name}._unsafe_rec", "partial", "-", companion_module)
+                    )
+                    expected = [f"`{pa.display_name(name)}`: has the kind opaque, partial {NO_KIND}"]
+                    self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+        failures = self.failures(row("Demo.p", "opaque,partial"), row("Demo.p._unsafe_rec", "partial", "-"))
+        expected = [f"`Demo.p`: has the kind opaque, partial {NO_KIND}"]
+        self.assertEqual(failures, expected, f"a row with both kinds: expected {expected}, observed {failures}")
+        failures = self.failures(row("Demo.p", "extern,opaque"), row("Demo.p._unsafe_rec", "unsafe,partial", "-"))
+        expected = [f"`Demo.p`: has the kind opaque, partial, extern {NO_KIND}"]
+        self.assertEqual(failures, expected, f"a row with two kinds: expected {expected}, observed {failures}")
+
+    def test_opaque_constant_with_no_partial_companion_of_its_name_has_the_kind_opaque(self) -> None:
+        for companion in (
+            None,
+            row("Demo.p._unsafe_rec", "", "-"),
+            row("Demo.p._unsafe_rec", "unsafe", "-"),
+            row("Demo.p._unsafe_rec", "partially", "-"),
+            row("Demo.py._unsafe_rec", "partial", "-"),
+            row("Demo.p.x._unsafe_rec", "partial", "-"),
+            row("Demo.p_unsafe_rec", "partial", "-"),
+            row("Demo.p._unsafe_rec.x", "partial", "-"),
+            row("Demo.p._unsafe_rec_1", "partial", "-"),
+            row("Demo._unsafe_rec", "partial", "-"),
+            row("_private.Demo.0.Demo.p._unsafe_rec", "partial", "-"),
+            row("Other.p._unsafe_rec", "partial", "-"),
+        ):
+            with self.subTest(companion=companion):
+                failures = self.failures(row("Demo.p", "opaque"), *([] if companion is None else [companion]))
+                expected = [f"`Demo.p`: has the kind opaque {NO_KIND}"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_constant_with_no_opaque_kind_gets_no_partial_from_a_companion(self) -> None:
+        companion = row("Demo.f._unsafe_rec", "partial", "-")
+        failures = self.failures(row("Demo.f", ""), companion)
+        self.assertEqual(failures, [], f"a constant with no kind: expected [], observed {failures}")
+        for kinds in ("unsafe", "implemented_by", "extern", "unsafe,extern"):
+            with self.subTest(kinds=kinds):
+                failures = self.failures(row("Demo.f", kinds), companion)
+                expected = [f"`Demo.f`: has the kind {kinds.replace(',', ', ')} {NO_KIND}"]
+                self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_constant_of_a_module_outside_the_library_is_not_failed_for_a_kind(self) -> None:
+        for module in ("DemoLint", "DemoTest", "DemoX", "DemoLint.X", "Other.Demo", "demo", ""):
+            with self.subTest(module=module):
+                rows = [row("Demo.c", kind, module=module) for kind in pa.KINDS]
+                rows.append(row("Demo.d", "opaque,unsafe,partial,implemented_by,extern", module=module))
+                r = probe("MODULE\tDemo", *rows)
+                got = (len(r.consts), [c.kinds for c in r.consts][-1], pa.evaluate(r, ["Demo"], [], set(), LIB))
+                expected = (6, ("opaque", "unsafe", "partial", "implemented_by", "extern"), [])
+                self.assertEqual(got, expected, f"module {module!r}: expected {expected}, observed {got}")
+
+    def test_kind_line_has_the_display_name_and_stands_after_the_axiom_line_of_its_constant(self) -> None:
+        r = probe(
+            "MODULE\tDemo",
+            "MODULE\tDemoLint",
+            row("Demo.z", "", axioms="sorryAx"),
+            row("_private.Demo.0.Demo.p._unsafe_rec", "partial", "-", axioms="sorryAx,propext"),
+            row("Demo.Linter.ctx", "opaque", module="DemoLint", axioms="sorryAx"),
+            row("_private.Demo.0.Demo.p", "opaque", axioms="propext"),
+            row("Demo.q", "unsafe", axioms="sorryAx"),
+            row("Demo.a", "extern"),
+        )
+        failures = pa.evaluate(r, ["Demo"], [], set(), LIB)
+        allowed = "(allowed: Classical.choice, Quot.sound, propext)"
+        expected = [
+            f"`Demo.Linter.ctx`: depends on sorryAx {allowed}",
+            f"`Demo.a`: has the kind extern {NO_KIND}",
+            f"`Demo.q`: depends on sorryAx {allowed}",
+            f"`Demo.q`: has the kind unsafe {NO_KIND}",
+            f"`Demo.z`: depends on sorryAx {allowed}",
+            f"`Demo.p`: has the kind opaque, partial {NO_KIND}",
+            f"`Demo.p._unsafe_rec`: depends on sorryAx {allowed}",
+        ]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_kind_line_holds_the_library_name_of_the_call(self) -> None:
+        r = probe("MODULE\tOther", row("Other.c", "unsafe", module="Other"), row("Demo.c", "unsafe"))
+        failures = pa.evaluate(r, ["Other"], [], set(), "Other")
+        line = "`Other.c`: has the kind unsafe (a constant of a `Other` / `Other.*` module has none of: opaque, unsafe, partial, implemented_by, extern)"
+        self.assertEqual(failures, [line], f"expected {[line]}, observed {failures}")
+
+    def test_check_fails_a_library_constant_with_a_kind_and_counts_each_constant(self) -> None:
+        output = (
+            f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nMODULE\tDemoLint\n"
+            + "".join(
+                f"{one}\n"
+                for one in (
+                    row("Demo.p", "opaque"),
+                    row("Demo.p._unsafe_rec", "partial", "-"),
+                    row("Demo.clean", ""),
+                    row("Demo.f", ""),
+                    row("Demo.f._unsafe_rec", "partial", "-"),
+                    row("Demo.T.ctorIdx", "implemented_by", "-"),
+                    row("Demo.T.ctorIdx._impl", "unsafe", "-"),
+                    row("Demo.e", "extern"),
+                    row("Demo.Linter.ctx", "opaque", module="DemoLint"),
+                    row("Demo.Linter.ctx._unsafe_rec", "partial", "-", "DemoLint"),
+                )
+            )
+        )
+        with mock.patch.object(pa, "run_lake", lake_ok(output)), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_lakefile(root)
+            (root / "lean" / "Demo.lean").write_text("", encoding="utf-8")
+            (root / "THEOREM_MAP.md").write_text(TABLE_HEAD, encoding="utf-8")
+            got = pa.check(root)
+        expected = (10, [f"`Demo.e`: has the kind extern {NO_KIND}", f"`Demo.p`: has the kind opaque, partial {NO_KIND}"])
+        self.assertEqual(got, expected, f"expected {expected}, observed {got}")
 
 
 NOT_A_CONSTANT = "is not a constant of a `Demo` / `Demo.*` module"
@@ -238,12 +463,12 @@ def lake_ok(output: str):
 
 class MapRows(unittest.TestCase):
     def test_stale_id_fails_with_name_and_line(self) -> None:
-        r = probe("MODULE\tDemo", "CONST\tDemo.instCopy\tDemo\tfalse\t-\t")
+        r = probe("MODULE\tDemo", "CONST\tDemo.instCopy\tDemo\tfalse\t-\t\t")
         failures = pa.unresolved_rows(r, {"Demo.instCopy": 43, "Demo.instCopyRenamed": 44}, LIB)
         self.assertEqual(failures, [f"THEOREM_MAP.md:44: `Demo.instCopyRenamed` {NOT_A_CONSTANT}"])
 
     def test_row_id_resolves_with_or_without_the_guillemets_of_the_constant(self) -> None:
-        r = probe("MODULE\tDemo", "CONST\tDemo.«odd name»\tDemo\ttrue\t-\t", "CONST\tDemo.plain\tDemo\ttrue\t-\t")
+        r = probe("MODULE\tDemo", "CONST\tDemo.«odd name»\tDemo\ttrue\t-\t\t", "CONST\tDemo.plain\tDemo\ttrue\t-\t\t")
         for lean_id in ("Demo.«odd name»", "Demo.odd name", "«Demo».plain", "Demo.plain"):
             with self.subTest(lean_id=lean_id):
                 failures = pa.unresolved_rows(r, {lean_id: 5}, LIB)
@@ -511,7 +736,7 @@ class MapRows(unittest.TestCase):
 
     def test_module_file_outside_the_library_that_is_not_utf8_is_one_line(self) -> None:
         output = f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nMODULE\tDemoLint\n" + "".join(
-            f"CONST\tDemo.Linter.{name}\tDemoLint\tfalse\t-\t\n" for name in ("allowedAxioms", "other")
+            f"CONST\tDemo.Linter.{name}\tDemoLint\tfalse\t-\t\t\n" for name in ("allowedAxioms", "other")
         )
         with mock.patch.object(pa, "run_lake", lake_ok(output)), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -526,7 +751,7 @@ class MapRows(unittest.TestCase):
 
     def test_lines_of_a_module_file_are_the_texts_between_newline_characters(self) -> None:
         source = "-- a\x0cb c\x85d\rtheorem Demo.fake : True := trivial\ntheorem Demo.t : True := trivial\n"
-        output = f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nCONST\tDemo.t\tDemo\ttrue\t2:0:2:8:2:14\t\n"
+        output = f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nCONST\tDemo.t\tDemo\ttrue\t2:0:2:8:2:14\t\t\n"
         with mock.patch.object(pa, "run_lake", lake_ok(output)), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_lakefile(root)
@@ -536,19 +761,19 @@ class MapRows(unittest.TestCase):
         self.assertEqual(got, (1, []), f"expected {(1, [])}, observed {got}")
 
     def test_constant_outside_library_modules_does_not_resolve(self) -> None:
-        r = probe("MODULE\tDemoLint", "CONST\tDemo.Linter.allowedAxioms\tDemoLint\tfalse\t-\t")
+        r = probe("MODULE\tDemoLint", "CONST\tDemo.Linter.allowedAxioms\tDemoLint\tfalse\t-\t\t")
         failures = pa.unresolved_rows(r, {"Demo.Linter.allowedAxioms": 7}, LIB)
         self.assertEqual(failures, [f"THEOREM_MAP.md:7: `Demo.Linter.allowedAxioms` {NOT_A_CONSTANT}"])
 
     def test_private_constant_resolves_only_by_its_display_name(self) -> None:
         full = "_private.Demo.X.0.Demo.h"
-        r = probe("MODULE\tDemo.X", f"CONST\t{full}\tDemo.X\ttrue\t-\t")
+        r = probe("MODULE\tDemo.X", f"CONST\t{full}\tDemo.X\ttrue\t-\t\t")
         failures = pa.unresolved_rows(r, {"Demo.h": 9, full: 10}, LIB)
         self.assertEqual(failures, [f"THEOREM_MAP.md:10: `{full}` {NOT_A_CONSTANT}"])
 
     def test_private_theorem_row_passes_print_axioms_and_check_theorem_map(self) -> None:
         source = "namespace Demo\nprivate theorem h : True := trivial\nend Demo\n"
-        output = f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nCONST\t_private.Demo.0.Demo.h\tDemo\ttrue\t2:0:2:16:2:17\t\n"
+        output = f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nCONST\t_private.Demo.0.Demo.h\tDemo\ttrue\t2:0:2:16:2:17\t\t\n"
         table = "| Lean id | Rust test | anchor |\n|---|---|---|\n| Demo.h | crates/p/tests/formalization_lean/a.rs::h | x |\n"
         witness = "/// THEOREM_MAP: Demo.h\n#[test]\nfn h() {}\n"
         with mock.patch.object(pa, "run_lake", lake_ok(output)), tempfile.TemporaryDirectory() as tmp:
@@ -579,7 +804,7 @@ class MapRows(unittest.TestCase):
             rows = {i: line for i, (_, line) in pa.ctm.map_rows(map_path)[0].items()}
         expected = {"Demo.instCopy": 3, "mathlib:Foo.bar": 4, "Demo.instMul": 5}
         self.assertEqual(rows, expected, f"rows of the written map: expected {expected}, observed {rows}")
-        consts = [f"CONST\t{i}\tDemo.X\tfalse\t-\t" for i in rows]
+        consts = [f"CONST\t{i}\tDemo.X\tfalse\t-\t\t" for i in rows]
         self.assertEqual(pa.unresolved_rows(probe("MODULE\tDemo.X", *consts), rows, LIB), [])
         for lean_id, line in rows.items():
             if lean_id.startswith(pa.MATHLIB_PREFIX):
@@ -589,7 +814,7 @@ class MapRows(unittest.TestCase):
             self.assertEqual(failures, [f"THEOREM_MAP.md:{line}: `{lean_id}` {NOT_A_CONSTANT}"])
 
     def test_check_reports_stale_row(self) -> None:
-        output = f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nCONST\tDemo.instCopy\tDemo\tfalse\t-\t\nMATHLIB\tFoo.bar\ttrue\n"
+        output = f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nCONST\tDemo.instCopy\tDemo\tfalse\t-\t\t\nMATHLIB\tFoo.bar\ttrue\n"
         table = (
             "| Lean id | Rust test | anchor |\n|---|---|---|\n"
             "| Demo.instCopy | crates/p/tests/formalization_lean/a.rs::f | x |\n"
@@ -749,7 +974,7 @@ class Contract(unittest.TestCase):
                         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
     def test_contract_row_with_false_beside_the_other_rows_gives_the_same_line(self) -> None:
-        stdout = f"CONTRACT\tDemo.Linter.allowedAxioms\tfalse\n{ALLOWED_ROW}\nMODULE\tDemo\nCONST\tDemo.d\tDemo\tfalse\t-\tsorryAx\n"
+        stdout = f"CONTRACT\tDemo.Linter.allowedAxioms\tfalse\n{ALLOWED_ROW}\nMODULE\tDemo\nCONST\tDemo.d\tDemo\tfalse\t-\tsorryAx\t\n"
         got = self.check(lake_probe(0, stdout))
         expected = (0, [NO_CONTRACT_NAME])
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
@@ -765,7 +990,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(got, (0, [line]), f"expected {(0, [line])!r}, observed {got!r}")
 
     def test_exit_0_with_no_contract_row_fails_with_a_line_that_names_the_row(self) -> None:
-        got = self.check(lake_probe(0, f"{ALLOWED_ROW}\nMODULE\tDemo\nCONST\tDemo.d\tDemo\tfalse\t-\t\n"))
+        got = self.check(lake_probe(0, f"{ALLOWED_ROW}\nMODULE\tDemo\nCONST\tDemo.d\tDemo\tfalse\t-\t\t\n"))
         expected = (1, ["probe printed no CONTRACT row (Demo.Linter.allowedAxioms)"])
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
@@ -777,7 +1002,7 @@ class Contract(unittest.TestCase):
                 self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
     def test_contract_row_with_true_and_exit_0_passes(self) -> None:
-        got = self.check(lake_probe(0, f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nCONST\tDemo.d\tDemo\tfalse\t-\t\n"))
+        got = self.check(lake_probe(0, f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nCONST\tDemo.d\tDemo\tfalse\t-\t\t\n"))
         self.assertEqual(got, (1, []), f"expected {(1, [])!r}, observed {got!r}")
 
     def test_contract_row_with_the_wrong_field_count_is_malformed_and_is_not_a_contract_row(self) -> None:
@@ -827,7 +1052,7 @@ class LibraryName(unittest.TestCase):
                     self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")
 
     def test_library_name_of_the_lakefile_goes_to_the_build_check_the_probe_and_the_row_line(self) -> None:
-        output = f"CONTRACT\tOther.Linter.allowedAxioms\ttrue\n{ALLOWED_ROW}\nMODULE\tOther\nCONST\tOther.a\tOther\tfalse\t-\t\nCONST\tDemo.b\tDemo\tfalse\t-\t\n"
+        output = f"CONTRACT\tOther.Linter.allowedAxioms\ttrue\n{ALLOWED_ROW}\nMODULE\tOther\nCONST\tOther.a\tOther\tfalse\t-\t\t\nCONST\tDemo.b\tDemo\tfalse\t-\t\t\n"
         table = TABLE_HEAD + "| Other.a | x | y |\n| Demo.b | x | y |\n"
         calls: list[list[str]] = []
         probes: list[str] = []
@@ -850,6 +1075,8 @@ class LibraryName(unittest.TestCase):
         head = (
             "import Lean.Util.CollectAxioms\n"
             "import Lean.DeclarationRange\n"
+            "import Lean.Compiler.ImplementedByAttr\n"
+            "import Lean.Compiler.ExternAttr\n"
             "import Other\n"
             "import OtherLint\n"
             "\n"
@@ -949,7 +1176,7 @@ class ThisRepo(unittest.TestCase):
         rows = {i: line for i, (_, line) in pa.ctm.map_rows(REPO / "THEOREM_MAP.md")[0].items()}
         own = [i for i in rows if not i.startswith(pa.MATHLIB_PREFIX)]
         self.assertTrue(own, f"expected a row with no `mathlib:` prefix, observed the rows {sorted(rows)}")
-        consts = [f"CONST\t{i}\t{lib}.X\tfalse\t-\t" for i in rows]
+        consts = [f"CONST\t{i}\t{lib}.X\tfalse\t-\t\t" for i in rows]
         failures = pa.unresolved_rows(probe(f"MODULE\t{lib}.X", *consts), rows, lib)
         self.assertEqual(failures, [], f"each row has a constant: expected [], observed {failures}")
         for lean_id in own:
@@ -958,6 +1185,18 @@ class ThisRepo(unittest.TestCase):
                 failures = pa.unresolved_rows(probe(f"MODULE\t{lib}.X", *rest), rows, lib)
                 expected = [f"THEOREM_MAP.md:{rows[lean_id]}: `{lean_id}` is not a constant of a `{lib}` / `{lib}.*` module"]
                 self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+        prefix = "mathlib:"
+        mathlib = {i: i[len(prefix) :] for i in rows if i.startswith(prefix)}
+        held = [f"MATHLIB\t{name}\ttrue" for name in mathlib.values()]
+        failures = pa.unresolved_mathlib_rows(probe(*held), rows)
+        self.assertEqual(failures, [], f"each `mathlib:` name held: expected [], observed {failures}")
+        for lean_id, name in mathlib.items():
+            expected = [f"THEOREM_MAP.md:{rows[lean_id]}: `{lean_id}` is not a constant of the environment of the probe"]
+            others = [row for row in held if row != f"MATHLIB\t{name}\ttrue"]
+            for label, result in (("no row", probe(*others)), ("false", probe(*others, f"MATHLIB\t{name}\tfalse"))):
+                with self.subTest(lean_id=lean_id, label=label):
+                    failures = pa.unresolved_mathlib_rows(result, rows)
+                    self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
 
 
 if __name__ == "__main__":

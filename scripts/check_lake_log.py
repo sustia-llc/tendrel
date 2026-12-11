@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a `lake build` log for warning lines and for the audit line of the test library.
+"""Check a `lake build` log for warning lines, for error lines and for the audit line of the test library.
 
 Reads `REPO_ROOT/lean/lakefile.lean` and takes the library names `<L>`,
 `<L>Lint` and `<T>` from it with `lakefile_names.library_names`. A given
@@ -17,14 +17,18 @@ lines at `\\n`. It removes each control sequence from a line: `ESC [`, then
 bytes from `0` to `?`, then bytes from space to `/`, then one byte from `@`
 to `~`. It then splits the line into pieces at `\\r`. A warning is a piece
 that contains `warning:`, or the line itself when it contains `warning:` and
-no piece does. An audit piece starts with
+no piece does. An error line is a piece that contains `error:`, or the line
+itself when it contains `error:` and no piece does. A piece that contains
+both texts is a warning and an error line. An audit piece starts with
 `info: <T>/Audit.lean:<n>:<n>: <t> audit: <n> files, <n> imported`.
 
-Exit 0 when the log has no warning and exactly one audit piece, printing
-`check_lake_log: ok (1 audit line, 0 warning lines)`; exit 1 otherwise,
-printing `LOG:line: <the text>` per warning, then
+Exit 0 when the log has no warning, no error line and exactly one audit
+piece, printing
+`check_lake_log: ok (1 audit line, 0 warning lines, 0 error lines)`; exit 1
+otherwise, printing `LOG:line: <the text>` per warning, then
+`LOG:line: <the text>` per error line, then
 `LOG: <n> audit line(s), expected exactly 1` when the count is not 1, then
-`check_lake_log: failed (<n> warning line(s), <n> audit line(s))`; or, when
+`check_lake_log: failed (<n> warning line(s), <n> error line(s), <n> audit line(s))`; or, when
 the log cannot be read, `LOG: missing` / `LOG: not readable: <error>`, then
 `check_lake_log: failed (log not read)`; or, when `library_names` gives a
 failure line, that line, which names the lakefile, then
@@ -47,6 +51,7 @@ import lakefile_names  # noqa: E402
 
 USAGE = "Usage: check_lake_log.py LOG [REPO_ROOT]"
 WARNING = "warning:"
+ERROR = "error:"
 CSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
@@ -59,22 +64,31 @@ def audit_re(name: str) -> re.Pattern[str]:
     )
 
 
-def scan(text: str, audit: re.Pattern[str]) -> tuple[list[tuple[int, str]], int]:
-    """The (line number, text) pairs of the warnings of `text`, in order, and the number of pieces that
-    `audit` matches at their start. Lines are the parts of `text` between `\\n`. The pieces of a line are its
-    parts between `\\r`, after each match of `CSI_RE` is removed from the line. The warnings of a line are
-    its pieces that contain `warning:`; when no piece does and the line itself contains `warning:`, the
-    one warning is the line with one trailing `\\r` removed."""
+def marked(line: str, pieces: list[str], mark: str) -> list[str]:
+    """The pieces of `pieces` that contain `mark`; when none does and `line` contains `mark`, the one text
+    `line` with one trailing `\\r` removed."""
+    hits = [piece for piece in pieces if mark in piece]
+    if not hits and mark in line:
+        hits = [line.removesuffix("\r")]
+    return hits
+
+
+def scan(text: str, audit: re.Pattern[str]) -> tuple[list[tuple[int, str]], list[tuple[int, str]], int]:
+    """The (line number, text) pairs of the warnings of `text`, in order, those of its error lines, in order,
+    and the number of pieces that `audit` matches at their start. Lines are the parts of `text` between
+    `\\n`. The pieces of a line are its parts between `\\r`, after each match of `CSI_RE` is removed from the
+    line. The warnings of a line are its pieces that contain `warning:`; when no piece does and the line
+    itself contains `warning:`, the one warning is the line with one trailing `\\r` removed. The error lines
+    of a line are read the same way with `error:`."""
     warnings: list[tuple[int, str]] = []
+    errors: list[tuple[int, str]] = []
     audits = 0
     for lineno, line in enumerate(text.split("\n"), start=1):
         pieces = CSI_RE.sub("", line).split("\r")
-        hits = [piece for piece in pieces if WARNING in piece]
-        if not hits and WARNING in line:
-            hits = [line.removesuffix("\r")]
-        warnings.extend((lineno, hit) for hit in hits)
+        warnings.extend((lineno, hit) for hit in marked(line, pieces, WARNING))
+        errors.extend((lineno, hit) for hit in marked(line, pieces, ERROR))
         audits += sum(1 for piece in pieces if audit.match(piece))
-    return warnings, audits
+    return warnings, errors, audits
 
 
 def report(log: str, root: Path) -> int:
@@ -88,15 +102,16 @@ def report(log: str, root: Path) -> int:
         print(failure)
         print("check_lake_log: failed (log not read)")
         return 1
-    warnings, audits = scan(text, audit_re(names.test))
-    for lineno, piece in warnings:
+    warnings, errors, audits = scan(text, audit_re(names.test))
+    for lineno, piece in [*warnings, *errors]:
         print(f"{log}:{lineno}: {piece}")
     if audits != 1:
         print(f"{log}: {audits} audit line(s), expected exactly 1")
-    if warnings or audits != 1:
-        print(f"check_lake_log: failed ({len(warnings)} warning line(s), {audits} audit line(s))")
+    if warnings or errors or audits != 1:
+        counts = f"{len(warnings)} warning line(s), {len(errors)} error line(s), {audits} audit line(s)"
+        print(f"check_lake_log: failed ({counts})")
         return 1
-    print("check_lake_log: ok (1 audit line, 0 warning lines)")
+    print("check_lake_log: ok (1 audit line, 0 warning lines, 0 error lines)")
     return 0
 
 

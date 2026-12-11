@@ -18,6 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_copies as cc  # noqa: E402
 from test_lakefile_names import ascii_stdout, linked_script, write_lakefile  # noqa: E402
 
+REPO = Path(__file__).resolve().parent.parent
+
 M = "scripts/lean-bridge.sha256"
 A, B, C = b'print("a")\n', b'print("b")\n', b'print("c")\n'
 HA = "1c1c4ac5a0421f0eb043064dd07909ff116df495957319bebd4787936a23d090"
@@ -118,7 +120,7 @@ class Hash(unittest.TestCase):
 
 
 class Text(unittest.TestCase):
-    def test_manifest_path_is_the_constant_of_the_memo(self) -> None:
+    def test_manifest_path_is_scripts_lean_bridge_sha256(self) -> None:
         self.assertEqual(
             cc.MANIFEST, "scripts/lean-bridge.sha256", f"expected scripts/lean-bridge.sha256, observed {cc.MANIFEST}"
         )
@@ -784,6 +786,26 @@ class CommandLine(unittest.TestCase):
         got = (code, raw.getvalue(), out.errors)
         expected = (1, b"scripts/\\xe9.py: missing\ncheck_copies: failed (1 failure(s))\n", "strict")
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+
+class ThisRepo(unittest.TestCase):
+    def test_the_command_with_the_default_root_passes_on_the_manifest_of_this_repo_or_reports_that_it_has_none(
+        self,
+    ) -> None:
+        manifest = REPO / "scripts" / "lean-bridge.sha256"
+        got = main_output(["check_copies.py"])
+        if not os.path.lexists(manifest):
+            expected = (1, "scripts/lean-bridge.sha256: missing\ncheck_copies: failed (1 failure(s))\n", "")
+            self.assertEqual(got, expected, f"no manifest: expected {expected!r}, observed {got!r}")
+            return
+        lines = manifest.read_text(encoding="utf-8").removesuffix("\n").split("\n")
+        version = lines[0].removeprefix("# lean-bridge ")
+        listed = [line[66:] for line in lines[1:]]
+        expected = (0, f"check_copies: ok ({len(listed)} file(s), lean-bridge {version})\n", "")
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+        for name in ("scripts/check_copies.py", "scripts/test_check_copies.py"):
+            with self.subTest(name=name):
+                self.assertIn(name, listed, f"expected the path {name} in the manifest, observed {listed}")
 
 
 if __name__ == "__main__":
