@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit the axioms of every constant defined in the `<L>` library.
+"""Audit the axioms and the kinds of every constant defined in the `<L>` library.
 
 `<L>` and `<L>Lint` are the library name and the linter library name that
 `lakefile_names.library_names` reads from lean/lakefile.lean. When it gives a
@@ -25,11 +25,17 @@ then, in a second command, prints the axiom
 allowlist `<L>.Linter.allowedAxioms` and, for every constant of a
 `<L>` / `<L>.*` module and of `<L>Lint` (theorems, definitions,
 instances, private and auxiliary declarations alike), prints the axioms
-`Lean.collectAxioms` reports and its declaration ranges, or a `SKIP` row when
-the environment does not hold the constant; and, for the Lean id of every
-THEOREM_MAP.md row prefixed `mathlib:`, prints whether the environment of the
-probe holds the constant `String.toName` reads from the text after the prefix,
-guillemets included. Every `lake` call
+`Lean.collectAxioms` reports, its declaration ranges and its kinds, or a
+`SKIP` row when the environment does not hold the constant. The kinds of a
+constant are, in this order: `opaque` when its `ConstantInfo` is an
+`opaqueInfo`, `unsafe` when `ConstantInfo.isUnsafe` holds, `partial` when
+`ConstantInfo.isPartial` holds, `implemented_by` when
+`Lean.Compiler.getImplementedBy?` gives a name, and `extern` when
+`Lean.isExtern` holds. They are the seventh field of the `CONST` row, joined
+by `,`, and the field is empty for a constant with none. The probe also
+prints, for the Lean id of every THEOREM_MAP.md row prefixed `mathlib:`,
+whether its environment holds the constant `String.toName` reads from the
+text after the prefix, guillemets included. Every `lake` call
 runs with lean/ as the working directory, so elan selects the toolchain in
 lean/lean-toolchain. Exit 0 when the builds are current, no library file ends
 inside a block comment, a string literal, a `{…}` hole, a raw string
@@ -37,7 +43,11 @@ literal or a bracket that stays open, the probe prints a `CONTRACT` row with `tr
 the allowlist, every output line that starts with a row keyword and a tab
 (`CONTRACT`, `ALLOWED`, `MODULE`, `CONST`, `SKIP`,
 `MATHLIB`) has the field count of that row, the probe prints no `SKIP` row,
-every constant depends only on axioms in the allowlist, every library file is
+every constant depends only on axioms in the allowlist, no constant of a
+`<L>` / `<L>.*` module whose `CONST` row holds a declaration range (its fifth
+field is not `-`) has a kind (a constant of
+`<L>Lint`, and a constant whose row holds no declaration range, is printed
+with its kinds and is not failed for them), every library file is
 among the loaded modules, the theorems check_theorem_map scans equal the
 library's source theorems, THEOREM_MAP.md exists and
 `check_theorem_map.map_rows` reports no failure on it, the Lean id of every
@@ -47,7 +57,17 @@ constant's `_private.<module>.0.` prefix removed) of a constant of a `<L>`
 with the prefix removed, a Lean name with no tab (a guillemet component such
 as `«a.b»` is one component) that the probe reports as held; exit 1
 otherwise, printing each failure on its own line (a row failure names the id
-and its THEOREM_MAP.md line). On a `CONTRACT` row with `false`, with any exit
+and its THEOREM_MAP.md line). The lines of the constants are in the order of
+the constant names, a `_private.<module>.0.` prefix included. The line of a
+disallowed axiom is
+`` `<display name>`: depends on <axioms> (allowed: <allowlist>) ``, and the line
+of a kind, which stands after the axiom line of the same constant, is
+`` `<display name>`: has the kind <k>[, <k>…] (a constant of a `<L>` / `<L>.*` module has none of: opaque, unsafe, partial, implemented_by, extern) ``.
+Its kinds are the kinds of the row of the constant, and `partial` when that
+row has `opaque` and the rows hold a constant whose name is the name of this
+one followed by `._unsafe_rec` and whose kinds hold `partial`. The line lists
+them in the order opaque, unsafe, partial, implemented_by, extern, and then
+each other word in the order of the row. On a `CONTRACT` row with `false`, with any exit
 code of the probe, the failures are one line that names lean/<L>Lint.lean and
 the constant, then the THEOREM_MAP.md failures, and the output of Lean is not
 printed. On a stale build, a `lake` that cannot run and a
@@ -87,10 +107,15 @@ PRIVATE_PREFIX = "_private."
 KEYWORD_RE = re.compile(r"(?<![\w.'])(?:theorem|lemma)(?![\w'])")
 MATHLIB_PREFIX = "mathlib:"
 MATHLIB_NAME_RE = re.compile(ctm.NAME)
-ROW_FIELDS = {"CONTRACT": 3, "ALLOWED": 2, "MODULE": 2, "CONST": 6, "SKIP": 3, "MATHLIB": 3}
+ROW_FIELDS = {"CONTRACT": 3, "ALLOWED": 2, "MODULE": 2, "CONST": 7, "SKIP": 3, "MATHLIB": 3}
+KINDS = ("opaque", "unsafe", "partial", "implemented_by", "extern")
+OPAQUE, PARTIAL = "opaque", "partial"
+UNSAFE_REC = "._unsafe_rec"
 
 PROBE = """import Lean.Util.CollectAxioms
 import Lean.DeclarationRange
+import Lean.Compiler.ImplementedByAttr
+import Lean.Compiler.ExternAttr
 import @L@
 import @L@Lint
 
@@ -119,7 +144,13 @@ run_cmd do
         let pos := match r with
           | some r => s!"{r.range.pos.line}:{r.range.pos.column}:{r.selectionRange.pos.line}:{r.selectionRange.pos.column}:{r.selectionRange.endPos.line}:{r.selectionRange.endPos.column}"
           | none => "-"
-        IO.println s!"CONST\\t{n}\\t{m}\\t{thm}\\t{pos}\\t{String.intercalate "," (axs.toList.map toString)}"
+        let kinds : List String :=
+          (if ci matches .opaqueInfo _ then ["opaque"] else [])
+            ++ (if ci.isUnsafe then ["unsafe"] else [])
+            ++ (if ci.isPartial then ["partial"] else [])
+            ++ (if (Compiler.getImplementedBy? env n).isSome then ["implemented_by"] else [])
+            ++ (if isExtern env n then ["extern"] else [])
+        IO.println s!"CONST\\t{n}\\t{m}\\t{thm}\\t{pos}\\t{String.intercalate "," (axs.toList.map toString)}\\t{String.intercalate "," kinds}"
 """
 MATHLIB_PROBE = """  for s in ([{names}] : List String) do
     IO.println s!"MATHLIB\\t{{s}}\\t{{env.contains s.toName}}"
@@ -133,6 +164,8 @@ class Const:
     theorem: bool
     ranges: tuple[int, int, int, int, int, int] | None
     axioms: tuple[str, ...]
+    kinds: tuple[str, ...]  # the texts of the seventh field of the `CONST` row between its `,`, in its order
+    ranged: bool  # the fifth field of the `CONST` row is not `-`
 
 
 @dataclass
@@ -206,7 +239,15 @@ def parse_output(output: str) -> ProbeResult:
             nums = parts[4].split(":")
             ranges = tuple(int(x) for x in nums) if len(nums) == 6 and all(x.isdigit() for x in nums) else None
             result.consts.append(
-                Const(parts[1], parts[2], parts[3] == "true", ranges, tuple(a for a in parts[5].split(",") if a))
+                Const(
+                    parts[1],
+                    parts[2],
+                    parts[3] == "true",
+                    ranges,
+                    tuple(a for a in parts[5].split(",") if a),
+                    tuple(k for k in parts[6].split(",") if k),
+                    parts[4] != "-",
+                )
             )
     return result
 
@@ -248,7 +289,33 @@ def source_theorems(result: ProbeResult, read_lines) -> set[str]:
     return out
 
 
+def in_library(module: str, lib: str) -> bool:
+    """Whether the module name `module` is `lib` or starts with `lib` and a `.`."""
+    return module == lib or module.startswith(lib + ".")
+
+
+def line_kinds(c: Const, partial: set[str]) -> list[str]:
+    """The kinds of the kind line of the constant `c`, where `partial` holds the name, as the rows give it, of
+    each constant whose kinds hold `partial`: the kinds of `c`, and `partial` when they hold `opaque` and
+    `partial` holds the name of `c` followed by `._unsafe_rec`. Each kind of `KINDS` among them is listed one
+    time, in the order of `KINDS`; then each other word, in the order of the row of `c`."""
+    kinds = list(c.kinds)
+    if OPAQUE in kinds and c.name + UNSAFE_REC in partial:
+        kinds.append(PARTIAL)
+    return [k for k in KINDS if k in kinds] + [k for k in kinds if k not in KINDS]
+
+
 def evaluate(result: ProbeResult, on_disk: list[str], scanned: list[str], sources: set[str], lib: str) -> list[str]:
+    """The failures of the probe rows `result` for the library `lib`, in this order: a missing `CONTRACT` row;
+    a missing `ALLOWED` row or an empty allowlist; each row with the wrong field count; each `SKIP` row; each
+    module of `on_disk` that is not a `MODULE` row; then per constant, in the order of the names as the rows
+    give them, the line of
+    its axioms that are not in the allowlist, and then, for a constant of a module that `in_library` accepts
+    with `lib`, whose `ranged` holds and whose row has one kind or more, the line
+    `` `<display name>`: has the kind <k>[, <k>…] (a constant of a `<lib>` / `<lib>.*` module has none of: <KINDS>) ``
+    with the kinds of `line_kinds`; then each name of `scanned` that is not in `sources`, and each
+    name of `sources` that is not in `scanned`. A constant of another module, and a constant whose `ranged`
+    does not hold, is not failed for a kind."""
     failures: list[str] = []
     if result.contract is None:
         failures.append(f"probe printed no CONTRACT row ({lib}.Linter.allowedAxioms)")
@@ -265,11 +332,17 @@ def evaluate(result: ProbeResult, on_disk: list[str], scanned: list[str], source
     for m in on_disk:
         if m not in result.modules:
             failures.append(f"`{m}`: library file is not imported (transitively) by lean/{lib}.lean")
+    partial = {c.name for c in result.consts if PARTIAL in c.kinds}
     for c in sorted(result.consts, key=lambda c: c.name):
         bad = sorted(a for a in c.axioms if a not in allowed)
         if bad:
             failures.append(
                 f"`{display_name(c.name)}`: depends on {', '.join(bad)} (allowed: {', '.join(sorted(allowed))})"
+            )
+        if c.kinds and c.ranged and in_library(c.module, lib):
+            failures.append(
+                f"`{display_name(c.name)}`: has the kind {', '.join(line_kinds(c, partial))} "
+                f"(a constant of a `{lib}` / `{lib}.*` module has none of: {', '.join(KINDS)})"
             )
     scanned_set = {display_name(n) for n in scanned}
     for n in sorted(scanned_set - sources):
@@ -281,7 +354,7 @@ def evaluate(result: ProbeResult, on_disk: list[str], scanned: list[str], source
 
 def library_const_names(result: ProbeResult, lib: str) -> set[str]:
     """The display names (`display_name`) of the constants of a `lib` / `lib.*` module."""
-    return {display_name(c.name) for c in result.consts if c.module == lib or c.module.startswith(lib + ".")}
+    return {display_name(c.name) for c in result.consts if in_library(c.module, lib)}
 
 
 def unresolved_rows(result: ProbeResult, rows: dict[str, int], lib: str) -> list[str]:

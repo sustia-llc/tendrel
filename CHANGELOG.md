@@ -2,6 +2,46 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- The 22 files that `scripts/lean-bridge.sha256` lists have the bytes of
+  the plugin `lean-bridge` 0.6.0. Eleven files `scripts/*.py` and the list
+  changed. `scripts/test_check_copies.py` has 44 tests,
+  `scripts/test_check_lake_log.py` 60, `scripts/test_check_lean_source.py`
+  92, `scripts/test_check_theorem_map.py` 189, `scripts/test_print_axioms.py`
+  91 and `scripts/test_probe_selftest.py` 55. The changes of the gates, per
+  script:
+- `scripts/check_lake_log.py`:
+  - It fails on a line that contains `error:`.
+  - Its ok line is
+    `check_lake_log: ok (1 audit line, 0 warning lines, 0 error lines)`.
+  - The last line of a run that fails on the counts is
+    `check_lake_log: failed (<n> warning line(s), <n> error line(s), <n> audit line(s))`.
+- `scripts/check_lean_source.py`:
+  - The words `opaque`, `unsafe`, `partial`, `implemented_by` and `extern`
+    are hits. `partial` is no hit in `lean/TendrelLint.lean`.
+  - The last line of a failed run is `check_lean_source: <n> failure(s)`.
+- `scripts/check_theorem_map.py`: the ok line holds the number of theorems,
+  the number of rows and the number of forbidden texts.
+- `scripts/print_axioms.py`:
+  - It fails a constant of a module `Tendrel` or `Tendrel.*` that has a
+    declaration range and a kind. The kinds are `opaque`, `unsafe`,
+    `partial`, `implemented_by` and `extern`.
+  - The `CONST` row of the probe has a seventh field.
+- `scripts/probe_selftest.py`:
+  - It plants six kind plants: an `opaque` declaration, two `partial def`,
+    an `unsafe def`, a definition with `@[implemented_by]` and a definition
+    with `@[extern]`.
+  - It also plants two recursive definitions and two inductive types, which
+    are no kind plants.
+  - Its ok line is
+    `probe_selftest: ok (6 axiom plants, 6 kind plants reported)`.
+- `CLAUDE.md` and `README.md`: the five scan words, the kind check of
+  `scripts/print_axioms.py` and the `error:` lines of
+  `scripts/check_lake_log.py`.
+
 ## [0.4.1] - 2026-12-04
 
 ### Added

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Find the words `sorry`, `admit`, `native_decide` and `sorryAx`, the word
-`native` (as in `decide +native` or `(config := { native := true })`) and the
+`native` (as in `decide +native` or `(config := { native := true })`), the
+words `opaque`, `unsafe`, `partial`, `implemented_by` and `extern`, and the
 keyword `axiom` in the Lean sources under lean/.
 
 Scans every `*.lean` file under lean/ that the walk of `lean_sources` finds,
@@ -8,7 +9,14 @@ after blanking line
 comments (`--`), nested block comments and docstrings (`/- … -/`), string
 literals (`"…"`, raw `r"…"` / `r#"…"#`; the `{…}` holes of a string that
 directly follows an identifier ending in `!`, such as `s!`, `m!` or `f!`, stay
-code) and char literals. The word `sorryAx` is also a hit when written
+code) and char literals. Each of these words is a hit wherever it stands in
+the blanked code with no word character, `.`, `'`, backtick or `«` directly
+before it and no word character, `'` or `»` directly after it: inside a
+bracket, inside an attribute `@[…]`, and as the name of a definition, a field
+or a variable. So `unsafe (f x)`, `@[extern "c"]`, `@[implemented_by f]` and
+`def extern : Nat := 1` are hits, and `partial_fixpoint` and `unsafeCast` are
+not. The kind of such a hit is the word. The word `sorryAx` is also a hit
+when written
 `«sorryAx»`, `_root_.sorryAx` or `_root_.«sorryAx»`. The keyword `axiom` is a
 hit where it starts a command (`command_scan`): outside each `«…»`, with no
 bracket `(`, `[`, `{` or `⟨` open before it in the file, and not directly after
@@ -33,12 +41,22 @@ per folder that the walk cannot list and per symlink to a folder; or those
 folder and symlink lines and the one failure line of `library_names`, with no
 file scanned; exit
 2, printing the usage line on stderr, when the argument count is not 0 or 1.
+The last line of an exit 0 is `check_lean_source: ok (<n> file(s))`, and the
+last line of an exit 1 is `check_lean_source: <n> failure(s)`, with the number
+of lines before it.
 A line number counts the `"\\n"` characters before the hit.
 
 The word `sorryAx` is not a hit in a file of the folder `lean/<T>/Plant/` or
 of a folder below it, where `<T>` is the test library name that
-`library_names` reads; `sorry`, `admit`, `native_decide`, `native` and `axiom`
-are hits in such a file.
+`library_names` reads; `sorry`, `admit`, `native_decide`, `native`, `opaque`,
+`unsafe`, `partial`, `implemented_by`, `extern` and `axiom` are hits in such a
+file.
+
+The word `partial` is not a hit in the one file whose path from REPO_ROOT is
+`lean/<L>Lint.lean`, where `<L>Lint` is the linter library name that
+`library_names` reads; `opaque`, `unsafe`, `implemented_by` and `extern` are
+hits in that file, and `partial` is a hit in each other file, a file of the
+name `<L>Lint.lean` in another folder included.
 
 REPO_ROOT has its symbolic links resolved. It defaults to the parent of the
 folder of the absolute path of this script, `.` and `..` segments removed,
@@ -65,13 +83,15 @@ WORD_START = r"(?<![\w.'`«])"
 WORD_END = r"(?![\w'»])"
 SORRY_AX = "sorryAx"
 SORRY_RE = re.compile(
-    rf"{WORD_START}(?:(sorry|admit|native_decide)|(?:_root_\.)?(?:«{SORRY_AX}»|{SORRY_AX})){WORD_END}"
+    rf"{WORD_START}(?:(sorry|admit|native_decide|opaque|unsafe|partial|implemented_by|extern)"
+    rf"|(?:_root_\.)?(?:«{SORRY_AX}»|{SORRY_AX})){WORD_END}"
 )
 NATIVE_RE = re.compile(rf"{WORD_START}native{WORD_END}")
 CHAR_RE = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'")
 RAW_RE = re.compile(r'r(#*)"')
 PLANT = "Plant"
 PLANT_EXEMPT = SORRY_AX
+LINT_EXEMPT = "partial"
 
 # The characters of a Lean identifier, from the Lean 4.36.0 source `src/lean/Init/Meta/Defs.lean`: `isLetterLike`
 # (line 101), `isSubScriptAlnum` (line 114), `isIdFirst` (line 120) and `isIdRest` (line 133). `Char.isAlpha` and
@@ -279,7 +299,8 @@ def code_hits(code: str) -> list[tuple[int, str]]:
     """The (line, kind) hits in `code`, a Lean source that `blank_code` blanked. The lines of `code` are the
     texts between its `"\\n"` characters, numbered from 1. A word stands with no word character, `.`, `'`,
     backtick or `«` directly before it and no word character, `'` or `»` directly after it. Per line the hits
-    are: each word `sorry`, `admit` and `native_decide`, with the word as the kind, and each word `sorryAx`,
+    are: each word `sorry`, `admit`, `native_decide`, `opaque`, `unsafe`, `partial`, `implemented_by` and
+    `extern`, with the word as the kind, and each word `sorryAx`,
     `«sorryAx»`, `_root_.sorryAx` and `_root_.«sorryAx»`, with the kind `sorryAx`, in the order of the line;
     then each word `native`, with the kind `native`; then each `axiom` among `command_words(code, AXIOM_RE)`,
     with the kind `axiom declaration`."""
@@ -347,6 +368,11 @@ def in_plant_folder(parts: tuple[str, ...], test: str) -> bool:
     return parts[:3] == ("lean", test, PLANT)
 
 
+def is_lint_file(parts: tuple[str, ...], lint: str) -> bool:
+    """Whether `parts`, the segments of a path from the repo root, are `lean` and `<lint>.lean`."""
+    return parts == ("lean", f"{lint}.lean")
+
+
 def check(root: Path) -> list[str]:
     return report(root)[0]
 
@@ -361,8 +387,9 @@ def report(root: Path) -> tuple[list[str], int]:
     literal, that construct at the line where it opens, or, when it ends inside none of those and a bracket
     of its blanked source stays open, the line `ends inside …` of `open_bracket` at the line of that bracket.
     A hit of the kind `sorryAx` is left out for a file
-    that `in_plant_folder` accepts with the test library name of `library_names`. Each path under `lean/` is
-    printed from `root`."""
+    that `in_plant_folder` accepts with the test library name of `library_names`. A hit of the kind `partial`
+    is left out for the file that `is_lint_file` accepts with the linter library name of `library_names`.
+    Each path under `lean/` is printed from `root`."""
     lean = root / "lean"
     if not lean.is_dir():
         return [f"{lean}: not a directory"], 0
@@ -380,8 +407,11 @@ def report(root: Path) -> tuple[list[str], int]:
             continue
         code, still_open = blank_code(text)
         hits = code_hits(code)
-        if in_plant_folder(path.relative_to(root).parts, names.test):
+        parts = path.relative_to(root).parts
+        if in_plant_folder(parts, names.test):
             hits = [hit for hit in hits if hit[1] != PLANT_EXEMPT]
+        if is_lint_file(parts, names.lint):
+            hits = [hit for hit in hits if hit[1] != LINT_EXEMPT]
         if still_open is None:
             still_open = open_bracket(code)
         if still_open is not None:
@@ -397,7 +427,7 @@ def command(root: Path) -> int:
     for f in failures:
         print(f)
     if failures:
-        print(f"check_lean_source: {len(failures)} hit(s)")
+        print(f"check_lean_source: {len(failures)} failure(s)")
         return 1
     print(f"check_lean_source: ok ({count} file(s))")
     return 0

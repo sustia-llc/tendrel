@@ -19,7 +19,7 @@ from test_lakefile_names import linked_lean  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 
-OK = "check_lake_log: ok (1 audit line, 0 warning lines)\n"
+OK = "check_lake_log: ok (1 audit line, 0 warning lines, 0 error lines)\n"
 NO_NAMES = "check_lake_log: failed (library names not read)\n"
 NO_LOG = "check_lake_log: failed (log not read)\n"
 LIBS = "lean_lib «Demo»\nlean_lib «DemoLint»\n"
@@ -87,8 +87,20 @@ Build completed successfully (4355 jobs).
 """
 
 
-def failed(warnings: int, audits: int) -> str:
-    return f"check_lake_log: failed ({warnings} warning line(s), {audits} audit line(s))\n"
+FAILED_BUILD = """\
+✔ [4351/4355] Built DemoTest.Plant.PlainTheorem (1.4s)
+✖ [4353/4355] Building DemoTest.Audit (1.4s)
+trace: .> LEAN_PATH=/repo/lean/.lake/build/lib/lean /toolchain/bin/lean /repo/lean/DemoTest/Audit.lean --json
+error: DemoTest/Audit.lean:18:0: demoTest audit: DemoTest.Audit does not import DemoTest.Lint
+info: DemoTest/Audit.lean:18:0: demoTest audit: 38 files, 37 imported DemoTest modules
+Some required targets logged failures:
+- DemoTest.Audit
+error: build failed
+"""
+
+
+def failed(warnings: int, audits: int, errors: int = 0) -> str:
+    return f"check_lake_log: failed ({warnings} warning line(s), {errors} error line(s), {audits} audit line(s))\n"
 
 
 def no_audit(audits: int = 0) -> str:
@@ -180,8 +192,6 @@ class Main(unittest.TestCase):
             prefix + "demotest audit: 38 files, 37 imported DemoTest modules",
             prefix + "DemoTest audit: 38 files, 37 imported DemoTest modules",
             prefix + "demoTest audit: 38 files",
-            "error: DemoTest/Audit.lean:19:0: demoTest audit: A does not import B",
-            "error: DemoTest/Audit.lean:19:0: demoTest audit: 38 files, 37 imported DemoTest modules",
             "info: DemoTest/Lint.lean:19:0: demoTest audit: 38 files, 37 imported DemoTest modules",
             "info: OtherTest/Audit.lean:19:0: otherTest audit: 38 files, 37 imported OtherTest modules",
             "info: OtherTest/Audit.lean:19:0: demoTest audit: 38 files, 37 imported DemoTest modules",
@@ -193,6 +203,60 @@ class Main(unittest.TestCase):
             with self.subTest(line=line):
                 self.assert_run(line + "\n", (1, no_audit() + failed(0, 0)))
                 self.assert_run(line + "\n" + AUDIT, (0, OK))
+
+    def test_error_line_with_the_audit_text_is_an_error_line_and_is_not_counted_as_an_audit_line(self) -> None:
+        for line in (
+            "error: DemoTest/Audit.lean:19:0: demoTest audit: A does not import B",
+            "error: DemoTest/Audit.lean:19:0: demoTest audit: 38 files, 37 imported DemoTest modules",
+        ):
+            with self.subTest(line=line):
+                self.assert_run(line + "\n", (1, f"LOG:1: {line}\n" + no_audit() + failed(0, 0, 1)))
+                self.assert_run(line + "\n" + AUDIT, (1, f"LOG:1: {line}\n" + failed(0, 1, 1)))
+
+    def test_one_error_line_fails_and_names_its_line_number(self) -> None:
+        expected = "LOG:2: error: build failed\n" + failed(0, 1, 1)
+        self.assert_run("Built Demo\nerror: build failed\n" + AUDIT, (1, expected))
+        self.assert_run(AUDIT + "error: build failed\n", (1, expected))
+
+    def test_error_inside_a_longer_line_fails(self) -> None:
+        line = "error: Demo.lean:15:9: unknown identifier `x`"
+        for content, lineno in ((AUDIT + line + "\n", 2), (AUDIT + "\n\n  lake: " + line + " (1)\n", 4)):
+            with self.subTest(content=content):
+                shown = content.split("\n")[lineno - 1]
+                self.assert_run(content, (1, f"LOG:{lineno}: {shown}\n" + failed(0, 1, 1)))
+
+    def test_text_with_error_and_no_colon_directly_after_it_is_no_error_line(self) -> None:
+        for line in (
+            "info: DemoTest/Lint.lean:16:0: -- Found 0 errors in 336 declarations",
+            "error : x",
+            "errors: 0",
+            "Error: x",
+            "ERROR: x",
+        ):
+            with self.subTest(line=line):
+                self.assert_run(line + "\n" + AUDIT, (0, OK))
+
+    def test_warning_lines_are_printed_before_error_lines_and_both_are_counted(self) -> None:
+        content = "error: a\nwarning: b\n" + AUDIT + "error: c\nwarning: d\n"
+        expected = "LOG:2: warning: b\nLOG:5: warning: d\nLOG:1: error: a\nLOG:4: error: c\n" + failed(2, 1, 2)
+        self.assert_run(content, (1, expected))
+
+    def test_piece_with_both_texts_is_a_warning_and_an_error_line(self) -> None:
+        line = "warning: x error: y"
+        self.assert_run(line + "\n" + AUDIT, (1, f"LOG:1: {line}\nLOG:1: {line}\n" + failed(1, 1, 1)))
+
+    def test_error_and_no_audit_line_give_both_failures(self) -> None:
+        expected = "LOG:1: error: build failed\n" + no_audit() + failed(0, 0, 1)
+        self.assert_run("error: build failed\n", (1, expected))
+
+    def test_error_piece_is_reported_without_its_control_sequences_and_after_a_carriage_return(self) -> None:
+        content = "[1/2] Running\r\x1b[31merror: x\x1b[0m\n" + AUDIT
+        self.assert_run(content, (1, "LOG:1: error: x\n" + failed(0, 1, 1)))
+        self.assert_run("error: x\r\n" + AUDIT.replace("\n", "\r\n"), (1, "LOG:1: error: x\n" + failed(0, 1, 1)))
+
+    def test_error_that_a_control_sequence_match_hides_is_reported_as_the_line(self) -> None:
+        self.assert_run("\x1b[error: x\r\n" + AUDIT, (1, "LOG:1: \x1b[error: x\n" + failed(0, 1, 1)))
+        self.assert_run("a\rb \x1b[error: x\n" + AUDIT, (1, "LOG:1: a\rb \x1b[error: x\n" + failed(0, 1, 1)))
 
     def test_audit_line_with_other_numbers_of_one_or_more_digits_is_counted(self) -> None:
         for line in (
@@ -484,6 +548,21 @@ class BuildLogs(unittest.TestCase):
 
     def test_build_without_the_audit_line_fails(self) -> None:
         self.assert_run(NO_AUDIT_BUILD, (1, no_audit() + failed(0, 0)))
+
+    def test_build_that_failed_on_an_audit_error_fails_with_its_two_error_lines_and_one_audit_line(self) -> None:
+        expected = (
+            "LOG:4: error: DemoTest/Audit.lean:18:0: demoTest audit: DemoTest.Audit does not import DemoTest.Lint\n"
+            "LOG:8: error: build failed\n" + failed(0, 1, 2)
+        )
+        self.assert_run(FAILED_BUILD, (1, expected))
+
+    def test_build_that_failed_and_was_cut_before_its_last_line_fails(self) -> None:
+        cut = FAILED_BUILD.removesuffix("error: build failed\n")
+        expected = (
+            "LOG:4: error: DemoTest/Audit.lean:18:0: demoTest audit: DemoTest.Audit does not import DemoTest.Lint\n"
+            + failed(0, 1, 1)
+        )
+        self.assert_run(cut, (1, expected))
 
 
 class StringLiteralName(unittest.TestCase):

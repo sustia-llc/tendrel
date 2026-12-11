@@ -37,7 +37,10 @@ the root Cargo.toml: an entry `crates/<dir>` is that folder, and the entry
 `crates/*` is each folder directly under crates/. A `<dir>` is a name of
 word characters and `-`. The witness
 folder of a member is its tests/formalization_lean/. Exit 0,
-printing the number of its theorems and of the table rows, when lean/ is a
+printing `check_theorem_map: ok (<n> theorem(s), <n> row(s), <n> forbidden text(s))`
+with the number of its theorems, of the table rows and of the strings of
+`witness_forbidden_text`, which is 0 with no lean-bridge.toml, with no such
+key and with an empty list, when lean/ is a
 directory and the library has a file, no library file ends inside a block
 comment, a string literal, a `{…}` hole, a raw string literal or a bracket of
 its blanked code that stays open, and every
@@ -1020,9 +1023,10 @@ def check(root: Path) -> list[str]:
     return report(root)[0]
 
 
-def report(root: Path) -> tuple[list[str], int, int]:
-    """The failures of the repo at `root`, the number of `theorem`/`lemma` declarations scanned in its library
-    and the number of rows of its THEOREM_MAP.md table. The mode and the members are those of `cargo_layout`,
+def report(root: Path) -> tuple[list[str], int, int, int]:
+    """The failures of the repo at `root`, the number of `theorem`/`lemma` declarations scanned in its library,
+    the number of rows of its THEOREM_MAP.md table and the number of strings that `forbidden_texts` gives; the
+    three numbers are 0 when THEOREM_MAP.md is missing. The mode and the members are those of `cargo_layout`,
     the library name is that of `lakefile_names.library_names`, and the forbidden texts are those of
     `forbidden_texts`. In root mode the test column has the form `ROOT_TEST_REF_FORM` and `lints_failures`
     does not run. The library files are those of `library_files`; a failure of its walk whose path a failure
@@ -1036,7 +1040,7 @@ def report(root: Path) -> tuple[list[str], int, int]:
     failures: list[str] = []
     map_path = root / "THEOREM_MAP.md"
     if not map_path.is_file():
-        return [f"{map_path}: missing"], 0, 0
+        return [f"{map_path}: missing"], 0, 0, 0
     read_rows, row_failures = map_rows(map_path)
     rows = read_rows or {}
     failures.extend(row_failures)
@@ -1121,17 +1125,17 @@ def report(root: Path) -> tuple[list[str], int, int]:
                     f"{path}:{line}: `/// THEOREM_MAP: {lean_id}` is in a file that its row, "
                     f"THEOREM_MAP.md:{rows[lean_id][1]}, does not name"
                 )
-    return failures, len(decls), len(rows)
+    return failures, len(decls), len(rows), len(forbidden)
 
 
 def command(root: Path) -> int:
-    failures, theorems, rows = report(root)
+    failures, theorems, rows, forbidden = report(root)
     for f in failures:
         print(f)
     if failures:
         print(f"check_theorem_map: {len(failures)} failure(s)")
         return 1
-    print(f"check_theorem_map: ok ({theorems} theorem(s), {rows} row(s))")
+    print(f"check_theorem_map: ok ({theorems} theorem(s), {rows} row(s), {forbidden} forbidden text(s))")
     return 0
 
 

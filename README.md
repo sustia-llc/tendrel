@@ -177,14 +177,18 @@ take the Cargo dependency.
   map and the folder `crates/<dir>/tests/formalization_lean/` of each
   workspace member.
 - `scripts/print_axioms.py`: the axioms of each constant of the library,
-  against the allowlist `propext`, `Classical.choice`, `Quot.sound`.
+  against the allowlist `propext`, `Classical.choice`, `Quot.sound`. It also
+  fails on a constant of the library that has a declaration range and one
+  of the kinds `opaque`, `unsafe`, `partial`, `implemented_by` and `extern`.
 - `scripts/probe_selftest.py`: `print_axioms.py` against a planted module of
-  `sorry` and `native_decide` constants.
+  `sorry` and `native_decide` constants and of `opaque`, `partial`,
+  `unsafe`, `implemented_by` and `extern` declarations.
 - `scripts/check_lean_source.py`: `sorry`, `admit`, `native_decide` and
-  `sorryAx` terms, the word `native`, and `axiom` declarations in the
-  sources under `lean/`.
-- `scripts/check_lake_log.py`: `warning:` lines and the count of audit lines
-  in a `lake build` log.
+  `sorryAx` terms, the words `native`, `opaque`, `unsafe`, `partial`,
+  `implemented_by` and `extern`, and `axiom` declarations in the sources
+  under `lean/`. `partial` is allowed in `lean/TendrelLint.lean`.
+- `scripts/check_lake_log.py`: `warning:` lines, `error:` lines and the
+  count of audit lines in a `lake build` log.
 - `scripts/lakefile_names.py`: the module that reads the three library names
   from `lean/lakefile.lean` for the other scripts.
 - `scripts/check_copies.py`: each file that `scripts/lean-bridge.sha256`

@@ -23,7 +23,60 @@ LIB = "Demo"
 IMPORT = ps.IMPORT.replace("@L@", LIB)
 PLANTED = sorted(name.replace("@L@", LIB) for name in ps.PLANTED)
 ROOT_SOURCE = "module\n\npublic import Demo.Sub.Leaf\n"
-PLANTED_FAILURES = [f"`{name}`: depends on sorryAx (allowed: propext)" for name in PLANTED]
+AXIOM_FAILURES = [f"`{name}`: depends on sorryAx (allowed: propext)" for name in PLANTED]
+NO_KIND = "module has none of: opaque, unsafe, partial, implemented_by, extern)"
+KIND_ROWS = (
+    ("plantExtern", "extern"),
+    ("plantOpaque", "opaque"),
+    ("plantPartial", "opaque, partial"),
+    ("plantSpec", "implemented_by"),
+    ("plantUnsafe", "unsafe"),
+    ("pubPartial", "opaque, partial"),
+)
+CONTROL_ROWS = (
+    ("plantRec", "partial"),
+    ("plantRec._unsafe_rec", "partial"),
+    ("PlantTree", "opaque"),
+    ("PlantTree.ctorIdx", "implemented_by"),
+    ("PlantTree.ctorIdx._impl", "unsafe"),
+    ("instBEqPlantTree.beq._unsafe_rec", "partial"),
+    ("pubRec._unsafe_rec", "partial"),
+    ("PubTree.ctorIdx", "implemented_by"),
+    ("PubTree.ctorIdx._impl", "unsafe"),
+    ("instBEqPubTree.beq._unsafe_rec", "partial"),
+)
+AXIOM_NAMES = ("defSorry", "instInhabitedBox", "nativeThm", "outsideSorry", "privSorry", "pubSorry")
+KIND_NAMES = ("plantExtern", "plantOpaque", "plantPartial", "plantSpec", "plantUnsafe", "pubPartial")
+KIND_TEXTS = {
+    "plantExtern": "extern",
+    "plantOpaque": "opaque",
+    "plantPartial": "opaque, partial",
+    "plantSpec": "implemented_by",
+    "plantUnsafe": "unsafe",
+    "pubPartial": "opaque, partial",
+}
+
+
+def kind_line(name: str, kinds: str, lib: str = LIB) -> str:
+    """The kind failure line of print_axioms for the constant `<lib>.ProbeSelfTest.<name>` and the kinds text
+    `kinds`."""
+    return f"`{lib}.ProbeSelfTest.{name}`: has the kind {kinds} (a constant of a `{lib}` / `{lib}.*` {NO_KIND}"
+
+
+def not_reported(name: str, reported: str, lib: str = LIB) -> str:
+    """The problem line of the kind plant `name` of the library `lib` for which print_axioms reported the
+    kinds text `reported`."""
+    return f"`{lib}.ProbeSelfTest.{name}`: planted with the kind {KIND_TEXTS[name]}, print_axioms reported {reported}"
+
+
+def not_planted(name: str, kinds: str, lib: str = LIB) -> str:
+    """The problem line of a kind line for the constant `<lib>.ProbeSelfTest.<name>` that belongs to no kind
+    plant."""
+    return f"`{lib}.ProbeSelfTest.{name}`: kind {kinds} reported by print_axioms but not planted"
+
+
+KIND_FAILURES = [kind_line(name, kinds) for name, kinds in KIND_ROWS]
+PLANTED_FAILURES = AXIOM_FAILURES + KIND_FAILURES
 LEAN_FILES = ["Demo.lean", "lakefile.lean"]
 
 
@@ -192,7 +245,206 @@ class Flagged(unittest.TestCase):
                 self.assertEqual(got, {"Demo.b"}, f"{failure!r}: expected {{'Demo.b'}}, observed {got}")
 
 
+class Kinds(unittest.TestCase):
+    PLANTS = {f"Demo.ProbeSelfTest.{name}": frozenset(text.split(", ")) for name, text in KIND_TEXTS.items()}
+
+    def problems(self, rows: tuple[tuple[str, str], ...]) -> list[str]:
+        """The problems of `ps.kind_problems` for the kind lines of `rows`, pairs of a name after
+        `Demo.ProbeSelfTest.` and a kinds text, against the six kind plants of the library `Demo`."""
+        return ps.kind_problems(ps.kinds([kind_line(name, kinds) for name, kinds in rows]), self.PLANTS)
+
+    def test_kind_plants_of_the_module_are_the_six_declarations_with_their_kinds(self) -> None:
+        got = {name.replace("@L@", LIB): kinds for name, kinds in ps.KIND_PLANTED.items()}
+        self.assertEqual(got, self.PLANTS, f"expected {self.PLANTS}, observed {got}")
+
+    def test_names_and_kinds_of_kind_failures(self) -> None:
+        failures = [
+            kind_line("a", "opaque"),
+            kind_line("b", "unsafe, implemented_by, extern"),
+            kind_line("a", "partial"),
+            "`Demo.c`: depends on sorryAx (allowed: propext)",
+            "`Demo.Orphan`: library file is not imported (transitively) by lean/Demo.lean",
+        ]
+        got = ps.kinds(failures)
+        expected = {
+            "Demo.ProbeSelfTest.a": {"opaque", "partial"},
+            "Demo.ProbeSelfTest.b": {"unsafe", "implemented_by", "extern"},
+        }
+        self.assertEqual(got, expected, f"expected {expected}, observed {got}")
+
+    def test_failure_that_is_not_of_the_kind_form_names_no_constant(self) -> None:
+        for failure in (
+            "lean exited 1:\n`Demo.a`: has the kind opaque (x)",
+            "THEOREM_MAP.md:3: `Demo.a`: has the kind opaque (x)",
+            "`Demo.a: has the kind opaque (x)",
+            "``: has the kind opaque (x)",
+            "`Demo.a` has the kind opaque (x)",
+            "`Demo.a`: has the kind  (x)",
+            "`Demo.a`: has the kind opaque",
+            "`Demo.a`: has the kinds opaque (x)",
+            "`Demo.a`: has the kind opaque,partial (x)",
+        ):
+            with self.subTest(failure=failure):
+                got = ps.kinds([failure, kind_line("b", "unsafe")])
+                expected = {"Demo.ProbeSelfTest.b": {"unsafe"}}
+                self.assertEqual(got, expected, f"{failure!r}: expected {expected}, observed {got}")
+
+    def test_kinds_of_the_six_plants_are_no_problem(self) -> None:
+        got = self.problems(KIND_ROWS)
+        self.assertEqual(got, [], f"expected [], observed {got}")
+
+    def test_kinds_of_a_declaration_are_taken_together_over_its_constants(self) -> None:
+        one = tuple(row for row in KIND_ROWS if not row[0].startswith("plantPartial"))
+        for rows in (
+            (("plantPartial", "opaque, partial"),),
+            (("plantPartial", "opaque"), ("plantPartial.rec_1", "partial")),
+            (("plantPartial._unsafe_rec", "opaque, partial"),),
+            (("plantPartial.a", "partial"), ("plantPartial.b.c", "opaque"), ("plantPartial", "opaque")),
+        ):
+            with self.subTest(rows=rows):
+                got = self.problems(one + rows)
+                self.assertEqual(got, [], f"{rows}: expected [], observed {got}")
+
+    def test_declaration_whose_kinds_are_not_its_planted_kinds_is_one_problem(self) -> None:
+        for name, rows, reported in (
+            ("plantPartial", (("plantPartial", "opaque"),), "opaque"),
+            ("plantPartial", (("plantPartial._unsafe_rec", "partial"),), "partial"),
+            ("plantPartial", (), "no kind"),
+            ("pubPartial", (("pubPartial._unsafe_rec", "partial"),), "partial"),
+            ("plantOpaque", (), "no kind"),
+            ("plantOpaque", (("plantOpaque", "opaque, unsafe"),), "opaque, unsafe"),
+            ("plantOpaque", (("plantOpaque", "extern"),), "extern"),
+            ("plantUnsafe", (("plantUnsafe", "unsafe, opaque"),), "opaque, unsafe"),
+            ("plantSpec", (("plantSpec", "implemented_by"), ("plantSpec.aux", "partial")), "partial, implemented_by"),
+            ("plantExtern", (("plantExtern", "extern, zeta, alpha"),), "extern, alpha, zeta"),
+            ("plantExtern", (), "no kind"),
+        ):
+            with self.subTest(name=name, rows=rows):
+                rest = tuple(row for row in KIND_ROWS if row[0] != name and not row[0].startswith(name + "."))
+                got = self.problems(rest + rows)
+                expected = [not_reported(name, reported)]
+                self.assertEqual(got, expected, f"expected {expected}, observed {got}")
+
+    def test_kind_line_of_a_constant_of_no_kind_plant_is_one_problem(self) -> None:
+        for name, kinds in (
+            ("plantImpl", "implemented_by"),
+            ("defSorry", "opaque"),
+            ("clean", "unsafe"),
+            ("plantOpaqueX", "opaque"),
+            ("plantPartial_unsafe_rec", "partial"),
+            ("x.plantOpaque", "opaque"),
+            ("PlantOpaque", "opaque"),
+        ):
+            with self.subTest(name=name):
+                got = self.problems(KIND_ROWS + ((name, kinds),))
+                expected = [not_planted(name, kinds)]
+                self.assertEqual(got, expected, f"expected {expected}, observed {got}")
+        got = ps.kind_problems(ps.kinds([*KIND_FAILURES, kind_line("plantOpaque", "opaque", "Other")]), self.PLANTS)
+        expected = [not_planted("plantOpaque", "opaque", "Other")]
+        self.assertEqual(got, expected, f"a constant of another library: expected {expected}, observed {got}")
+
+    def test_kind_line_of_a_control_or_of_a_constant_below_it_is_one_problem(self) -> None:
+        for name, kinds in CONTROL_ROWS:
+            with self.subTest(name=name):
+                got = self.problems(KIND_ROWS + ((name, kinds),))
+                expected = [not_planted(name, kinds)]
+                self.assertEqual(got, expected, f"expected {expected}, observed {got}")
+        got = self.problems(KIND_ROWS + CONTROL_ROWS)
+        expected = [not_planted(name, kinds) for name, kinds in sorted(CONTROL_ROWS)]
+        self.assertEqual(got, expected, f"the ten lines together: expected {expected}, observed {got}")
+
+    def test_problems_are_the_declarations_in_sorted_order_and_then_the_other_constants(self) -> None:
+        rows = (("zeta", "unsafe"), ("pubPartial", "opaque"), ("alpha", "extern, opaque"), ("plantExtern", "extern"))
+        got = self.problems(rows)
+        expected = [
+            not_reported("plantOpaque", "no kind"),
+            not_reported("plantPartial", "no kind"),
+            not_reported("plantSpec", "no kind"),
+            not_reported("plantUnsafe", "no kind"),
+            not_reported("pubPartial", "opaque"),
+            not_planted("alpha", "opaque, extern"),
+            not_planted("zeta", "unsafe"),
+        ]
+        self.assertEqual(got, expected, f"expected {expected}, observed {got}")
+
+    def test_fixture_holds_six_kind_plants_outside_the_public_section_and_one_partial_def_inside_it(self) -> None:
+        outside, section, rest = ps.FIXTURE.partition("\npublic section\n")
+        self.assertEqual(section, "\npublic section\n", "expected one line `public section` in the fixture, observed none")
+        inside, _, after = rest.rpartition("\nend\n")
+        self.assertEqual(after, "", f"expected no text after the line `end` of the public section, observed {after!r}")
+        lines = (
+            "opaque plantOpaque : Nat",
+            "partial def plantPartial (n : Nat) : Nat := plantPartial (n + 1)",
+            "unsafe def plantUnsafe : Nat := 0",
+            "def plantImpl (n : Nat) : Nat := n + 1",
+            "@[implemented_by plantImpl] def plantSpec (n : Nat) : Nat := n",
+            '@[extern "lean_nat_add"] def plantExtern (a b : Nat) : Nat := a + b',
+        )
+        public = "partial def pubPartial (n : Nat) : Nat := pubPartial (n + 1)"
+        got = ([outside.split("\n").count(line) for line in lines], [inside.split("\n").count(line) for line in lines])
+        self.assertEqual(got, ([1] * 6, [0] * 6), f"the six lines outside and inside: expected {([1] * 6, [0] * 6)}, observed {got}")
+        got = (outside.split("\n").count(public), inside.split("\n").count(public))
+        self.assertEqual(got, (0, 1), f"{public!r} outside and inside: expected (0, 1), observed {got}")
+
+    def test_fixture_holds_two_controls_outside_the_public_section_and_two_inside_it(self) -> None:
+        outside, _, rest = ps.FIXTURE.partition("\npublic section\n")
+        inside = rest.rpartition("\nend\n")[0]
+        control = (
+            "\ndef @R@ : Nat → Nat\n  | 0 => 0\n  | n + 1 => @R@ n + 2\n"
+            "\ninductive @T@ where\n  | leaf : @T@\n  | node : @T@ → @T@ → @T@\n  deriving BEq\n"
+        )
+        plant = control.replace("@R@", "plantRec").replace("@T@", "PlantTree")
+        public = control.replace("@R@", "pubRec").replace("@T@", "PubTree")
+        got = (outside.count(plant), inside.count(plant), outside.count(public), inside.count(public))
+        self.assertEqual(got, (1, 0, 0, 1), f"the two control texts outside and inside: expected (1, 0, 0, 1), observed {got}")
+        names = ("plantRec", "PlantTree", "pubRec", "PubTree")
+        planted = [name for name in names if any(key.endswith(f".{name}") for key in ps.KIND_PLANTED)]
+        self.assertEqual(planted, [], f"expected no control among the kind plants, observed {planted}")
+
+
 class Run(unittest.TestCase):
+    def test_kind_line_that_is_missing_or_names_another_constant_is_a_problem_and_no_unexpected_failure(self) -> None:
+        extra = kind_line("plantImpl", "implemented_by")
+        missing = kind_line("plantUnsafe", "unsafe")
+        failures = [f for f in PLANTED_FAILURES if f != missing] + [extra]
+        outcome, restored, leftovers, handler = self.run_in_tree(FakeLake(0), mock.Mock(return_value=(0, failures)))
+        expected = [not_reported("plantUnsafe", "no kind"), not_planted("plantImpl", "implemented_by")]
+        self.assertEqual(outcome, expected, f"expected {expected}, observed {outcome!r}")
+        self.assert_restored(restored, leftovers, handler)
+
+    def test_axiom_line_of_a_kind_plant_is_reported_as_not_planted(self) -> None:
+        for name in ("plantOpaque", "plantPartial._unsafe_rec", "plantUnsafe", "plantSpec", "plantExtern", "pubPartial"):
+            with self.subTest(name=name):
+                line = f"`Demo.ProbeSelfTest.{name}`: depends on sorryAx (allowed: propext)"
+                check = mock.Mock(return_value=(0, [*PLANTED_FAILURES, line]))
+                outcome, _, _, _ = self.run_in_tree(FakeLake(0), check)
+                expected = [f"`Demo.ProbeSelfTest.{name}`: reported by print_axioms but not planted"]
+                self.assertEqual(outcome, expected, f"expected {expected}, observed {outcome!r}")
+
+    def test_kind_line_of_a_control_or_of_a_constant_below_it_is_reported_as_not_planted(self) -> None:
+        for name, kinds in CONTROL_ROWS:
+            with self.subTest(name=name):
+                check = mock.Mock(return_value=(0, [*PLANTED_FAILURES, kind_line(name, kinds)]))
+                outcome, restored, leftovers, handler = self.run_in_tree(FakeLake(0), check)
+                expected = [not_planted(name, kinds)]
+                self.assertEqual(outcome, expected, f"expected {expected}, observed {outcome!r}")
+                self.assert_restored(restored, leftovers, handler)
+
+    def test_axiom_plants_with_no_kind_line_give_one_problem_per_kind_plant(self) -> None:
+        outcome, _, _, _ = self.run_in_tree(FakeLake(0), mock.Mock(return_value=(0, AXIOM_FAILURES)))
+        expected = [not_reported(name, "no kind") for name in KIND_NAMES]
+        self.assertEqual(outcome, expected, f"expected {expected}, observed {outcome!r}")
+
+    def test_kind_plants_with_no_axiom_line_give_one_problem_per_axiom_plant(self) -> None:
+        outcome, _, _, _ = self.run_in_tree(FakeLake(0), mock.Mock(return_value=(0, KIND_FAILURES)))
+        expected = [f"`Demo.ProbeSelfTest.{name}`: planted but not reported by print_axioms" for name in AXIOM_NAMES]
+        self.assertEqual(outcome, expected, f"expected {expected}, observed {outcome!r}")
+
+    def test_planted_lines_of_print_axioms_give_no_problem(self) -> None:
+        outcome, restored, leftovers, handler = self.run_in_tree(FakeLake(0), mock.Mock(return_value=(0, PLANTED_FAILURES)))
+        self.assertEqual(outcome, [], f"expected [], observed {outcome!r}")
+        self.assert_restored(restored, leftovers, handler)
+
     def test_root_with_no_import_line_is_built_with_the_import_and_restored(self) -> None:
         source = "module\n\n/-! doc -/\n"
         seen: list[str] = []
@@ -525,9 +777,9 @@ class LibraryName(unittest.TestCase):
             return outcome, lake.calls, seen, tree_bytes(root)
 
     def test_library_name_of_the_lakefile_names_the_files_the_targets_and_the_planted_constants(self) -> None:
-        names = ("defSorry", "instInhabitedBox", "nativeThm", "outsideSorry", "privSorry", "pubSorry")
-        planted = [f"Other.ProbeSelfTest.{name}" for name in names]
+        planted = [f"Other.ProbeSelfTest.{name}" for name in AXIOM_NAMES]
         reported = [f"`{name}`: depends on sorryAx (allowed: propext)" for name in planted]
+        reported += [kind_line(name, kinds, "Other") for name, kinds in KIND_ROWS]
         outcome, calls, seen, tree = self.run_other(reported)
         self.assertEqual(outcome, [], f"expected [], observed {outcome!r}")
         expected_calls = [["build", "OtherLint"], ["build", "Other"], ["build", "Other"]]
@@ -543,9 +795,10 @@ class LibraryName(unittest.TestCase):
 
     def test_planted_constants_of_another_library_name_are_not_the_planted_ones(self) -> None:
         outcome, _, _, _ = self.run_other(PLANTED_FAILURES)
-        names = ("defSorry", "instInhabitedBox", "nativeThm", "outsideSorry", "privSorry", "pubSorry")
-        expected = [f"`Other.ProbeSelfTest.{name}`: planted but not reported by print_axioms" for name in names]
-        expected += [f"`Demo.ProbeSelfTest.{name}`: reported by print_axioms but not planted" for name in names]
+        expected = [f"`Other.ProbeSelfTest.{name}`: planted but not reported by print_axioms" for name in AXIOM_NAMES]
+        expected += [f"`Demo.ProbeSelfTest.{name}`: reported by print_axioms but not planted" for name in AXIOM_NAMES]
+        expected += [not_reported(name, "no kind", "Other") for name in KIND_NAMES]
+        expected += [not_planted(name, kinds) for name, kinds in KIND_ROWS]
         self.assertEqual(outcome, expected, f"expected {expected!r}, observed {outcome!r}")
 
 
@@ -571,7 +824,7 @@ class CommandLine(unittest.TestCase):
                 run = mock.Mock(return_value=[])
                 with self.subTest(script=script), mock.patch.object(ps, "__file__", script), mock.patch.object(ps, "run", run):
                     got = (main_output(["probe_selftest.py"]), run.call_args_list)
-                    expected = ((0, "probe_selftest: ok (6 planted constants reported)\n", ""), [mock.call(root)])
+                    expected = ((0, "probe_selftest: ok (6 axiom plants, 6 kind plants reported)\n", ""), [mock.call(root)])
                     self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
     def test_given_root_has_its_symbolic_links_resolved(self) -> None:
