@@ -60,9 +60,10 @@ Run each command in its own shell call, with its output in a log file.
   2. `rm -f lean/.lake/build/lib/lean/TendrelTest/Audit.trace`, then
      `env -C lean lake build > <log> 2>&1`, which must exit 0. Then
      `python3 -I scripts/check_lake_log.py <log>` must exit 0. It fails on
-     a line with `warning:`, and when the log does not hold exactly one
-     audit line. An audit line starts with `info: TendrelTest/Audit.lean:`,
-     a position, and `tendrelTest audit: <n> files, <n> imported`. The
+     a line with `warning:`, on a line with `error:`, and when the log does
+     not hold exactly one audit line. An audit line starts with
+     `info: TendrelTest/Audit.lean:`, a position, and
+     `tendrelTest audit: <n> files, <n> imported`. The
      script reads the `lean_lib` lines of `lean/lakefile.lean`. The test
      library is the one name that ends in `Test`, here `TendrelTest`. The
      library is that name without `Test`, and the linter is the library
@@ -153,7 +154,12 @@ Run each command in its own shell call, with its output in a log file.
   `lean/lake-manifest.json` equal those of this repo.
 - Lean sources hold no `sorry`, `admit` or `native_decide` term, no word
   `native`, no `axiom` command and, outside `lean/TendrelTest/Plant/`, no
-  `sorryAx` term (`scripts/check_lean_source.py`).
+  `sorryAx` term. They hold none of the words `opaque`, `unsafe`,
+  `partial`, `implemented_by` and `extern`, except `partial` in
+  `lean/TendrelLint.lean` (`scripts/check_lean_source.py`).
+- A constant of a module `Tendrel` or `Tendrel.*` with a declaration range
+  has none of the kinds `opaque`, `unsafe`, `partial`, `implemented_by` and
+  `extern` (`scripts/print_axioms.py`).
 - Tags `vX.Y.Z` are pins. `CHANGELOG.md` follows Keep a Changelog.
 
 ## Gotchas
