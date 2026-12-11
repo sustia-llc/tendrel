@@ -227,11 +227,9 @@ theorem marginal_clamp_div_eq_cond_mass (G : FactorGraph.{0, v, 0, 0} V F ℚ≥
     (hZ : G.total ≠ 0) (e v : V) (y : G.dom e) (hy : G.marginal e y ≠ 0) (x : G.dom v) :
     (G.clamp e y).marginal v x / ∑ x', (G.clamp e y).marginal v x' =
       (FinStoch.cond (G.pairState hZ e v)).mass (y, PUnit.unit) x := by
-  change _ = if ∑ x', (G.pairState hZ e v).mass PUnit.unit (y, x') = 0 then _ else
-    (G.pairState hZ e v).mass PUnit.unit (y, x) /
-      ∑ x', (G.pairState hZ e v).mass PUnit.unit (y, x')
-  rw [sum_pairState_mass, ite_eq_right (div_ne_zero hy hZ), pairState_mass, sum_marginal_clamp,
-    div_div_div_cancel_right₀ hZ]
+  rw [FinStoch.cond_mass_of_sum_ne_zero _ _ _ _
+      ((G.sum_pairState_mass hZ e v y).trans_ne (div_ne_zero hy hZ)),
+    sum_pairState_mass, pairState_mass, sum_marginal_clamp, div_div_div_cancel_right₀ hZ]
 
 /-- On a clamped graph that is a tree, with a total that is not `0` and evidence of mass that is
 not `0`: after `n` rounds, with `n + 1` not less than the count of the variables and the factors
@@ -317,9 +315,9 @@ theorem marginal_clamp_div_ne_cond_mass_pairHalf (hZ : pairHalf.total ≠ 0) :
     change (if a false = true then (0 : ℚ≥0) else 2⁻¹) = 0
     rw [ite_eq_left (Finset.mem_filter.mp ha).2]
   rw [FactorGraph.sum_marginal_clamp, h0, div_zero]
-  change 0 ≠ if ∑ x', (pairHalf.pairState hZ false true).mass PUnit.unit (true, x') = 0 then
-    ((Fintype.card Bool : ℚ≥0))⁻¹ else _
-  rw [FactorGraph.sum_pairState_mass, h0, zero_div, ite_eq_left rfl, Fintype.card_bool]
+  have hcard : Fintype.card (⟨pairHalf.dom true⟩ : FinStoch).carrier = 2 := Fintype.card_bool
+  rw [FinStoch.cond_mass_of_sum_eq_zero _ _ _ _
+      ((pairHalf.sum_pairState_mass hZ false true true).trans (by rw [h0, zero_div])), hcard]
   norm_num
 
 end Tendrel

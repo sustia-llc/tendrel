@@ -7,7 +7,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/engine` (`tendrel-engine`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.4.1` the Lean library holds 83 theorems, and
+above it. At `v0.5.0` the Lean library holds 83 theorems, and
 `THEOREM_MAP.md` has 30 rows.
 
 ## Build & Test
@@ -78,9 +78,9 @@ Run each command in its own shell call, with its output in a log file.
   `lean/lake-manifest.json` holds the Mathlib rev
   `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`.
 - Pin of peluang: `lean/lakefile.lean` requires `Peluang` from
-  `sustia-llc/peluang` at the tag `v0.5.8`, subfolder `lean`. The root
+  `sustia-llc/peluang` at the tag `v0.5.9`, subfolder `lean`. The root
   `Cargo.toml` takes `peluang` at the same tag. The commit is
-  `128f5276db44e5ca7faaa81fdea0a13c66752b02`. Two commands print it, and
+  `e3cac18f26a93558d52e994268347cc2fe7f4999`. Two commands print it, and
   the two outputs must hold the same commit:
   `jq -r '.packages[] | select(.name == "Peluang") | .rev' lean/lake-manifest.json`
   and `rg -o 'sustia-llc/peluang\?tag=.*' Cargo.lock`.

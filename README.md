@@ -2,10 +2,10 @@
 
 A message-passing inference engine in Rust, beside a Lean 4 library over
 Mathlib under `lean/`. The engine computes the beliefs of a factor graph with
-the sum-product rules, over a semiring. The Lean library states and proves
-what those rules give. `THEOREM_MAP.md` is the bridge: it pairs a Lean theorem
-of the library with a Rust witness test. A theorem with no row has the line
-`-- WITNESS: none (<reason>)` above it.
+the sum-product rules, over a carrier of the trait `Semiring`. The Lean
+library states and proves what those rules give. `THEOREM_MAP.md` is the
+bridge: it pairs a Lean theorem of the library with a Rust witness test. A
+theorem with no row has the line `-- WITNESS: none (<reason>)` above it.
 
 Anchor of record: F. R. Kschischang, B. J. Frey and H.-A. Loeliger, *Factor
 graphs and the sum-product algorithm*, IEEE Trans. Inf. Theory 47(2), 2001,
@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.4.1` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.5.0` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -58,11 +58,11 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.4.1`, the Lean library holds 83 theorems in seven modules, and
+At `v0.5.0`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
-a Lean fixture, and thirty-eight are proof steps. The workspace has 206
+a Lean fixture, and thirty-eight are proof steps. The workspace has 222
 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
@@ -110,6 +110,22 @@ no tokio runtime. `Engine::spawn_run` spawns one run as a task on a tokio
 runtime. `Engine::shutdown` cancels the token of the engine and waits for
 each spawned run.
 
+`f64` implements `Semiring` and `ProbCarrier`, so each rule and `run`
+take a graph over `f64`. No row of `THEOREM_MAP.md` is on `f64`: each
+witness test runs on `Exact`. `run_normalized` does the steps of `run`,
+and each job divides its message or its belief by its sum. It returns
+`EngineError::Rule` with `ZeroSum` when a message or a belief has the
+sum zero. The test target `differential` compares a run on `f64` with a
+run on `Exact`, on 400 generated trees and on 8 chains of up to 256
+variables. The bound of a belief entry is `E * 2^-52` times the exact
+value, where `E` counts the rounded operations of that belief. The
+bound is for table entries that are not negative, in a run with no
+subnormal and no infinite value. On a long chain, `run` on `f64` loses
+its values to underflow. The test `skewed_chain_underflows` holds a
+chain of 537 variables where `normalize` of the `f64` belief is
+`[0, 1]`, and the exact value is `[1/4, 3/4]`. `run_normalized` returns
+`[0.25, 0.75]` on the chains of that test.
+
 The Lean library has no theorem about a schedule of levels:
 `rg -i 'level|schedul' lean/Tendrel` prints nothing. The engine tests compare
 a run on three trees with hand values and with the brute-force marginal.
@@ -123,7 +139,7 @@ variable, and compares `normalize` of a belief with hand values.
 
 ## The dependency on peluang
 
-tendrel takes `sustia-llc/peluang` at the tag `v0.5.8`, for Lake and for
+tendrel takes `sustia-llc/peluang` at the tag `v0.5.9`, for Lake and for
 Cargo. peluang states and proves almost-sure equality, the conditional
 `cond` of `FinStoch` and the uniqueness of a conditional up to almost-sure
 equality. Its `THEOREM_MAP.md` at that tag pairs each one with a Rust test.
@@ -271,7 +287,7 @@ theorem.
 
 `tendrel-core`, `tendrel-rules` and the Lake project depend on
 [`sustia-llc/peluang`](https://github.com/sustia-llc/peluang) (MIT) at the
-tag `v0.5.8`. The Lake project files, the trait shape of `Semiring`, the
+tag `v0.5.9`. The Lake project files, the trait shape of `Semiring`, the
 signature of `div_checked` and the type `Executor` are adapted from it. The
 gate scripts, the lint, the test shell and the `lean` and `theorem-map`
 workflows come from the plugin `lean-bridge` (MIT). See `THIRD-PARTY.md`.

@@ -1,8 +1,8 @@
-//! The core crate of a message-passing inference engine. The crate exports the traits `Semiring` and `ProbCarrier`, the exact carrier `Exact` and the min-plus carrier `Tropical`.
+//! The core crate of a message-passing inference engine. The crate exports the traits `Semiring` and `ProbCarrier`, the exact carrier `Exact` and the min-plus carrier `Tropical`, and it implements both traits for `f64`.
 
 use num_traits::{One, Zero};
 
-/// A commutative semiring.
+/// The two operations `add` and `mul` of a carrier, with their identities `zero()` and `one()`.
 pub trait Semiring: Clone + PartialEq + core::fmt::Debug + Send + Sync {
     /// The additive identity.
     fn zero() -> Self;
@@ -14,7 +14,7 @@ pub trait Semiring: Clone + PartialEq + core::fmt::Debug + Send + Sync {
     fn mul(&self, other: &Self) -> Self;
 }
 
-/// The exact carrier: a rational number, positive, zero or negative. The methods of `Semiring` and `ProbCarrier` on `Exact` take a value whose denominator is not 0.
+/// The exact carrier: a rational number, positive, zero or negative. The methods of `Semiring` and `ProbCarrier` on `Exact` take a value whose denominator is not 0. With the four methods of `Semiring`, `Exact` is a commutative semiring.
 pub type Exact = num_rational::Ratio<num_bigint::BigInt>;
 
 impl Semiring for Exact {
@@ -35,7 +35,7 @@ impl Semiring for Exact {
     }
 }
 
-/// A semiring with a division.
+/// A `Semiring` with the method `div_checked`.
 pub trait ProbCarrier: Semiring {
     /// The quotient of `self` by `other`, or `None` when `other` is `Self::zero()`.
     fn div_checked(&self, other: &Self) -> Option<Self>;
@@ -47,7 +47,37 @@ impl ProbCarrier for Exact {
     }
 }
 
-/// The min-plus carrier over `Exact`: a finite rational value, or `Infinity`, which is greater than each finite value. `zero()` is `Infinity` and `one()` is `Finite(0)`. `add` is the lesser of its two values. `mul` is the sum of two finite values, and `Infinity` when one of its two values is `Infinity`.
+/// `Semiring` on `f64`: `zero()` is `0.0`, `one()` is `1.0`, `add` is `self + other` and `mul` is `self * other`, each with the rounding of IEEE 754. The input space is the finite values that are not negative. Outside it, a result follows IEEE 754 with no check.
+impl Semiring for f64 {
+    fn zero() -> Self {
+        0.0
+    }
+
+    fn one() -> Self {
+        1.0
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        self + other
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        self * other
+    }
+}
+
+/// `ProbCarrier` on `f64`: `div_checked` is `None` when `*other == 0.0`, which holds for `0.0` and for `-0.0`, and `Some(self / other)` in other cases, with the rounding of IEEE 754. The input space is the finite values that are not negative. Outside it, a result follows IEEE 754 with no check.
+impl ProbCarrier for f64 {
+    fn div_checked(&self, other: &Self) -> Option<Self> {
+        if *other == 0.0 {
+            None
+        } else {
+            Some(self / other)
+        }
+    }
+}
+
+/// The min-plus carrier over `Exact`: a finite rational value, or `Infinity`, which is greater than each finite value. `zero()` is `Infinity` and `one()` is `Finite(0)`. `add` is the lesser of its two values. `mul` is the sum of two finite values, and `Infinity` when one of its two values is `Infinity`. With them, `Tropical` is a commutative semiring.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tropical {
     /// A finite value.
