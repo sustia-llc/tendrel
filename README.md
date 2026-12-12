@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.5.1` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.0` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -58,7 +58,7 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.5.1`, the Lean library holds 83 theorems in seven modules, and
+At `v0.6.0`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
@@ -161,6 +161,25 @@ test `star_underflows_under_run_normalized` holds these rows. Variable
 0 of that model is in each factor, and a product of 1075 entries `0.5`
 is 0 on `f64`.
 
+## The host
+
+`crates/host` holds the package `tendrel-host`. Its `Host` runs on the
+tokio runtime of its caller, and it builds no runtime and no pool. It
+holds a root token, a tracker of its own tasks, and an `Engine` whose
+token is a child of the root. `spawn_echo` is a round trip through two
+bounded channels. `shutdown_within(bound)` cancels the root, closes both
+trackers, and then waits at most `bound`. Its report gives `drained` and
+`remaining`, the count of the live tasks of the host and of the engine.
+When the bound elapses, a pool job inside a rule has not returned. Its
+result goes nowhere. No row of `THEOREM_MAP.md` is on a test of this
+crate.
+
+The caller sets both counts. After the build of a multi-thread runtime of
+`w` workers and a pool of `p` threads, the example `host` asserts that the
+process has `1 + w + p` threads. With the argument `signal`, it asserts
+that the registration of `ctrl_c` adds none. The jobs of a run go to the pool, so the pool count sets
+how many jobs run at once.
+
 ## The dependency on peluang
 
 tendrel takes `sustia-llc/peluang` at the tag `v0.5.9`, for Lake and for
@@ -202,7 +221,8 @@ take the Cargo dependency.
   - `Scheduler`: a sealed trait, with the implementation `StaticScheduler`.
   - `run`, `run_schedule`, `run_normalized`, `Outcome`, `EngineError` and
     `Job`.
-  - `Engine`: a cancellation token and a tracker of the spawned runs.
+  - `Engine`: a cancellation token and a tracker of the spawned runs, with
+    the count `running` and the state `is_closed`.
   - `examples/factor_tree.rs`: one run on the factor graph of Example 1 of
     the paper.
 - `crates/bench`: the package `tendrel-bench`.
@@ -212,6 +232,13 @@ take the Cargo dependency.
   - `examples/scaling.rs`: the grids `smoke`, `size`, `cores`, `workers`,
     `kind` and `reference`.
   - `results/`: the lines of the timing runs.
+- `crates/host`: the package `tendrel-host`.
+  - `Host`: a root token, a tracker, an engine, `spawn_echo`, `shutdown`
+    and `shutdown_within`.
+  - `ShutdownReport`: `drained` and `remaining`.
+  - `examples/host.rs`: a runtime of `<workers>` workers, a pool of
+    `<pool>` threads, a round trip of 1000 items, the report of the
+    shutdown, and `ctrl_c` with the argument `signal`.
 - `crates/rules/tests/formalization_lean/`: the witness tests, each with the
   line `/// THEOREM_MAP: <id>`.
 - `lean/`: the Lake project, pinned by `lean/lean-toolchain`,
@@ -268,7 +295,7 @@ take the Cargo dependency.
 ## WebAssembly
 
 CI checks the library of `tendrel-core` on `wasm32-unknown-unknown` and on
-`wasm32-wasip1`, with `cargo check --lib`. The other four crates have no
+`wasm32-wasip1`, with `cargo check --lib`. The other five crates have no
 wasm check.
 
 ## Requirements
@@ -286,6 +313,7 @@ cargo clippy --all-targets -- -D warnings
 cargo nextest run
 cargo run --locked -p tendrel-engine --example factor_tree
 cargo run --locked -p tendrel-bench --example scaling -- smoke
+cargo run --locked -p tendrel-host --example host -- 2 4 signal
 cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
 cargo check --locked --lib -p tendrel-core --target wasm32-wasip1
 # scripts and bridge (no Lean needed)

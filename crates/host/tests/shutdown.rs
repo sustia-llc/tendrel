@@ -1,0 +1,403 @@
+//! The shutdown of a host while a job of a run of the star waits at a gate: the bounded wait with real time on pools of 1 and 4 threads, the count `remaining` of the report, the bound under paused time, the rule entries of the jobs after the cancel, and a drop of each `Arc<Executor>` while the job is held.
+
+#[macro_use]
+mod common;
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::Context;
+use common::{Failures, Flag, Gate, LIMIT, star};
+use tendrel_core::{Exact, Semiring};
+use tendrel_engine::{EngineError, Executor, StaticScheduler};
+use tendrel_graph::FactorGraph;
+use tendrel_host::Host;
+use tokio::task::spawn_blocking;
+use tokio::time::timeout;
+
+/// The bound of a wait that a held job makes elapse.
+const SHORT: Duration = Duration::from_millis(50);
+
+/// A run of `graph` on a host on a pool of `pool` threads: it waits until a job is at `gate`, calls `shutdown_within(SHORT)`, opens the gate and joins the run. `end` is set by a job after `gate.pass` returns.
+async fn bounded_wait<C>(
+    config: &str,
+    pool: usize,
+    graph: Arc<FactorGraph<C>>,
+    gate: &'static Gate,
+    end: &'static Flag,
+) -> anyhow::Result<()>
+where
+    C: Semiring + 'static,
+{
+    let executor = Arc::new(Executor::with_num_threads(pool)?);
+    let host = Host::new(Arc::clone(&executor));
+    let handle = host.engine().spawn_run(graph, StaticScheduler);
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        spawn_blocking(move || gate.highest_after_wait_for(1)),
+    )
+    .await
+    .context("bounded wait: the wait at the gate has no end")???;
+    let mut failures = Failures::default();
+    failures.record(&format!("{config} jobs at the gate together"), &at_gate);
+    let report = host.shutdown_within(SHORT).await;
+    failures.same(
+        &format!("PS2 {config} shutdown_within(SHORT).drained"),
+        &report.drained,
+        &false,
+    );
+    failures.same(
+        &format!("H4 {config} shutdown_within(SHORT).remaining with one held run"),
+        &report.remaining,
+        &1,
+    );
+    failures.same(
+        &format!("PJ1 {config} end flag of the held job at the end of the bounded wait"),
+        &end.is_set(),
+        &false,
+    );
+    failures.same(
+        &format!("{config} token of the engine is cancelled after the bounded wait"),
+        &host.engine().cancellation_token().is_cancelled(),
+        &true,
+    );
+    gate.open();
+    let joined = timeout(LIMIT, handle)
+        .await
+        .context("PJ2: the run has no end after the gate opened")
+        .and_then(|joined| joined.context("PJ2: the task of the run did not end with a value"));
+    let result = match joined {
+        Ok(result) => result.map(|outcome| outcome.message_count()),
+        Err(error) => return failures.finish_after(Err(error)),
+    };
+    failures.same(
+        &format!("PJ2 {config} run result after the gate opened"),
+        &result,
+        &Err(EngineError::Cancelled),
+    );
+    failures.same(
+        &format!("{config} end flag of the held job after the gate opened"),
+        &end.wait_within(LIMIT),
+        &true,
+    );
+    let second = host.shutdown_within(LIMIT).await;
+    failures.same(
+        &format!("{config} second shutdown_within(LIMIT) after the gate opened"),
+        &second,
+        &tendrel_host::ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.record(&format!("{config} submitted()"), &executor.submitted());
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn bounded_wait_with_a_held_job_ct_pool1() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static END: Flag = Flag::new();
+    carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+        END.set();
+    });
+    let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
+    bounded_wait("ct_pool1", 1, graph, &GATE, &END).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn bounded_wait_with_a_held_job_ct_pool4() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static END: Flag = Flag::new();
+    carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+        END.set();
+    });
+    let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
+    bounded_wait("ct_pool4", 4, graph, &GATE, &END).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bounded_wait_with_a_held_job_mt_pool4() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static END: Flag = Flag::new();
+    carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+        END.set();
+    });
+    let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
+    bounded_wait("mt_pool4", 4, graph, &GATE, &END).await
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn paused_bound() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static END: Flag = Flag::new();
+    carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+        END.set();
+    });
+    let bound = Duration::from_secs(30);
+    let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let handle = host.engine().spawn_run(graph, StaticScheduler);
+    let at_gate = spawn_blocking(|| GATE.highest_after_wait_for(1))
+        .await
+        .context("PS3: the wait at the gate did not end with a value")??;
+    let mut failures = Failures::default();
+    failures.record("PS3 jobs at the gate together", &at_gate);
+    let before = tokio::time::Instant::now();
+    let report = host.shutdown_within(bound).await;
+    let elapsed = before.elapsed();
+    failures.same(
+        "PS3 virtual time across shutdown_within(bound)",
+        &elapsed,
+        &bound,
+    );
+    failures.same(
+        "PS3 shutdown_within(bound).drained",
+        &report.drained,
+        &false,
+    );
+    failures.same(
+        "PS3 end flag of the held job at the end of the bounded wait",
+        &END.is_set(),
+        &false,
+    );
+    GATE.open();
+    let ended = spawn_blocking(|| END.wait_within(LIMIT))
+        .await
+        .context("PS3: the wait for the end flag did not end with a value")?;
+    failures.same("PS3 end flag after the gate opened", &ended, &true);
+    let result = handle
+        .await
+        .context("PS3: the task of the run did not end with a value")?
+        .map(|outcome| outcome.message_count());
+    failures.same(
+        "PS3 run result after the gate opened",
+        &result,
+        &Err(EngineError::Cancelled),
+    );
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn remaining_counts_a_held_run() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+    });
+    let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let handle = host.engine().spawn_run(graph, StaticScheduler);
+    let at_gate = spawn_blocking(|| GATE.highest_after_wait_for(1))
+        .await
+        .context("H4: the wait at the gate did not end with a value")??;
+    let mut failures = Failures::default();
+    failures.record("H4 jobs at the gate together", &at_gate);
+    let report = host.shutdown_within(SHORT).await;
+    failures.same(
+        "H4 shutdown_within(SHORT) with one held run and no task of the host",
+        &report,
+        &tendrel_host::ShutdownReport {
+            drained: false,
+            remaining: 1,
+        },
+    );
+    GATE.open();
+    let result = handle
+        .await
+        .context("H4: the task of the run did not end with a value")?
+        .map(|outcome| outcome.message_count());
+    failures.same(
+        "H4 run result after the gate opened",
+        &result,
+        &Err(EngineError::Cancelled),
+    );
+    let second = host.shutdown_within(LIMIT).await;
+    failures.same(
+        "H4 second shutdown_within(LIMIT) after the run ended",
+        &second,
+        &tendrel_host::ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static ENTRIES: AtomicUsize = AtomicUsize::new(0);
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static ENTRIES_AFTER: AtomicUsize = AtomicUsize::new(0);
+
+    /// Counts one rule entry, and one entry after the cancel when the count is armed.
+    fn entry() {
+        ENTRIES.fetch_add(1, Ordering::SeqCst);
+        if ARMED.load(Ordering::SeqCst) {
+            ENTRIES_AFTER.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// A carrier over `Exact` whose `zero` and `one` count a rule entry, and whose `mul` passes the gate first. Each rule calls `zero` or `one` once before its first `mul`.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Counted(Exact);
+
+    impl Semiring for Counted {
+        fn zero() -> Self {
+            entry();
+            Self(<Exact as Semiring>::zero())
+        }
+
+        fn one() -> Self {
+            entry();
+            Self(<Exact as Semiring>::one())
+        }
+
+        fn add(&self, other: &Self) -> Self {
+            Self(<Exact as Semiring>::add(&self.0, &other.0))
+        }
+
+        fn mul(&self, other: &Self) -> Self {
+            GATE.pass();
+            Self(<Exact as Semiring>::mul(&self.0, &other.0))
+        }
+    }
+
+    let graph = star().graph(|entry| Counted(entry.clone()))?;
+    let executor = Arc::new(Executor::with_num_threads(1)?);
+    let host = Host::new(Arc::clone(&executor));
+    let handle = host.engine().spawn_run(graph, StaticScheduler);
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        spawn_blocking(|| GATE.highest_after_wait_for(1)),
+    )
+    .await
+    .context("PJ3: the wait at the gate has no end")???;
+    let mut failures = Failures::default();
+    failures.record("PJ3 jobs at the gate together", &at_gate);
+    let report = host.shutdown_within(SHORT).await;
+    ARMED.store(true, Ordering::SeqCst);
+    failures.record("PJ3 shutdown_within(SHORT)", &report);
+    let entries_at_cancel = ENTRIES.load(Ordering::SeqCst);
+    let submitted_at_cancel = executor.submitted();
+    failures.record("PJ3 rule entries at the cancel", &entries_at_cancel);
+    failures.record("PJ3 submitted() at the cancel", &submitted_at_cancel);
+    let queued = submitted_at_cancel
+        .checked_sub(1)
+        .and_then(|jobs| jobs.checked_sub(entries_at_cancel));
+    failures.record(
+        "PJ3 jobs queued behind the held job at the cancel (submitted - 1 schedule job - rule entries)",
+        &queued,
+    );
+    failures.same(
+        &format!(
+            "PJ3 at least one job is queued behind the held job at the cancel (queued {queued:?}, submitted() {submitted_at_cancel}, rule entries {entries_at_cancel})"
+        ),
+        &queued.is_some_and(|queued| queued >= 1),
+        &true,
+    );
+    GATE.open();
+    let joined = timeout(LIMIT, handle)
+        .await
+        .context("PJ3: the run has no end after the gate opened")
+        .and_then(|joined| joined.context("PJ3: the task of the run did not end with a value"));
+    let result = match joined {
+        Ok(result) => result.map(|outcome| outcome.message_count()),
+        Err(error) => return failures.finish_after(Err(error)),
+    };
+    failures.same(
+        "PJ3 run result after the gate opened",
+        &result,
+        &Err(EngineError::Cancelled),
+    );
+    let drained = host.shutdown_within(LIMIT).await;
+    failures.record("PJ3 second shutdown_within(LIMIT)", &drained);
+    failures.record("PJ3 submitted() at the end", &executor.submitted());
+    failures.same(
+        "PJ3 rule entries of jobs that started after the cancel",
+        &ENTRIES_AFTER.load(Ordering::SeqCst),
+        &0,
+    );
+    failures.same(
+        "PJ3 rule entries at the end, against the count at the cancel",
+        &ENTRIES.load(Ordering::SeqCst),
+        &entries_at_cancel,
+    );
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static END: Flag = Flag::new();
+    carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+        END.set();
+    });
+    let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
+    let executor = Arc::new(Executor::with_num_threads(1)?);
+    let host = Host::new(Arc::clone(&executor));
+    let handle = host.engine().spawn_run(graph, StaticScheduler);
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        spawn_blocking(|| GATE.highest_after_wait_for(1)),
+    )
+    .await
+    .context("PJ5: the wait at the gate has no end")???;
+    let mut failures = Failures::default();
+    failures.record("PJ5 jobs at the gate together", &at_gate);
+    handle.abort();
+    let joined = timeout(LIMIT, handle)
+        .await
+        .context("PJ5: the aborted run has no end")?;
+    failures.same(
+        "PJ5 the run task is cancelled by the abort",
+        &joined
+            .as_ref()
+            .err()
+            .map(tokio::task::JoinError::is_cancelled),
+        &Some(true),
+    );
+    failures.same(
+        "PJ5 strong count of the executor before the drop (the test and the engine)",
+        &Arc::strong_count(&executor),
+        &2,
+    );
+    let (dropped, on_drop) = mpsc::channel();
+    let dropper = thread::spawn(move || {
+        drop(host);
+        drop(executor);
+        let _ = dropped.send(());
+    });
+    let returned = on_drop.recv_timeout(LIMIT).is_ok();
+    failures.same(
+        "PJ5 the drop of the host and of the last Arc<Executor> returned while the gate is closed",
+        &returned,
+        &true,
+    );
+    failures.same(
+        "PJ5 end flag of the held job after the drop, before the gate opened",
+        &END.is_set(),
+        &false,
+    );
+    GATE.open();
+    failures.same(
+        "PJ5 end flag of the held job within LIMIT after the gate opened",
+        &END.wait_within(LIMIT),
+        &true,
+    );
+    if returned {
+        let joined = dropper.join();
+        failures.same(
+            "PJ5 the drop thread ended with no panic",
+            &joined.is_ok(),
+            &true,
+        );
+    }
+    failures.finish()
+}

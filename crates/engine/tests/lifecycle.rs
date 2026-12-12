@@ -1,4 +1,4 @@
-//! The lifecycle of an engine: a shutdown with no run, a `spawn_run` after a shutdown, a shutdown while one job or more waits at a gate, in each configuration, and the token of an engine with a parent.
+//! The lifecycle of an engine: a shutdown with no run, a `spawn_run` after a shutdown, a shutdown while one job or more waits at a gate, in each configuration, the count of live runs and the closed state of the tracker across a held run and a shutdown, and the token of an engine with a parent.
 
 #[macro_use]
 mod common;
@@ -123,6 +123,62 @@ configurations!(
         failures.finish()
     }
 );
+
+#[tokio::test(flavor = "current_thread")]
+async fn running_and_is_closed() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+    });
+    let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
+    let executor = Arc::new(Executor::with_num_threads(1)?);
+    let engine = Engine::new(Arc::clone(&executor));
+    let mut failures = Failures::default();
+    failures.same("L5 running() before a run", &engine.running(), &0);
+    failures.same(
+        "L5 is_closed() before shutdown",
+        &engine.is_closed(),
+        &false,
+    );
+    let handle = engine.spawn_run(graph, StaticScheduler);
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(1)),
+    )
+    .await
+    .context("L5: the wait at the gate has no end")???;
+    failures.same(
+        "L5 a job is at the gate before the reads",
+        &(at_gate >= 1),
+        &true,
+    );
+    failures.same(
+        "L5 running() while one run is held at the gate",
+        &engine.running(),
+        &1,
+    );
+    GATE.open();
+    let joined = timeout(LIMIT, handle)
+        .await
+        .context("L5: the run has no end after the gate opened")
+        .and_then(|joined| joined.context("L5: the task of the run did not end with a value"));
+    let result = match joined {
+        Ok(result) => result.map(|outcome| outcome.message_count()),
+        Err(error) => return failures.finish_after(Err(error)),
+    };
+    failures.same("L5 error of the run result", &result.err(), &None);
+    failures.same("L5 running() after the run ended", &engine.running(), &0);
+    failures.same(
+        "L5 is_closed() after the run ended, before shutdown",
+        &engine.is_closed(),
+        &false,
+    );
+    let shutdown = timeout(LIMIT, engine.shutdown()).await;
+    failures.same("L5 shutdown returns", &shutdown.is_ok(), &true);
+    failures.same("L5 is_closed() after shutdown", &engine.is_closed(), &true);
+    failures.same("L5 running() after shutdown", &engine.running(), &0);
+    failures.finish()
+}
 
 #[test]
 fn token_of_an_engine_with_a_parent() -> anyhow::Result<()> {
