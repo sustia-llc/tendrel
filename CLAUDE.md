@@ -44,7 +44,9 @@ Run each command in its own shell call, with its output in a log file.
   `python3 -I scripts/test_print_axioms.py`,
   `python3 -I scripts/test_check_lean_source.py`,
   `python3 -I scripts/test_probe_selftest.py`,
-  `python3 -I scripts/test_check_lake_log.py`, then
+  `python3 -I scripts/test_check_lake_log.py`,
+  `python3 -I scripts/test_check_fingerprints.py`,
+  `python3 -I scripts/test_fingerprint_selftest.py`, then
   `python3 -I scripts/check_theorem_map.py`.
   The plugin `lean-bridge` writes these files: the files `scripts/*.py`,
   the linter `lean/TendrelLint.lean`, `Audit.lean`, `Lint.lean` and
@@ -75,10 +77,26 @@ Run each command in its own shell call, with its output in a log file.
   3. `python3 -I scripts/check_lean_source.py`.
   4. `python3 -I scripts/print_axioms.py`. It needs the build of step 2.
   5. `python3 -I scripts/probe_selftest.py`.
+  6. `python3 -I scripts/check_fingerprints.py`, then
+     `python3 -I scripts/fingerprint_selftest.py`. Both need the build of
+     step 2. The first computes one line per statement of the closure of
+     the `THEOREM_MAP.md` rows (the id, the kind, a hash of the statement
+     and its print), with the constants of `Tendrel` and of the package
+     `Peluang` (`stack_libraries` of `lean-bridge.toml`) in scope, and
+     compares the lines with the tracked file `THEOREM_MAP.lock`. Its ok
+     line is `check_fingerprints: ok (<n> line(s))`. The second plants a
+     module with a changed hypothesis, binder kind and definition value,
+     which give three `changed` lines, and a changed binder name, which
+     gives none. It restores the tree afterwards. `THEOREM_MAP.lock` is not
+     edited by hand. A new or changed statement is written with
+     `python3 -I scripts/check_fingerprints.py --accept <id>[,<id>…]` after
+     its row is read against its anchor and its witness is falsified.
+     `--refresh` rewrites the stale lines and the header.
 - Pin: `lean/lean-toolchain` is `leanprover/lean4:v4.36.0`.
   `lean/lakefile.lean` requires Mathlib at `v4.36.0`.
   `lean/lake-manifest.json` holds the Mathlib rev
-  `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`.
+  `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`. The header of
+  `THEOREM_MAP.lock` holds the same pins (gate 6).
 - Pin of peluang: `lean/lakefile.lean` requires `Peluang` from
   `sustia-llc/peluang` at the tag `v0.5.9`, subfolder `lean`. The root
   `Cargo.toml` takes `peluang` at the same tag. The commit is
@@ -114,8 +132,9 @@ Run each command in its own shell call, with its output in a log file.
 - `lean/TendrelTest/Plant/` holds three plant modules. Each one holds a
   linter error under `#guard_msgs`.
 - The module docstring of each of these scripts of `scripts/` states its
-  exit rule: `check_copies.py`, `check_lake_log.py`, `check_lean_source.py`,
-  `check_theorem_map.py`, `print_axioms.py` and `probe_selftest.py`.
+  exit rule: `check_copies.py`, `check_fingerprints.py`,
+  `check_lake_log.py`, `check_lean_source.py`, `check_theorem_map.py`,
+  `fingerprint_selftest.py`, `print_axioms.py` and `probe_selftest.py`.
 
 ## Lifecycle of a proof and witness change
 
@@ -127,7 +146,9 @@ Run each command in its own shell call, with its output in a log file.
 3. Write the Rust test in that file, with `/// THEOREM_MAP: <id>` on the
    line above `#[test]`.
 4. Falsify the witness: change the engine, see the test fail, restore.
-5. Run the bridge gate and the Lean gates.
+5. Run the bridge gate and the Lean gates 1 to 5.
+6. Run `python3 -I scripts/check_fingerprints.py --accept <id>` for each
+   new or changed statement, then Lean gate 6.
 
 ## Conventions
 
@@ -144,13 +165,19 @@ Run each command in its own shell call, with its output in a log file.
 - Docstrings hold no code block (`[lib] doctest = false`).
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run
-  `lake update`.
+  `lake update`. The header of `THEOREM_MAP.lock` holds the pair too, so
+  the commit of a bump also runs
+  `python3 -I scripts/check_fingerprints.py --refresh`.
 - The pin of peluang is one commit of peluang. Four places hold it for
   Lake and Cargo: the tag in `lean/lakefile.lean`, the rev in
   `lean/lake-manifest.json`, the tag in the root `Cargo.toml` and the block
   in `Cargo.lock`. Three places name it in text: the two sentences of
-  `README.md` with the tag, and the pin line of this file. A move of the
-  pin changes the seven places in one commit of this repo. The rev of the
+  `README.md` with the tag, and the pin line of this file. The header line
+  `# Peluang` of `THEOREM_MAP.lock` holds the tag and the commit. A move of
+  the pin changes the seven places in one commit of this repo, and the same
+  commit runs `python3 -I scripts/check_fingerprints.py --refresh` for the
+  header line. A `changed` line that gate 6 still reports is written with
+  `--accept` after its rows are read again. The rev of the
   manifest is the commit of the lock block. At the new tag, the
   `lean/lean-toolchain` file of peluang and the Mathlib rev of its
   `lean/lake-manifest.json` equal those of this repo.
@@ -169,9 +196,11 @@ Run each command in its own shell call, with its output in a log file.
 - Run each `lake` command as `env -C lean lake …`, with `lake` on `PATH`.
   elan reads the toolchain from the `lean-toolchain` file of the working
   directory.
-- `scripts/print_axioms.py` and `scripts/probe_selftest.py` call `lake`, so
-  they need `lake` on `PATH` too.
-- `scripts/probe_selftest.py` writes `lean/Tendrel/ProbeSelfTest.lean`,
-  edits `lean/Tendrel.lean`, and restores both in a `finally` block. The
-  block also runs on an exception and on SIGTERM. Run one `lake` command at
-  a time in a checkout.
+- `scripts/print_axioms.py`, `scripts/probe_selftest.py`,
+  `scripts/check_fingerprints.py` and `scripts/fingerprint_selftest.py`
+  call `lake`, so they need `lake` on `PATH` too.
+- `scripts/probe_selftest.py` writes `lean/Tendrel/ProbeSelfTest.lean`, and
+  `scripts/fingerprint_selftest.py` writes
+  `lean/Tendrel/FingerprintSelfTest.lean`. Each edits `lean/Tendrel.lean`
+  and restores the tree, also on an exception and on SIGTERM. Run one
+  `lake` command at a time in a checkout.

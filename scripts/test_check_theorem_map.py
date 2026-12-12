@@ -42,6 +42,7 @@ NO_ROW = "`/// THEOREM_MAP: Sample.Scope.unique_as` has no row in THEOREM_MAP.md
 OTHER_FILE = "`/// THEOREM_MAP: Sample.Scope.unique_as` is in a file that its row, THEOREM_MAP.md:5, does not name"
 FACTS = "lean-bridge.toml"
 FACTS_ONE = 'witness_forbidden_text = ["lane-y"]\n'
+KEYS = "the keys are `witness_forbidden_text` and `stack_libraries`"
 
 
 def build(
@@ -2053,9 +2054,10 @@ class ForbiddenText(unittest.TestCase):
         key = "`witness_forbidden_text` is not a list of strings that are not empty"
         for facts, line in (
             (b"\xff", "is not UTF-8"),
-            ("other = 1\n", "unknown key `other`; the one key is `witness_forbidden_text`"),
-            ('witness_forbidden_text = ["lane-y"]\nb = 1\na = 2\n', "unknown key `a`, `b`; the one key is `witness_forbidden_text`"),
-            ('[witness_forbidden]\ntext = ["lane-y"]\n', "unknown key `witness_forbidden`; the one key is `witness_forbidden_text`"),
+            ("other = 1\n", f"unknown key `other`; {KEYS}"),
+            ('witness_forbidden_text = ["lane-y"]\nb = 1\na = 2\n', f"unknown key `a`, `b`; {KEYS}"),
+            ('[witness_forbidden]\ntext = ["lane-y"]\n', f"unknown key `witness_forbidden`; {KEYS}"),
+            ('stack_libraries = ["Upstream"]\nstack_library = ["Upstream"]\n', f"unknown key `stack_library`; {KEYS}"),
             ('witness_forbidden_text = "lane-y"\n', key),
             ("witness_forbidden_text = [1]\n", key),
             ('witness_forbidden_text = ["lane-y", ""]\n', key),
@@ -2085,8 +2087,66 @@ class ForbiddenText(unittest.TestCase):
 
     def test_cfg_rule_runs_when_the_file_has_a_failure(self) -> None:
         failures = self.failures("other = 1\n", "// cfg lane-y\n" + TEST_FILE)
-        expected = [f"{FACTS}: unknown key `other`; the one key is `witness_forbidden_text`", "sample_tests.rs:1: contains the text `cfg`"]
+        expected = [f"{FACTS}: unknown key `other`; {KEYS}", "sample_tests.rs:1: contains the text `cfg`"]
         self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_key_stack_libraries_is_a_list_of_strings_that_are_not_empty_and_adds_no_text(self) -> None:
+        for facts in ("stack_libraries = []\n", 'stack_libraries = ["Upstream"]\n', 'stack_libraries = ["Upstream", "lane-y"]\n'):
+            with self.subTest(facts=facts):
+                failures = self.failures(facts, "// not in the lane-y lane\n" + TEST_FILE)
+                self.assertEqual(failures, [], f"{facts!r}: expected [], observed {failures}")
+        both = 'stack_libraries = ["Upstream"]\nwitness_forbidden_text = ["lane-y"]\n'
+        failures = self.failures(both, "// not in the lane-y lane\n" + TEST_FILE)
+        expected = ["sample_tests.rs:1: contains the text `lane-y`"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_another_value_under_stack_libraries_is_one_line_and_adds_no_text(self) -> None:
+        stack = "`stack_libraries` is not a list of strings that are not empty"
+        witness = "`witness_forbidden_text` is not a list of strings that are not empty"
+        for facts, line in (
+            ('stack_libraries = "Upstream"\n', stack),
+            ("stack_libraries = [1]\n", stack),
+            ('stack_libraries = ["Upstream", ""]\n', stack),
+            ('stack_libraries = [["Upstream"]]\n', stack),
+            ('[stack_libraries]\nname = "Upstream"\n', stack),
+            ('witness_forbidden_text = ["lane-y"]\nstack_libraries = [true]\n', stack),
+            ('stack_libraries = ["Upstream"]\nwitness_forbidden_text = "lane-y"\n', witness),
+            ('stack_libraries = "Upstream"\nwitness_forbidden_text = "lane-y"\n', f"{witness}; {stack}"),
+        ):
+            with self.subTest(facts=facts):
+                failures = self.failures(facts, "// not in the lane-y lane\n" + TEST_FILE)
+                expected = [f"{FACTS}: {line}"]
+                self.assertEqual(failures, expected, f"{facts!r}: expected {expected}, observed {failures}")
+
+    def test_repo_facts_gives_the_list_of_each_key_and_an_empty_list_for_each_with_a_failure(self) -> None:
+        empty = {"witness_forbidden_text": [], "stack_libraries": []}
+        for facts, lists, failed in (
+            (None, empty, False),
+            ("", empty, False),
+            ('stack_libraries = ["Upstream", "Other"]\n', {"witness_forbidden_text": [], "stack_libraries": ["Upstream", "Other"]}, False),
+            ('witness_forbidden_text = ["lane-y"]\nstack_libraries = ["Upstream"]\n', {"witness_forbidden_text": ["lane-y"], "stack_libraries": ["Upstream"]}, False),
+            ('witness_forbidden_text = ["lane-y"]\nstack_libraries = [1]\n', empty, True),
+            ('stack_libraries = ["Upstream"]\nother = 1\n', empty, True),
+            ('stack_libraries = ["Upstream"\n', empty, True),
+        ):
+            with self.subTest(facts=facts), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if facts is not None:
+                    (root / FACTS).write_text(facts, encoding="utf-8")
+                got_lists, failure = ctm.repo_facts(root)
+                got = (got_lists, failure is not None, ctm.forbidden_texts(root)[0])
+                expected = (lists, failed, lists["witness_forbidden_text"])
+                self.assertEqual(got, expected, f"{facts!r}: expected {expected!r}, observed {got!r} with the failure {failure!r}")
+        self.assertEqual(ctm.FACTS_KEYS, ("witness_forbidden_text", "stack_libraries"), f"observed {ctm.FACTS_KEYS}")
+
+    def test_ok_line_does_not_count_the_strings_of_stack_libraries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root, lean=LEAN_FILE, row=ROW, test=TEST_FILE)
+            (root / FACTS).write_text('stack_libraries = ["Upstream", "Other"]\nwitness_forbidden_text = ["lane-y"]\n', encoding="utf-8")
+            got = main_output(["check_theorem_map.py", str(root)])
+        expected = (0, "check_theorem_map: ok (1 theorem(s), 1 row(s), 1 forbidden text(s))\n", "")
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
     def test_ok_line_holds_the_number_of_strings_of_the_list(self) -> None:
         for facts, count in (

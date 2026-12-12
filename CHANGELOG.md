@@ -2,6 +2,49 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- `THEOREM_MAP.lock`: 79 lines, one per statement of the closure of the
+  `THEOREM_MAP.md` rows, each with its id, its kind, a hash of the
+  statement and its print, under a header with the Lean, Mathlib and
+  peluang pins. Its first write is `scripts/check_fingerprints.py --init`,
+  and each line is accepted as found.
+- `lean-bridge.toml`: `stack_libraries = ["Peluang"]`, so the constants of
+  the package `Peluang` are in the scope of the closure.
+- `scripts/check_fingerprints.py`: compares the lines of the closure, from
+  the built library, with `THEOREM_MAP.lock`. Its ok line is
+  `check_fingerprints: ok (<n> line(s))`. `--init`, `--accept` and
+  `--refresh` write the file, and `--show` prints a statement.
+  `scripts/test_check_fingerprints.py` has 80 tests.
+- `scripts/fingerprint_selftest.py`: a planted module with a changed
+  hypothesis, binder kind and definition value gives three `changed`
+  lines, and a changed binder name none. Its ok line is
+  `fingerprint_selftest: ok (3 changed plants reported, 1 control kept)`.
+  `scripts/test_fingerprint_selftest.py` has 58 tests.
+- `THIRD-PARTY.md`: a row for the hash functions of CausalSmith in the
+  probe text of `scripts/check_fingerprints.py`, under Apache-2.0.
+
+### Changed
+
+- The 26 files that the plugin `lean-bridge` writes are those of version
+  0.8.0 (`scripts/lean-bridge.sha256`), from 22 files of 0.6.0.
+- `.github/workflows/lean.yml` runs `check_fingerprints.py` and
+  `fingerprint_selftest.py` after the self-test of the axioms probe, and
+  both of its `paths:` lists hold `THEOREM_MAP.lock`, `lean-bridge.toml`
+  and the two scripts. Each `run` body with a pipe or more than one
+  command has `shell: bash` and starts with `set -eo pipefail`.
+- `.github/workflows/theorem-map.yml` runs the two new test files.
+- `scripts/check_theorem_map.py` accepts the key `stack_libraries` of
+  `lean-bridge.toml`. `scripts/test_check_theorem_map.py` has 193 tests.
+- `CLAUDE.md`: Lean gate 6, the two new test files of the Bridge gate,
+  step 6 of the lifecycle of a proof and witness change, the two new
+  scripts in Gotchas, and `check_fingerprints.py --refresh` in the commit
+  of a move of the Lean, Mathlib or peluang pin.
+- `README.md`: the tracked file, `lean-bridge.toml` and the two new
+  scripts in "Architecture", and their commands in "Test".
+
 ## [0.5.1] - 2026-12-12
 
 ### Added
