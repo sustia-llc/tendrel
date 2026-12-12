@@ -12,6 +12,7 @@ peluang: MIT).
 | the trait `Semiring` (its supertrait list and its four method signatures), the alias `Exact`, and the `impl` of the trait for `Exact` | `sustia-llc/peluang` at `v0.5.1`, `src/prob.rs`, the trait `Prob` | MIT | `crates/core/src/lib.rs` |
 | the method `div_checked` of the trait `ProbCarrier` (its signature) | `sustia-llc/peluang` at `v0.5.8`, `src/prob.rs`, the trait `Prob` | MIT | `crates/core/src/lib.rs` |
 | the type `Executor`, with `new`, `with_num_threads` and `run` | `sustia-llc/peluang` at `v0.5.5`, `src/exec.rs` | MIT | `crates/engine/src/lib.rs` |
+| 16 Lean declarations of the statement hash (`exprHash`, `constHash`, `declHash` and their helpers), changed as the notice states | [`Jiyuan-Tan/CausalSmith`](https://github.com/Jiyuan-Tan/CausalSmith) at `a7085d88d2e4b30003db7097ca374f4718da0f01`, `StatementScan.lean` and `LibraryIndexCore.lean` (Causalean, Copyright 2026 Jiyuan Tan) | Apache-2.0 | the probe text of `scripts/check_fingerprints.py`, a copy of the plugin `lean-bridge`; the notice is at its head and the license text at its end |
 
 Changes to the copied files:
 
