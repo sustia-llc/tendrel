@@ -10,7 +10,11 @@ on:
       - "scripts/check_lean_source.py"
       - "scripts/check_lake_log.py"
       - "scripts/lakefile_names.py"
+      - "scripts/check_fingerprints.py"
+      - "scripts/fingerprint_selftest.py"
       - "THEOREM_MAP.md"
+      - "THEOREM_MAP.lock"
+      - "lean-bridge.toml"
       - "crates/*/tests/formalization_lean/**"
       - ".github/workflows/lean.yml"
   pull_request:
@@ -22,7 +26,11 @@ on:
       - "scripts/check_lean_source.py"
       - "scripts/check_lake_log.py"
       - "scripts/lakefile_names.py"
+      - "scripts/check_fingerprints.py"
+      - "scripts/fingerprint_selftest.py"
       - "THEOREM_MAP.md"
+      - "THEOREM_MAP.lock"
+      - "lean-bridge.toml"
       - "crates/*/tests/formalization_lean/**"
       - ".github/workflows/lean.yml"
 concurrency:
@@ -44,7 +52,10 @@ jobs:
           key: elan-0e36a07b-${{ hashFiles('lean/lean-toolchain') }}
       - name: Install elan (pinned elan-init, leanprover/elan@0e36a07b)
         if: steps.elan-cache.outputs.cache-hit != 'true'
-        run: curl -sSf https://raw.githubusercontent.com/leanprover/elan/0e36a07b9bbcc5381fa6250df109f9a4f94d7bac/elan-init.sh | sh -s -- -y --default-toolchain none
+        run: |
+          set -eo pipefail
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/0e36a07b9bbcc5381fa6250df109f9a4f94d7bac/elan-init.sh | sh -s -- -y --default-toolchain none
+        shell: bash
       - name: Put elan on PATH
         run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Install pinned toolchain
@@ -58,6 +69,7 @@ jobs:
       - name: Fetch Mathlib cache (fail closed)
         working-directory: lean
         run: |
+          set -eo pipefail
           if ! lake exe cache get; then
             echo "::error::Mathlib cache fetch failed; refusing a cold build"
             exit 1
@@ -66,10 +78,11 @@ jobs:
             echo "::error::Mathlib cache incomplete after cache get; refusing a cold build"
             exit 1
           fi
+        shell: bash
       - name: Build (warning-free)
         working-directory: lean
         run: |
-          set -o pipefail
+          set -eo pipefail
           lake build 2>&1 | tee ../lake-build.log
           if ! python3 -I ../scripts/check_lake_log.py ../lake-build.log; then
             echo "::error::check_lake_log.py failed on the lake build log"
@@ -78,5 +91,11 @@ jobs:
         shell: bash
       - name: Axioms probe
         run: python3 -I scripts/print_axioms.py
-      - name: Axioms probe self-test (planted sorry / native_decide module)
+      - name: Axioms probe self-test (planted module of axiom plants and kind plants)
         run: python3 -I scripts/probe_selftest.py
+      - name: Fingerprints and their self-test (planted module of changed statements)
+        run: |
+          set -eo pipefail
+          python3 -I scripts/check_fingerprints.py
+          python3 -I scripts/fingerprint_selftest.py
+        shell: bash

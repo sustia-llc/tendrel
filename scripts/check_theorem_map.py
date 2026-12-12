@@ -10,11 +10,12 @@ tests/formalization_lean/, the test column of every non-`mathlib:` row is
 `tests/formalization_lean/<file>.rs::<fn>`, the `[lints]` rule does not run,
 and the other rules run with the repo root as the member. With neither table
 the run fails with one line and has no member. The file lean-bridge.toml of
-the repo root is optional. Its one key, `witness_forbidden_text`, is a list
-of strings that are not empty. A file that cannot be read, is not UTF-8 or
-valid TOML, holds another key, or holds another value under that key is one
-failure, and then the list is empty. The rest of this text gives workspace
-mode.
+the repo root is optional. Its keys are `witness_forbidden_text` and
+`stack_libraries`, each a list of strings that are not empty. This script
+reads the form of `stack_libraries` and none of its strings. A file that
+cannot be read, is not UTF-8 or valid TOML, holds another key, or holds
+another value under one of the two keys is one failure, and then each list is
+empty. The rest of this text gives workspace mode.
 
 The library is lean/<L>.lean plus every file under lean/<L>/, among the
 `.lean` files that the walk of `check_lean_source.lean_sources` finds under
@@ -202,6 +203,8 @@ NOT_RUN_RE = re.compile(r"#\[\s*(?:ignore|should_panic)\b")
 FORBIDDEN = r"\bcfg"
 FACTS_FILE = "lean-bridge.toml"
 FACTS_KEY = "witness_forbidden_text"
+STACK_KEY = "stack_libraries"
+FACTS_KEYS = (FACTS_KEY, STACK_KEY)
 
 
 @dataclass(frozen=True)
@@ -511,25 +514,38 @@ def read_toml(path: Path) -> tuple[dict[str, object] | None, str | None]:
         return None, f"{path}: cannot be read ({type(error).__name__})"
 
 
-def forbidden_texts(root: Path) -> tuple[list[str], str | None]:
-    """The strings of the `witness_forbidden_text` list of `root / "lean-bridge.toml"` and no failure; or no
-    string and one failure that names the file. No string and no failure when no file, folder or symlink has
-    that path, and when the file does not hold the key. The failures: the failure of `read_toml`; a key other
-    than `witness_forbidden_text`; a value of that key that is not a list of strings that are not empty."""
+def repo_facts(root: Path) -> tuple[dict[str, list[str]], str | None]:
+    """The list of each key of `FACTS_KEYS` in `root / "lean-bridge.toml"`, as key → strings, and no failure;
+    or an empty list for each key and one failure that names the file. A key that the file does not hold has
+    an empty list, and each key has one with no failure when no file, folder or symlink has that path. The
+    failures: the failure of `read_toml`; a key outside `FACTS_KEYS`; a value of a key of `FACTS_KEYS` that
+    is not a list of strings that are not empty, in one line that names each such key."""
+    empty: dict[str, list[str]] = {key: [] for key in FACTS_KEYS}
     path = root / FACTS_FILE
     if not os.path.lexists(path):
-        return [], None
+        return empty, None
     facts, unread = read_toml(path)
     if facts is None:
-        return [], unread
-    unknown = sorted(key for key in facts if key != FACTS_KEY)
+        return empty, unread
+    unknown = sorted(key for key in facts if key not in FACTS_KEYS)
     if unknown:
         named = ", ".join(f"`{key}`" for key in unknown)
-        return [], f"{path}: unknown key {named}; the one key is `{FACTS_KEY}`"
-    texts = facts.get(FACTS_KEY, [])
-    if not isinstance(texts, list) or not all(isinstance(text, str) and text for text in texts):
-        return [], f"{path}: `{FACTS_KEY}` is not a list of strings that are not empty"
-    return texts, None
+        return empty, f"{path}: unknown key {named}; the keys are {' and '.join(f'`{key}`' for key in FACTS_KEYS)}"
+    lists = {key: facts.get(key, []) for key in FACTS_KEYS}
+    unfit = [
+        key
+        for key, texts in lists.items()
+        if not isinstance(texts, list) or not all(isinstance(text, str) and text for text in texts)
+    ]
+    if unfit:
+        return empty, f"{path}: " + "; ".join(f"`{key}` is not a list of strings that are not empty" for key in unfit)
+    return lists, None
+
+
+def forbidden_texts(root: Path) -> tuple[list[str], str | None]:
+    """The strings of the `witness_forbidden_text` list of `repo_facts(root)`, and its failure."""
+    facts, failure = repo_facts(root)
+    return facts[FACTS_KEY], failure
 
 
 def rust_files(top: Path, skipped: Callable[[Path], bool]) -> tuple[list[Path], list[str]]:

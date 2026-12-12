@@ -60,13 +60,16 @@ import signal
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import lakefile_names  # noqa: E402
 import print_axioms as pa  # noqa: E402
 from check_lean_source import read_source  # noqa: E402
 
+T = TypeVar("T")
 USAGE = "Usage: probe_selftest.py [REPO_ROOT]"
 FLAGGED_RE = re.compile(r"`([^`]+)`: depends on ")
 KIND_RE = re.compile(r"`([^`]+)`: has the kind (\w+(?:, \w+)*) \(")
@@ -155,20 +158,20 @@ KIND_PLANTED = {
 }
 
 
-def with_import(root_src: str, lib: str) -> str:
-    """`root_src` with the line `IMPORT`, its `@L@` replaced by `lib`, after its last line that starts with
-    `public import `, else, when it has
+def with_import(root_src: str, lib: str, line: str = IMPORT) -> str:
+    """`root_src` with the line `line`, `IMPORT` by default, its `@L@` replaced by `lib`, after its last line
+    that starts with `public import `, else, when it has
     no such line, after its last line that is `module`. The lines are the texts between the `"\\n"` characters
     of `root_src`. When that line is the last one and no `"\\n"` ends it, a `"\\n"` goes between it and
-    `IMPORT`. Raises `ValueError` when it has neither line."""
+    `line`. Raises `ValueError` when it has neither line."""
     lines = root_src.split("\n")
-    anchors = [i for i, line in enumerate(lines) if line.startswith("public import ")]
+    anchors = [i for i, text in enumerate(lines) if text.startswith("public import ")]
     if not anchors:
-        anchors = [i for i, line in enumerate(lines) if line.strip() == "module"]
+        anchors = [i for i, text in enumerate(lines) if text.strip() == "module"]
     if not anchors:
         raise ValueError("the root file has no `public import` line and no `module` line")
     last = max(anchors)
-    return "\n".join([*lines[: last + 1], IMPORT.replace("@L@", lib) + "\n".join(lines[last + 1 :])])
+    return "\n".join([*lines[: last + 1], line.replace("@L@", lib) + "\n".join(lines[last + 1 :])])
 
 
 def flagged(failures: list[str]) -> set[str]:
@@ -255,6 +258,79 @@ def build(lean_dir: Path, what: str, target: str) -> list[str]:
     return []
 
 
+def with_plant(
+    lean_dir: Path,
+    lib: str,
+    root_file: Path,
+    original: str,
+    imported: str,
+    module: Path,
+    text: str,
+    steps: Callable[[], T],
+) -> tuple[T, list[str]]:
+    """Plants the module `module` with the text `text` in the library `lib` of the Lake project `lean_dir`,
+    calls `steps` and restores the tree. Returns the value of `steps` and the failures of the restoring build.
+    The plant: the folder of `module` is made when it is missing, `module` gets `text`, and the root file
+    `root_file`, which holds `original`, gets `imported` through `replace_text`. The restoring steps:
+    `root_file` gets `original` through `replace_text`, `module` is removed, its folder is removed when the
+    plant made it, `build` runs for `lib`, and the SIGTERM handler of before the call is set again. Each
+    restoring step runs whether or not an earlier one failed, also when the plant or `steps` raises or the
+    process receives SIGTERM, which raises `SystemExit` with status 143 (`terminate`); a SIGTERM received
+    during the restoring steps raises it after the last of them. When the call ends in an exception, each
+    failed restoring step, and a failed restoring build when the plant or `steps` raised or SIGTERM arrived
+    during the restoring steps, is a note on that exception."""
+    created_dir = not module.parent.exists()
+    restored_build: list[str] = []
+
+    def remove_created_dir() -> None:
+        if created_dir and module.parent.exists():
+            module.parent.rmdir()
+
+    def restoring_build() -> None:
+        restored_build.extend(build(lean_dir, "after restoring", lib))
+
+    raised: BaseException | None = None
+    deferred: list[int] = []
+    errors: list[BaseException] = []
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        module.parent.mkdir(exist_ok=True)
+        module.write_text(text, encoding="utf-8")
+        replace_text(root_file, imported)
+        result = steps()
+    except BaseException as e:
+        raised = e
+        raise
+    finally:
+        signal.signal(signal.SIGTERM, lambda signum, frame: deferred.append(signum))
+        for step in (
+            lambda: replace_text(root_file, original),
+            lambda: module.unlink(missing_ok=True),
+            remove_created_dir,
+            restoring_build,
+            lambda: signal.signal(signal.SIGTERM, previous),
+        ):
+            try:
+                step()
+            except BaseException as e:
+                errors.append(e)
+        notes = [f"while restoring the tree: {e!r}" for e in errors]
+        notes.extend(f"while restoring the tree: {b}" for b in restored_build)
+        if deferred:
+            exit_ = SystemExit(128 + deferred[0])
+            for note in notes:
+                exit_.add_note(note)
+            raise exit_
+        if raised is not None:
+            for note in notes:
+                raised.add_note(note)
+        elif errors:
+            for e in errors[1:]:
+                errors[0].add_note(f"while restoring the tree: {e!r}")
+            raise errors[0]
+    return result, restored_build
+
+
 def run(root: Path) -> list[str]:
     lean_dir = root / "lean"
     names, names_failure = lakefile_names.library_names(root)
@@ -279,56 +355,14 @@ def run(root: Path) -> list[str]:
     lint_build = build(lean_dir, "of the linter", names.lint)
     if lint_build:
         return lint_build
-    created_dir = not fixture.parent.exists()
-    restored_build: list[str] = []
 
-    def remove_created_dir() -> None:
-        if created_dir and fixture.parent.exists():
-            fixture.parent.rmdir()
+    def checked() -> tuple[list[str], list[str]]:
+        failed = build(lean_dir, "with the fixture", lib)
+        return failed, [] if failed else pa.check(root)[1]
 
-    def restoring_build() -> None:
-        restored_build.extend(build(lean_dir, "after restoring", lib))
-
-    raised: BaseException | None = None
-    deferred: list[int] = []
-    errors: list[BaseException] = []
-    previous = signal.signal(signal.SIGTERM, terminate)
-    try:
-        fixture.parent.mkdir(exist_ok=True)
-        fixture.write_text(FIXTURE.replace("@L@", lib), encoding="utf-8")
-        replace_text(root_file, imported)
-        planted_build = build(lean_dir, "with the fixture", lib)
-        failures = [] if planted_build else pa.check(root)[1]
-    except BaseException as e:
-        raised = e
-        raise
-    finally:
-        signal.signal(signal.SIGTERM, lambda signum, frame: deferred.append(signum))
-        for step in (
-            lambda: replace_text(root_file, original),
-            lambda: fixture.unlink(missing_ok=True),
-            remove_created_dir,
-            restoring_build,
-            lambda: signal.signal(signal.SIGTERM, previous),
-        ):
-            try:
-                step()
-            except BaseException as e:
-                errors.append(e)
-        notes = [f"while restoring the tree: {e!r}" for e in errors]
-        notes.extend(f"while restoring the tree: {b}" for b in restored_build)
-        if deferred:
-            exit_ = SystemExit(128 + deferred[0])
-            for note in notes:
-                exit_.add_note(note)
-            raise exit_
-        if raised is not None:
-            for note in notes:
-                raised.add_note(note)
-        elif errors:
-            for e in errors[1:]:
-                errors[0].add_note(f"while restoring the tree: {e!r}")
-            raise errors[0]
+    (planted_build, failures), restored_build = with_plant(
+        lean_dir, lib, root_file, original, imported, fixture, FIXTURE.replace("@L@", lib), checked
+    )
     if planted_build or restored_build:
         return planted_build + restored_build
     problems: list[str] = []
