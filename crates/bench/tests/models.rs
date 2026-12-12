@@ -1,12 +1,12 @@
-//! The three uniform models and `measure` against values written by hand: the counts of `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` with the widths of the levels of the tree, each message entry and each belief entry of `run` and of `run_normalized` on `f64` and on `Exact`, the results of `run_normalized` on `uniform_star(n, 2)` for `n` of 1075, 1076 and 1077, the measurement of one cell, and the error of `measure` for a cell with pool 0, with `c` of 3, with a worker count that its flavor rejects, and with 0 samples. An `f64` value is compared by its bits.
+//! The three uniform models and `measure` against values written by hand: the counts of `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` with the widths of the levels of the tree, each message entry and each belief entry of `run` and of `run_normalized` on `f64` and on `Exact`, the results of `run_normalized` on `uniform_star(n, 2)` for `n` of 1075, 1076 and 1077, the measurement of one cell, and the error of `measure` for a cell with pool 0, with `c` of 3, with a worker count that its flavor rejects, and with 0 samples, and `write_grid` on the rows [a valid cell, a cell with pool 0, a valid cell], which returns the error of the second row after the header line and the line of the first row, and on no rows, which writes the header line only. An `f64` value is compared by its bits.
 
 use std::fmt::Debug;
 use std::sync::Arc;
 
 use anyhow::Context;
 use tendrel_bench::{
-    BenchError, Carrier, Cell, Drive, Family, Flavor, Kind, measure, uniform_chain, uniform_star,
-    uniform_tree,
+    BenchError, COLUMNS, Carrier, Cell, Drive, Family, Flavor, Kind, Row, measure, uniform_chain,
+    uniform_star, uniform_tree, write_grid,
 };
 use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{EngineError, Executor, Outcome, StaticScheduler, run, run_normalized};
@@ -542,6 +542,98 @@ fn measure_rejects_a_bad_cell() -> anyhow::Result<()> {
         &observed,
         matches!(observed, Err(BenchError::NoSamples)),
         "Err(NoSamples)",
+    );
+    failures.finish()
+}
+
+#[test]
+fn a_grid_stops_at_its_first_failing_row() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let header = COLUMNS.join("\t");
+    let good = Row {
+        cell: Cell {
+            family: Family::Chain,
+            size: 4,
+            c: 2,
+            carrier: Carrier::F64,
+            kind: Kind::Run,
+            drive: Drive::Direct,
+            flavor: Flavor::CurrentThread,
+            workers: 1,
+            pool: 1,
+        },
+        warmups: 0,
+        samples: 1,
+    };
+    let zero_pool = Row {
+        cell: Cell {
+            pool: 0,
+            ..good.cell
+        },
+        ..good
+    };
+    let third = Row {
+        cell: Cell {
+            family: Family::Tree,
+            size: 2,
+            ..good.cell
+        },
+        ..good
+    };
+    let mut out: Vec<u8> = Vec::new();
+    let observed = write_grid(&[good, zero_pool, third], &mut out);
+    failures.holds(
+        "rows [chain(4, 2) at pool 1, the same at pool 0, tree(2, 2) at pool 1]",
+        &observed,
+        matches!(
+            &observed,
+            Err(BenchError::Row { row, source })
+                if *row == zero_pool && matches!(**source, BenchError::ZeroPool)
+        ),
+        "Err(Row { row: the row at pool 0, source: ZeroPool })",
+    );
+    let text = String::from_utf8(out)?;
+    let lines: Vec<&str> = text.lines().collect();
+    failures.same("count of the lines written", &lines.len(), &2);
+    failures.same(
+        "the first line",
+        &lines.first().copied(),
+        &Some(header.as_str()),
+    );
+    let data: Option<Vec<&str>> = lines.get(1).map(|line| line.split('\t').collect());
+    let untimed = data.as_ref().map(|columns| {
+        columns
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !(12..15).contains(index))
+            .map(|(_, column)| *column)
+            .collect::<Vec<&str>>()
+    });
+    failures.same(
+        "the second line, with the columns min_ns, median_ns and max_ns cut",
+        &untimed,
+        &Some(vec![
+            "chain", "4", "4", "2", "f64", "run", "direct", "ct", "1", "1", "0", "1", "6", "12",
+            "17",
+        ]),
+    );
+    failures.same(
+        "the count of the columns of the second line",
+        &data.as_ref().map(Vec::len),
+        &Some(18),
+    );
+    failures.same(
+        "whether the text ends with a newline",
+        &text.ends_with('\n'),
+        &true,
+    );
+    let mut empty: Vec<u8> = Vec::new();
+    let observed = write_grid(&[], &mut empty);
+    failures.holds("no rows, result", &observed, observed.is_ok(), "Ok(())");
+    failures.same(
+        "no rows, text written",
+        &String::from_utf8(empty)?,
+        &format!("{header}\n"),
     );
     failures.finish()
 }

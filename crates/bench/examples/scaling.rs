@@ -1,43 +1,12 @@
-//! The example `scaling` of `tendrel-bench`. Its one argument is the name of a grid: `smoke`, `size`, `cores`, `workers`, `kind` or `reference`. It writes to stdout one header line and then one line for each cell of the grid, in the order of the grid, with a tab between two columns. It measures a cell with `tendrel_bench::measure` and writes its line before it measures the next one. It returns an error for no argument, for more than one argument, for an argument that is not UTF-8, for a name that is no grid, for a cell whose measurement is an error, and for a write that fails.
-
-use std::io::Write;
+//! The example `scaling` of `tendrel-bench`. Its one argument is the name of a grid: `smoke`, `size`, `cores`, `workers`, `kind` or `reference`. It builds the rows of the grid and passes them, with stdout, to `tendrel_bench::write_grid`, which writes the header line and one line for each row in the order of the grid. It returns an error for no argument, for more than one argument, for an argument that is not UTF-8, for a name that is no grid, and for an error of `write_grid`, with the name of the grid.
 
 use anyhow::{Context, bail};
 use tendrel_bench::{
-    Carrier, Cell, DEFAULT_SAMPLES, DEFAULT_WARMUPS, Drive, Family, Flavor, Kind, measure,
+    Carrier, Cell, DEFAULT_SAMPLES, DEFAULT_WARMUPS, Drive, Family, Flavor, Kind, Row, write_grid,
 };
 
 /// The names of the grids.
 const GRIDS: [&str; 6] = ["smoke", "size", "cores", "workers", "kind", "reference"];
-
-/// The columns of the header line, in order.
-const COLUMNS: [&str; 18] = [
-    "family",
-    "size",
-    "variables",
-    "c",
-    "carrier",
-    "kind",
-    "drive",
-    "flavor",
-    "workers",
-    "pool",
-    "warmups",
-    "samples",
-    "min_ns",
-    "median_ns",
-    "max_ns",
-    "levels",
-    "messages",
-    "pool_calls",
-];
-
-/// One row of a grid: a cell with its count of warm-up calls and its count of samples.
-struct Row {
-    cell: Cell,
-    warmups: usize,
-    samples: usize,
-}
 
 /// The cell of the model of `family` with `size` and `c` at the pool size `pool`, with the carrier `f64`, `run_normalized`, `spawned`, and a multi-thread runtime of 2 workers.
 fn cell(family: Family, size: usize, c: usize, pool: usize) -> Cell {
@@ -195,39 +164,5 @@ fn main() -> anyhow::Result<()> {
         bail!("the name of the grid is not UTF-8: {}", first.display());
     };
     let rows = grid(name)?;
-    let mut out = std::io::stdout().lock();
-    writeln!(out, "{}", COLUMNS.join("\t"))?;
-    out.flush()?;
-    for Row {
-        cell,
-        warmups,
-        samples,
-    } in rows
-    {
-        let measured = measure(&cell, warmups, samples)
-            .with_context(|| format!("the grid {name}, the cell {cell:?}"))?;
-        let columns = [
-            cell.family.to_string(),
-            cell.size.to_string(),
-            measured.variables.to_string(),
-            cell.c.to_string(),
-            cell.carrier.to_string(),
-            cell.kind.to_string(),
-            cell.drive.to_string(),
-            cell.flavor.to_string(),
-            cell.workers.to_string(),
-            cell.pool.to_string(),
-            warmups.to_string(),
-            samples.to_string(),
-            measured.min_ns.to_string(),
-            measured.median_ns.to_string(),
-            measured.max_ns.to_string(),
-            measured.levels.to_string(),
-            measured.messages.to_string(),
-            measured.pool_calls.to_string(),
-        ];
-        writeln!(out, "{}", columns.join("\t"))?;
-        out.flush()?;
-    }
-    Ok(())
+    write_grid(&rows, std::io::stdout().lock()).with_context(|| format!("the grid {name}"))
 }

@@ -1,7 +1,8 @@
-//! The harness of the scaling measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the type `Cell` of one measurement, and `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value.
+//! The harness of the scaling measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the type `Cell` of one measurement, `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value, and `write_grid`, which measures the rows of a grid in order and writes the header `COLUMNS` and one line for each row.
 
 use std::fmt;
 use std::hint::black_box;
+use std::io::{self, Write};
 use std::iter::repeat_n;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,6 +22,28 @@ pub const DEFAULT_WARMUPS: usize = 2;
 
 /// The count of the samples of a cell in each grid but `smoke`.
 pub const DEFAULT_SAMPLES: usize = 15;
+
+/// The columns of the header line of `write_grid`, in order.
+pub const COLUMNS: [&str; 18] = [
+    "family",
+    "size",
+    "variables",
+    "c",
+    "carrier",
+    "kind",
+    "drive",
+    "flavor",
+    "workers",
+    "pool",
+    "warmups",
+    "samples",
+    "min_ns",
+    "median_ns",
+    "max_ns",
+    "levels",
+    "messages",
+    "pool_calls",
+];
 
 /// The family of a model: which of the three functions builds its graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +166,17 @@ pub struct Cell {
     pub pool: usize,
 }
 
+/// One row of a grid: a cell with its count of warm-up calls and its count of samples, the arguments of one call of `measure`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Row {
+    /// The cell that the row measures.
+    pub cell: Cell,
+    /// The count of the warm-up calls.
+    pub warmups: usize,
+    /// The count of the samples.
+    pub samples: usize,
+}
+
 /// What `measure` returns for one cell: four counts and the time of each sample.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Measurement {
@@ -164,7 +198,7 @@ pub struct Measurement {
     pub max_ns: u128,
 }
 
-/// The reason for which a model builds no graph or `measure` returns no measurement.
+/// The reason for which a model builds no graph, `measure` returns no measurement, or `write_grid` stops.
 #[derive(Debug, Error)]
 pub enum BenchError {
     /// The size `size` of a model of `family` is below `least`, the least size of that family.
@@ -230,6 +264,16 @@ pub enum BenchError {
         observed: String,
         expected: String,
     },
+    /// `measure` returned the error `source` for the row `row` of a grid in `write_grid`.
+    #[error("the row {row:?} of the grid has no measurement")]
+    Row {
+        row: Row,
+        #[source]
+        source: Box<BenchError>,
+    },
+    /// A write or a flush of `write_grid` returned the error `0`.
+    #[error("a line of the grid was not written")]
+    Write(#[source] io::Error),
 }
 
 /// The graph of `variables` variables of cardinality `c` where, for `i` from 1 to `variables - 1`, the factor at the position `i - 1` has the scope `[parent(i), i]` and a table of `c * c` entries `u`. It returns `TableSize` when `c * c` overflows `usize`.
@@ -332,6 +376,46 @@ pub fn measure(cell: &Cell, warmups: usize, samples: usize) -> Result<Measuremen
         Carrier::F64 => measure_on::<f64>(cell, warmups, samples),
         Carrier::Exact => measure_on::<Exact>(cell, warmups, samples),
     }
+}
+
+/// Writes to `out` the header line, the names of `COLUMNS`, and then, for each row of `rows` in order, the line of its measurement `measure(&row.cell, row.warmups, row.samples)`, for each list of rows and each writer. A line ends with `\n` and holds 18 columns with a tab between two columns: the family, the size, the variable count, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, the counts of the warm-up calls and of the samples, `min_ns`, `median_ns` and `max_ns`, and the counts of the levels, of the messages and of the pool calls. It flushes `out` after each line, and it measures a row after the line of the row before it is flushed. It returns at the first error: `Row` with the row and the error of `measure`, with no line for that row, or `Write` with the error of a write or a flush.
+pub fn write_grid<W: Write>(rows: &[Row], mut out: W) -> Result<(), BenchError> {
+    writeln!(out, "{}", COLUMNS.join("\t")).map_err(BenchError::Write)?;
+    out.flush().map_err(BenchError::Write)?;
+    for &row in rows {
+        let Row {
+            cell,
+            warmups,
+            samples,
+        } = row;
+        let measured = measure(&cell, warmups, samples).map_err(|source| BenchError::Row {
+            row,
+            source: Box::new(source),
+        })?;
+        let columns = [
+            cell.family.to_string(),
+            cell.size.to_string(),
+            measured.variables.to_string(),
+            cell.c.to_string(),
+            cell.carrier.to_string(),
+            cell.kind.to_string(),
+            cell.drive.to_string(),
+            cell.flavor.to_string(),
+            cell.workers.to_string(),
+            cell.pool.to_string(),
+            warmups.to_string(),
+            samples.to_string(),
+            measured.min_ns.to_string(),
+            measured.median_ns.to_string(),
+            measured.max_ns.to_string(),
+            measured.levels.to_string(),
+            measured.messages.to_string(),
+            measured.pool_calls.to_string(),
+        ];
+        writeln!(out, "{}", columns.join("\t")).map_err(BenchError::Write)?;
+        out.flush().map_err(BenchError::Write)?;
+    }
+    Ok(())
 }
 
 /// The steps of `measure` on the carrier `P`.
