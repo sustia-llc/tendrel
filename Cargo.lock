@@ -205,6 +205,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tendrel-bench"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "tendrel-core",
+ "tendrel-engine",
+ "tendrel-graph",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "tendrel-core"
 version = "0.5.0"
 dependencies = [
