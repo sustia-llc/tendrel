@@ -486,6 +486,16 @@ impl Engine {
         ))
     }
 
+    /// The count of the tasks of the tracker that have not ended: the runs that `spawn_run` and `spawn_run_normalized` spawned and whose futures were not dropped.
+    pub fn running(&self) -> usize {
+        self.tracker.len()
+    }
+
+    /// Whether the tracker is closed. It is `true` from the first poll of `shutdown` on.
+    pub fn is_closed(&self) -> bool {
+        self.tracker.is_closed()
+    }
+
     /// Cancels the token of the engine, closes the tracker, and waits until each task of the tracker ended. A task whose run is polled to its end ends after each job that the run submitted ended. A task that is aborted leaves the jobs that its run submitted on the pool.
     pub async fn shutdown(&self) {
         self.token.cancel();
