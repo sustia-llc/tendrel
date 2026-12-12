@@ -313,7 +313,7 @@ cargo clippy --all-targets -- -D warnings
 cargo nextest run
 cargo run --locked -p tendrel-engine --example factor_tree
 cargo run --locked -p tendrel-bench --example scaling -- smoke
-cargo run --locked -p tendrel-host --example host -- 2 4
+cargo run --locked -p tendrel-host --example host -- 2 4 signal
 cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
 cargo check --locked --lib -p tendrel-core --target wasm32-wasip1
 # scripts and bridge (no Lean needed)

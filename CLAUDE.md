@@ -34,7 +34,7 @@ Run each command in its own shell call, with its output in a log file.
   exit 0),
   `cargo run --locked -p tendrel-bench --example scaling -- smoke` (must
   exit 0) and
-  `cargo run --locked -p tendrel-host --example host -- 2 4` (must exit
+  `cargo run --locked -p tendrel-host --example host -- 2 4 signal` (must exit
   0).
 - Wasm gate:
   `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`

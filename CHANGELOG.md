@@ -17,8 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The host builds no runtime and no pool.
 - `crates/host/examples/host.rs`: a runtime of `<workers>` workers, a pool
   of `<pool>` threads, a round trip of 1000 items and the report of the
-  shutdown. The argument `signal` registers `ctrl_c`. CI runs it with
-  `-- 2 4`.
+  shutdown. It asserts `1 + <workers> + <pool>` threads after the build
+  of the runtime and the pool. The argument `signal` registers `ctrl_c`
+  and asserts that it adds no thread. CI runs it with `-- 2 4 signal`.
 - `Engine::running`, the count of the live runs, and `Engine::is_closed`,
   the state of the tracker of the engine.
 

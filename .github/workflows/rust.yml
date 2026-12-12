@@ -75,7 +75,7 @@ jobs:
       - run: cargo nextest run --all-features
       - run: cargo run --locked -p tendrel-engine --example factor_tree
       - run: cargo run --locked -p tendrel-bench --example scaling -- smoke
-      - run: cargo run --locked -p tendrel-host --example host -- 2 4
+      - run: cargo run --locked -p tendrel-host --example host -- 2 4 signal
   wasm-check:
     runs-on: ubuntu-latest
     steps:
