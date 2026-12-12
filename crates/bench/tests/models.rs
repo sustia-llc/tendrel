@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use tendrel_bench::{
-    Carrier, Cell, Drive, Family, Flavor, Kind, measure, uniform_chain, uniform_star, uniform_tree,
+    BenchError, Carrier, Cell, Drive, Family, Flavor, Kind, measure, uniform_chain, uniform_star,
+    uniform_tree,
 };
 use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{EngineError, Executor, Outcome, StaticScheduler, run, run_normalized};
@@ -40,6 +41,16 @@ impl Failures {
             self.0.join("\n")
         );
         Ok(())
+    }
+
+    /// Adds one mismatch when `holds` is false, with the `Debug` text of `observed` and the text `expected`.
+    fn holds<T: Debug>(&mut self, what: &str, observed: &T, holds: bool, expected: &str) {
+        println!("OBS {what}: {observed:?}");
+        if !holds {
+            self.0.push(format!(
+                "{what}: observed {observed:?}, expected {expected}"
+            ));
+        }
     }
 }
 
@@ -459,6 +470,78 @@ fn a_cell_returns_its_samples() -> anyhow::Result<()> {
             measured.pool_calls,
         ),
         &(15, 12, 56, 72),
+    );
+    failures.finish()
+}
+
+#[test]
+fn measure_rejects_a_bad_cell() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let good = Cell {
+        family: Family::Chain,
+        size: 4,
+        c: 2,
+        carrier: Carrier::F64,
+        kind: Kind::Run,
+        drive: Drive::Direct,
+        flavor: Flavor::CurrentThread,
+        workers: 1,
+        pool: 1,
+    };
+    let observed = measure(&Cell { pool: 0, ..good }, 0, 1);
+    failures.holds(
+        "pool 0",
+        &observed,
+        matches!(observed, Err(BenchError::ZeroPool)),
+        "Err(ZeroPool)",
+    );
+    let observed = measure(&Cell { c: 3, ..good }, 0, 1);
+    failures.holds(
+        "c 3",
+        &observed,
+        matches!(observed, Err(BenchError::Cardinality { c: 3 })),
+        "Err(Cardinality { c: 3 })",
+    );
+    let observed = measure(&Cell { workers: 2, ..good }, 0, 1);
+    failures.holds(
+        "CurrentThread with workers 2",
+        &observed,
+        matches!(
+            observed,
+            Err(BenchError::Workers {
+                flavor: Flavor::CurrentThread,
+                workers: 2
+            })
+        ),
+        "Err(Workers { flavor: CurrentThread, workers: 2 })",
+    );
+    let observed = measure(
+        &Cell {
+            flavor: Flavor::MultiThread,
+            workers: 0,
+            ..good
+        },
+        0,
+        1,
+    );
+    failures.holds(
+        "MultiThread with workers 0",
+        &observed,
+        matches!(
+            observed,
+            Err(BenchError::Workers {
+                flavor: Flavor::MultiThread,
+                workers: 0
+            })
+        ),
+        "Err(Workers { flavor: MultiThread, workers: 0 })",
+    );
+    let observed = measure(&Cell { size: 1, ..good }, 0, 0);
+    failures.holds(
+        "0 samples on uniform_chain of size 1, whose graph is not built",
+        &observed,
+        matches!(observed, Err(BenchError::NoSamples)),
+        "Err(NoSamples)",
     );
     failures.finish()
 }

@@ -326,7 +326,7 @@ impl HandValue for Exact {
     }
 }
 
-/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. Then it builds, once, the graph of the model in an `Arc`, the schedule `levels(graph)`, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. The hand value is the one of the carrier for `Kind::Run` and `1 / c` for `Kind::RunNormalized`. The measurement holds the time of each sample, and the counts `messages` and `pool_calls` of the last sample.
+/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. Then it builds, once, the graph of the model in an `Arc`, the schedule `levels(graph)`, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. The hand value is the one of the carrier for `Kind::Run` and `1 / c` for `Kind::RunNormalized`. The measurement holds the time of each sample, and the counts `messages` and `pool_calls` of the last sample. A panic of a rule returns as `Join` with `Drive::Spawned`, and it resumes in `measure` with `Drive::Direct`.
 pub fn measure(cell: &Cell, warmups: usize, samples: usize) -> Result<Measurement, BenchError> {
     match cell.carrier {
         Carrier::F64 => measure_on::<f64>(cell, warmups, samples),
@@ -414,7 +414,7 @@ fn measure_on<P: HandValue>(
     })
 }
 
-/// One call of `cell` in one `block_on` of `runtime`: the time on the clock and the outcome of the run. The clock starts inside `block_on`, before the call of `engine` for `Drive::Spawned` and before the call of `run` or of `run_normalized` on `executor` for `Drive::Direct`. It stops after the await and after the result went through `std::hint::black_box`. An error of the handle returns as `Join`, and an error of the run as `Engine`.
+/// One call of `cell` in one `block_on` of `runtime`: the time on the clock and the outcome of the run. The clock starts inside `block_on`, before the call of `engine` for `Drive::Spawned` and before the call of `run` or of `run_normalized` on `executor` for `Drive::Direct`. It stops after the await and after the result went through `std::hint::black_box`. An error of the handle returns as `Join`, and an error of the run as `Engine`. A panic of a rule returns as `Join` with `Drive::Spawned`, and it resumes in this function with `Drive::Direct`.
 fn one_call<P: HandValue>(
     cell: &Cell,
     runtime: &Runtime,
@@ -488,4 +488,124 @@ fn check_beliefs<P: HandValue>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether a result of `check_beliefs` is the expected one.
+    type Expected = fn(&Result<(), BenchError>) -> bool;
+
+    #[test]
+    fn check_beliefs_rejects_each_wrong_list() {
+        let half = f64::unit_fraction(2);
+        let exact_half = Exact::unit_fraction(2);
+        let exact_third = Exact::unit_fraction(3);
+        let rows: Vec<(&str, Result<(), BenchError>, Expected)> = vec![
+            (
+                "f64, 3 beliefs [0.5, 0.5], expected Ok",
+                check_beliefs(
+                    3,
+                    2,
+                    &[vec![0.5, 0.5], vec![0.5, 0.5], vec![0.5, 0.5]],
+                    &half,
+                ),
+                |r| r.is_ok(),
+            ),
+            (
+                "f64, 2 beliefs for 3 variables, expected BeliefCount { observed: 2, expected: 3 }",
+                check_beliefs(3, 2, &[vec![0.5, 0.5], vec![0.5, 0.5]], &half),
+                |r| {
+                    matches!(
+                        r,
+                        Err(BenchError::BeliefCount {
+                            observed: 2,
+                            expected: 3
+                        })
+                    )
+                },
+            ),
+            (
+                "f64, belief 1 of 3 entries, expected BeliefLength { variable: 1, observed: 3, expected: 2 }",
+                check_beliefs(
+                    3,
+                    2,
+                    &[vec![0.5, 0.5], vec![0.5, 0.5, 0.5], vec![0.5, 0.5]],
+                    &half,
+                ),
+                |r| {
+                    matches!(
+                        r,
+                        Err(BenchError::BeliefLength {
+                            variable: 1,
+                            observed: 3,
+                            expected: 2
+                        })
+                    )
+                },
+            ),
+            (
+                "f64, entry 1 of belief 2 is 0.25, expected BeliefEntry { variable: 2, entry: 1 } with the texts of 0.25 and 0.5",
+                check_beliefs(
+                    3,
+                    2,
+                    &[vec![0.5, 0.5], vec![0.5, 0.5], vec![0.5, 0.25]],
+                    &half,
+                ),
+                |r| {
+                    matches!(
+                        r,
+                        Err(BenchError::BeliefEntry { variable: 2, entry: 1, observed, expected })
+                            if *observed == 0.25_f64.text() && *expected == 0.5_f64.text()
+                    )
+                },
+            ),
+            (
+                "f64, entry 1 of belief 0 is -0.0 against a hand 0.0, expected BeliefEntry { variable: 0, entry: 1 }",
+                check_beliefs(1, 2, &[vec![0.0, -0.0]], &0.0),
+                |r| {
+                    matches!(
+                        r,
+                        Err(BenchError::BeliefEntry {
+                            variable: 0,
+                            entry: 1,
+                            ..
+                        })
+                    )
+                },
+            ),
+            (
+                "Exact, entry 0 of belief 1 is 1/3 against a hand 1/2, expected BeliefEntry { variable: 1, entry: 0 } with the texts 1/3 and 1/2",
+                check_beliefs(
+                    2,
+                    2,
+                    &[
+                        vec![exact_half.clone(), exact_half.clone()],
+                        vec![exact_third.clone(), exact_half.clone()],
+                    ],
+                    &exact_half,
+                ),
+                |r| {
+                    matches!(
+                        r,
+                        Err(BenchError::BeliefEntry { variable: 1, entry: 0, observed, expected })
+                            if *observed == Exact::unit_fraction(3).text()
+                                && *expected == Exact::unit_fraction(2).text()
+                    )
+                },
+            ),
+        ];
+        let failures: Vec<String> = rows
+            .iter()
+            .filter(|(_, observed, holds)| !holds(observed))
+            .map(|(what, observed, _)| format!("{what}: observed {observed:?}"))
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
 }
