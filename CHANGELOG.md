@@ -10,17 +10,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   binary. Its library holds the models `uniform_chain`, `uniform_tree` and
   `uniform_star` over a `Semiring`, with each table entry `1 / c`. `measure`
   times the calls of one cell with `Instant` and checks each belief entry
-  against its hand value after each call. `BenchError` is its error type.
-- `crates/bench/tests/models.rs`: five tests, on the counts of the three
+  against its hand value after each call. `write_grid` writes the header
+  and one line for each `Row` of a list, and returns at its first row with
+  no measurement. `BenchError` is its error type.
+- `crates/bench/tests/models.rs`: six tests, on the counts of the three
   models, on the beliefs and messages of `run` and `run_normalized` over
   `f64` and `Exact`, on `run_normalized` of `uniform_star(n, 2)` at 1075,
   1076 and 1077 variables, on the samples of `measure`, and on the errors
   of `measure` for a cell with pool 0, `c` of 3, a bad worker count or 0
-  samples.
+  samples, and on the lines and the error of `write_grid` at a failing row.
 - `crates/bench/src/lib.rs`: one unit test of the belief check, on a list
   with too few beliefs, a belief of the wrong length and a wrong entry.
 - `crates/bench/examples/scaling.rs`: the grids `smoke`, `size`, `cores`,
-  `workers`, `kind` and `reference`, one line for each cell.
+  `workers`, `kind` and `reference`, written by `write_grid`.
 - `crates/bench/results/`: the lines of the timing runs, with each command,
   the commit and the machine.
 - The `rust` workflow, `CLAUDE.md` and `README.md` run the grid `smoke`.

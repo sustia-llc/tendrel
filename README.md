@@ -62,7 +62,7 @@ At `v0.5.1`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
-a Lean fixture, and thirty-eight are proof steps. The workspace has 228
+a Lean fixture, and thirty-eight are proof steps. The workspace has 229
 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
@@ -207,7 +207,8 @@ take the Cargo dependency.
     the paper.
 - `crates/bench`: the package `tendrel-bench`.
   - The models `uniform_chain`, `uniform_tree` and `uniform_star`.
-  - `Cell`, `Measurement`, `measure` and `BenchError`.
+  - `Cell`, `Measurement`, `measure`, `Row`, `write_grid` and
+    `BenchError`.
   - `examples/scaling.rs`: the grids `smoke`, `size`, `cores`, `workers`,
     `kind` and `reference`.
   - `results/`: the lines of the timing runs.
