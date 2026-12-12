@@ -174,9 +174,10 @@ When the bound elapses, a pool job inside a rule has not returned. Its
 result goes nowhere. No row of `THEOREM_MAP.md` is on a test of this
 crate.
 
-A process with a multi-thread runtime of `w` workers and a pool of `p`
-threads has `1 + w + p` threads. A `ctrl_c` listener adds none. The caller
-sets both counts. The jobs of a run go to the pool, so the pool count sets
+The caller sets both counts. After the build of a multi-thread runtime of
+`w` workers and a pool of `p` threads, the example `host` asserts that the
+process has `1 + w + p` threads. With the argument `signal`, it asserts
+that the registration of `ctrl_c` adds none. The jobs of a run go to the pool, so the pool count sets
 how many jobs run at once.
 
 ## The dependency on peluang

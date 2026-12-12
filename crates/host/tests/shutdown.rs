@@ -283,11 +283,24 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
     let report = host.shutdown_within(SHORT).await;
     ARMED.store(true, Ordering::SeqCst);
     failures.record("PJ3 shutdown_within(SHORT)", &report);
+    let entries_at_cancel = ENTRIES.load(Ordering::SeqCst);
+    let submitted_at_cancel = executor.submitted();
+    failures.record("PJ3 rule entries at the cancel", &entries_at_cancel);
+    failures.record("PJ3 submitted() at the cancel", &submitted_at_cancel);
+    let queued = submitted_at_cancel
+        .checked_sub(1)
+        .and_then(|jobs| jobs.checked_sub(entries_at_cancel));
     failures.record(
-        "PJ3 rule entries at the cancel",
-        &ENTRIES.load(Ordering::SeqCst),
+        "PJ3 jobs queued behind the held job at the cancel (submitted - 1 schedule job - rule entries)",
+        &queued,
     );
-    failures.record("PJ3 submitted() at the cancel", &executor.submitted());
+    failures.same(
+        &format!(
+            "PJ3 at least one job is queued behind the held job at the cancel (queued {queued:?}, submitted() {submitted_at_cancel}, rule entries {entries_at_cancel})"
+        ),
+        &queued.is_some_and(|queued| queued >= 1),
+        &true,
+    );
     GATE.open();
     let joined = timeout(LIMIT, handle)
         .await
@@ -309,6 +322,11 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
         "PJ3 rule entries of jobs that started after the cancel",
         &ENTRIES_AFTER.load(Ordering::SeqCst),
         &0,
+    );
+    failures.same(
+        "PJ3 rule entries at the end, against the count at the cancel",
+        &ENTRIES.load(Ordering::SeqCst),
+        &entries_at_cancel,
     );
     failures.finish()
 }

@@ -47,7 +47,7 @@ impl Host {
         &self.engine
     }
 
-    /// Two bounded channels of `capacity` slots each, and one task of the tracker on the tokio runtime of the calling thread. The task sends each item that the input sender gives to the output receiver, unchanged and in order. It ends when the root token is cancelled, when each input sender is dropped and the input is empty, or when the output receiver is dropped. It panics when `capacity` is 0 and when the calling thread has no tokio runtime.
+    /// Two bounded channels of `capacity` slots each, and one task of the tracker on the tokio runtime of the calling thread. The task sends each item that the input sender gives to the output receiver, unchanged and in order. It ends when the root token is cancelled, when each input sender is dropped and the input is empty, or when the output receiver is dropped. After the cancel, the items that the input holds and an item that waits for a slot of the output are dropped. It panics when `capacity` is 0 and when the calling thread has no tokio runtime.
     pub fn spawn_echo<T: Send + 'static>(
         &self,
         capacity: usize,
@@ -80,12 +80,11 @@ impl Host {
         (input, output)
     }
 
-    /// Cancels the root token, closes the tracker of the host, waits until each task of the tracker ended, then awaits `Engine::shutdown` of the engine. The wait has no bound.
+    /// Cancels the root token and closes the tracker of the host. Then it waits until each task of the tracker ended and awaits `Engine::shutdown` of the engine, the two together. The first poll of that wait closes the tracker of the engine, so each tracker is closed from the first poll of the wait on. The wait has no bound.
     pub async fn shutdown(&self) {
         self.token.cancel();
         self.tracker.close();
-        self.tracker.wait().await;
-        self.engine.shutdown().await;
+        tokio::join!(self.tracker.wait(), self.engine.shutdown());
     }
 
     /// Cancels the root token and closes the tracker of the host. Then, for at most `bound`, it waits until each task of the tracker ended and awaits `Engine::shutdown` of the engine, the two together. The first poll of that wait closes the tracker of the engine, so each tracker is closed when the wait ends, also when the bound elapses. `remaining` of the report is read after the wait. When the bound elapses, a job of the pool that is inside a rule has not returned, and it keeps its pool thread until the rule returns. A job that starts after the cancel calls no rule. A drop of the host and of the last `Arc<Executor>` does not wait for a job that is inside a rule. It panics when the tokio runtime of the calling thread has no time driver.
@@ -106,7 +105,7 @@ impl Host {
 
 #[cfg(test)]
 mod tests {
-    //! The order of the cancel and the close of `shutdown` and of `shutdown_within`, read by a waker on `cancelled()` of the root token, and the closed state of the tracker of the engine after a bound that elapses in the wait for a task of the host.
+    //! The order of the cancel and the close of `shutdown` and of `shutdown_within`, read by a waker on `cancelled()` of the root token, and the closed state of the tracker of the engine after a bound of `shutdown_within`, or a timeout around `shutdown`, that elapses in the wait for a task of the host.
 
     use std::pin::pin;
     use std::sync::{Arc, OnceLock};
@@ -225,6 +224,41 @@ mod tests {
             second == expected,
             "H5 second shutdown_within after the release: observed {second:?}, expected {expected:?}"
         );
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn timeout_elapses_in_the_host_wait_of_shutdown() -> anyhow::Result<()> {
+        let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+        let (release, released) = oneshot::channel::<()>();
+        host.tracker.spawn(async move {
+            let _ = released.await;
+        });
+        let before = host.engine().is_closed();
+        println!("OBS I-1 engine is_closed() before shutdown: {before}");
+        anyhow::ensure!(
+            !before,
+            "I-1 engine is_closed() before shutdown: observed {before}, expected false"
+        );
+        let elapsed = tokio::time::timeout(LIMIT, host.shutdown()).await.is_err();
+        let closed = host.engine().is_closed();
+        println!(
+            "OBS I-1 timeout(LIMIT, shutdown()) elapsed with a held task of the host: {elapsed}"
+        );
+        println!("OBS I-1 engine is_closed() after the timeout elapsed: {closed}");
+        anyhow::ensure!(
+            elapsed,
+            "I-1 timeout(LIMIT, shutdown()) with a held task of the host elapsed: observed {elapsed}, expected true"
+        );
+        anyhow::ensure!(
+            closed,
+            "I-1 engine is_closed() after the timeout elapsed in the host wait of shutdown: observed {closed}, expected true"
+        );
+        anyhow::ensure!(
+            release.send(()).is_ok(),
+            "I-1 the held task of the host ended before its release"
+        );
+        tokio::time::timeout(LIMIT, host.shutdown()).await?;
         Ok(())
     }
 }

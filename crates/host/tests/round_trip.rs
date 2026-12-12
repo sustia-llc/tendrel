@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use common::{Failures, LIMIT};
 use tendrel_engine::Executor;
-use tendrel_host::Host;
+use tendrel_host::{Host, ShutdownReport};
 use tokio::time::timeout;
 
 /// The count of the items of a round trip.
@@ -57,9 +57,13 @@ async fn round_trip(flavor: &str) -> anyhow::Result<()> {
         &None,
     );
     let report = host.shutdown_within(LIMIT).await;
-    failures.record(
+    failures.same(
         &format!("PR1 {flavor} shutdown_within after the round trip"),
         &report,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
     );
     failures.finish()
 }

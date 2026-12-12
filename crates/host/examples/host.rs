@@ -1,4 +1,4 @@
-//! A host on a multi-thread runtime of `<workers>` workers and a pool of `<pool>` threads. It prints the `Threads:` line of `/proc/self/status` after the build of the runtime, after the build of the executor, after a round trip of 1000 items through the echo task, and, with the argument `signal`, after the first poll of `tokio::signal::ctrl_c()`. Then it prints the report of `shutdown_within(BOUND)`. It exits with an error when the round trip does not return the 1000 items in order, and when the report is not `drained: true, remaining: 0`.
+//! A host on a multi-thread runtime of `<workers>` workers and a pool of `<pool>` threads. It prints the `Threads:` line of `/proc/self/status` after the build of the runtime, after the build of the executor, after a round trip of 1000 items through the echo task, and, with the argument `signal`, after the first poll of `tokio::signal::ctrl_c()`. Then it prints the report of `shutdown_within(BOUND)`. It exits with an error when `<workers>` or `<pool>` is 0, when the count of the `Threads:` line after the build of the executor is not `1 + <workers> + <pool>`, when the round trip does not return the 1000 items in order, with the argument `signal` when the first poll of `ctrl_c()` returns an error or the count of the `Threads:` line after it differs from the count before it, and when the report is not `drained: true, remaining: 0`.
 //!
 //! Usage: `host <workers> <pool> [signal]`.
 
@@ -23,6 +23,15 @@ fn threads() -> anyhow::Result<String> {
         .context("/proc/self/status has no line Threads:")
 }
 
+/// The count of a `Threads:` line of `/proc/self/status`.
+fn thread_count(line: &str) -> anyhow::Result<usize> {
+    line.strip_prefix("Threads:")
+        .context("the line does not start with Threads:")?
+        .trim()
+        .parse()
+        .with_context(|| format!("the line `{line}` holds no count"))
+}
+
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let workers: usize = args
@@ -41,6 +50,10 @@ fn main() -> anyhow::Result<()> {
         Some(other) => anyhow::bail!("the third argument is `signal`, not `{other}`"),
     };
     println!("args: workers={workers} pool={pool} signal={signal}");
+    anyhow::ensure!(
+        workers > 0 && pool > 0,
+        "usage: host <workers> <pool> [signal], where <workers> and <pool> are counts above 0: observed workers={workers} pool={pool}"
+    );
     println!("start: {}", threads()?);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
@@ -49,10 +62,14 @@ fn main() -> anyhow::Result<()> {
         .context("building the tokio runtime")?;
     println!("after runtime build: {}", threads()?);
     let executor = Arc::new(Executor::with_num_threads(pool)?);
-    println!("after executor build: {}", threads()?);
-    println!(
-        "expected after executor build: Threads:\t{}",
-        1 + workers + pool
+    let after_executor = threads()?;
+    println!("after executor build: {after_executor}");
+    let observed = thread_count(&after_executor)?;
+    let expected = 1 + workers + pool;
+    println!("expected after executor build: Threads:\t{expected}");
+    anyhow::ensure!(
+        observed == expected,
+        "threads after executor build: observed {observed}, expected {expected} (1 + workers + pool)"
     );
     runtime.block_on(async {
         let host = Host::new(executor);
@@ -88,16 +105,21 @@ fn main() -> anyhow::Result<()> {
             received.len()
         );
         if signal {
+            let before = thread_count(&threads()?)?;
             let first_poll = tokio::time::timeout(Duration::ZERO, tokio::signal::ctrl_c()).await;
-            println!(
-                "ctrl_c after one poll with a zero timeout: {}",
-                if first_poll.is_err() {
-                    "pending"
-                } else {
-                    "ready"
-                }
+            let state = match first_poll {
+                Err(_) => "pending",
+                Ok(Err(error)) => return Err(error).context("registering ctrl_c"),
+                Ok(Ok(())) => "ready",
+            };
+            println!("ctrl_c after one poll with a zero timeout: {state}");
+            let after_line = threads()?;
+            println!("after ctrl_c registration: {after_line}");
+            let after = thread_count(&after_line)?;
+            anyhow::ensure!(
+                after == before,
+                "threads across the ctrl_c registration: observed {after}, expected {before} (the count before it)"
             );
-            println!("after ctrl_c registration: {}", threads()?);
         }
         let report = host.shutdown_within(BOUND).await;
         println!("shutdown_within(BOUND): {report:?}");
