@@ -11,10 +11,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `uniform_star` over a `Semiring`, with each table entry `1 / c`. `measure`
   times the calls of one cell with `Instant` and checks each belief entry
   against its hand value after each call. `BenchError` is its error type.
-- `crates/bench/tests/models.rs`: four tests, on the counts of the three
+- `crates/bench/tests/models.rs`: five tests, on the counts of the three
   models, on the beliefs and messages of `run` and `run_normalized` over
   `f64` and `Exact`, on `run_normalized` of `uniform_star(n, 2)` at 1075,
-  1076 and 1077 variables, and on the samples of `measure`.
+  1076 and 1077 variables, on the samples of `measure`, and on the errors
+  of `measure` for a cell with pool 0, `c` of 3, a bad worker count or 0
+  samples.
+- `crates/bench/src/lib.rs`: one unit test of the belief check, on a list
+  with too few beliefs, a belief of the wrong length and a wrong entry.
 - `crates/bench/examples/scaling.rs`: the grids `smoke`, `size`, `cores`,
   `workers`, `kind` and `reference`, one line for each cell.
 - `crates/bench/results/`: the lines of the timing runs, with each command,
