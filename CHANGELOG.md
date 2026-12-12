@@ -4,7 +4,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-12
+
 ### Added
+
+- `crates/host`, the package `tendrel-host`: `Host`, with a root token, a
+  tracker of its tasks and an engine whose token is a child of the root.
+  `spawn_echo` is a round trip through two bounded `mpsc` channels.
+  `shutdown` cancels, closes and waits with no bound.
+  `shutdown_within(bound)` cancels the root, closes both trackers and waits
+  at most `bound`. Its `ShutdownReport` gives `drained` and `remaining`.
+  The host builds no runtime and no pool.
+- `crates/host/examples/host.rs`: a runtime of `<workers>` workers, a pool
+  of `<pool>` threads, a round trip of 1000 items and the report of the
+  shutdown. The argument `signal` registers `ctrl_c`. CI runs it with
+  `-- 2 4`.
+- `Engine::running`, the count of the live runs, and `Engine::is_closed`,
+  the state of the tracker of the engine.
 
 - `THEOREM_MAP.lock`: 79 lines, one per statement of the closure of the
   `THEOREM_MAP.md` rows, each with its id, its kind, a hash of the
@@ -44,6 +60,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   of a move of the Lean, Mathlib or peluang pin.
 - `README.md`: the tracked file, `lean-bridge.toml` and the two new
   scripts in "Architecture", and their commands in "Test".
+- `README.md`: the section "The host" with the count of threads,
+  `crates/host` in "Architecture", and the command of the example in
+  "Test".
+- `CLAUDE.md`: the sixth member, and the gate of the example `host`.
+- `.github/workflows/rust.yml` runs the example `host`.
+- The version of each member is 0.6.0.
 
 ## [0.5.1] - 2026-12-12
 
