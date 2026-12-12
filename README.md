@@ -236,6 +236,7 @@ cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo nextest run
 cargo run --locked -p tendrel-engine --example factor_tree
+cargo run --locked -p tendrel-bench --example scaling -- smoke
 cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
 cargo check --locked --lib -p tendrel-core --target wasm32-wasip1
 # scripts and bridge (no Lean needed)
