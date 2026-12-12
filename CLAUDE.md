@@ -95,7 +95,8 @@ Run each command in its own shell call, with its output in a log file.
 - Pin: `lean/lean-toolchain` is `leanprover/lean4:v4.36.0`.
   `lean/lakefile.lean` requires Mathlib at `v4.36.0`.
   `lean/lake-manifest.json` holds the Mathlib rev
-  `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`.
+  `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`. The header of
+  `THEOREM_MAP.lock` holds the same pins (gate 6).
 - Pin of peluang: `lean/lakefile.lean` requires `Peluang` from
   `sustia-llc/peluang` at the tag `v0.5.9`, subfolder `lean`. The root
   `Cargo.toml` takes `peluang` at the same tag. The commit is
@@ -164,13 +165,19 @@ Run each command in its own shell call, with its output in a log file.
 - Docstrings hold no code block (`[lib] doctest = false`).
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run
-  `lake update`.
+  `lake update`. The header of `THEOREM_MAP.lock` holds the pair too, so
+  the commit of a bump also runs
+  `python3 -I scripts/check_fingerprints.py --refresh`.
 - The pin of peluang is one commit of peluang. Four places hold it for
   Lake and Cargo: the tag in `lean/lakefile.lean`, the rev in
   `lean/lake-manifest.json`, the tag in the root `Cargo.toml` and the block
   in `Cargo.lock`. Three places name it in text: the two sentences of
-  `README.md` with the tag, and the pin line of this file. A move of the
-  pin changes the seven places in one commit of this repo. The rev of the
+  `README.md` with the tag, and the pin line of this file. The header line
+  `# Peluang` of `THEOREM_MAP.lock` holds the tag and the commit. A move of
+  the pin changes the seven places in one commit of this repo, and the same
+  commit runs `python3 -I scripts/check_fingerprints.py --refresh` for the
+  header line. A `changed` line that gate 6 still reports is written with
+  `--accept` after its rows are read again. The rev of the
   manifest is the commit of the lock block. At the new tag, the
   `lean/lean-toolchain` file of peluang and the Mathlib rev of its
   `lean/lake-manifest.json` equal those of this repo.

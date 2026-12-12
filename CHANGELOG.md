@@ -39,8 +39,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `scripts/check_theorem_map.py` accepts the key `stack_libraries` of
   `lean-bridge.toml`. `scripts/test_check_theorem_map.py` has 193 tests.
 - `CLAUDE.md`: Lean gate 6, the two new test files of the Bridge gate,
-  step 6 of the lifecycle of a proof and witness change, and the two new
-  scripts in Gotchas.
+  step 6 of the lifecycle of a proof and witness change, the two new
+  scripts in Gotchas, and `check_fingerprints.py --refresh` in the commit
+  of a move of the Lean, Mathlib or peluang pin.
 - `README.md`: the tracked file, `lean-bridge.toml` and the two new
   scripts in "Architecture", and their commands in "Test".
 
