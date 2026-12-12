@@ -2,6 +2,34 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.1] - 2026-12-12
+
+### Added
+
+- `crates/bench`: the package `tendrel-bench`, a workspace member with no
+  binary. Its library holds the models `uniform_chain`, `uniform_tree` and
+  `uniform_star` over a `Semiring`, with each table entry `1 / c`. `measure`
+  times the calls of one cell with `Instant` and checks each belief entry
+  against its hand value after each call. `BenchError` is its error type.
+- `crates/bench/tests/models.rs`: four tests, on the counts of the three
+  models, on the beliefs and messages of `run` and `run_normalized` over
+  `f64` and `Exact`, on `run_normalized` of `uniform_star(n, 2)` at 1075,
+  1076 and 1077 variables, and on the samples of `measure`.
+- `crates/bench/examples/scaling.rs`: the grids `smoke`, `size`, `cores`,
+  `workers`, `kind` and `reference`, one line for each cell.
+- `crates/bench/results/`: the lines of the timing runs, with each command,
+  the commit and the machine.
+- The `rust` workflow, `CLAUDE.md` and `README.md` run the grid `smoke`.
+- `README.md`: the section "Scaling measurements", and the bullet of
+  `crates/bench` in "Architecture".
+
+### Changed
+
+- `README.md`, "Architecture": `tendrel-core` names the `impl` blocks for
+  `f64`, and `tendrel-engine` names `run_normalized`.
+- `README.md`, "The engine": the sentence on `skewed_chain_underflows` names
+  variable 536.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added

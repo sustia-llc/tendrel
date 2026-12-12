@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.5.0` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.5.1` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -58,11 +58,11 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.5.0`, the Lean library holds 83 theorems in seven modules, and
+At `v0.5.1`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
-a Lean fixture, and thirty-eight are proof steps. The workspace has 222
+a Lean fixture, and thirty-eight are proof steps. The workspace has 226
 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
@@ -122,8 +122,8 @@ value, where `E` counts the rounded operations of that belief. The
 bound is for table entries that are not negative, in a run with no
 subnormal and no infinite value. On a long chain, `run` on `f64` loses
 its values to underflow. The test `skewed_chain_underflows` holds a
-chain of 537 variables where `normalize` of the `f64` belief is
-`[0, 1]`, and the exact value is `[1/4, 3/4]`. `run_normalized` returns
+chain of 537 variables where `normalize` of the `f64` belief of variable
+536 is `[0, 1]`, and the exact value is `[1/4, 3/4]`. `run_normalized` returns
 `[0.25, 0.75]` on the chains of that test.
 
 The Lean library has no theorem about a schedule of levels:
@@ -136,6 +136,30 @@ variable, and compares `normalize` of a belief with hand values.
 `rg 'crates/engine' THEOREM_MAP.md` prints nothing.
 
 ![The four crates and the steps of one engine run](docs/diagrams/engine-run.svg)
+
+## Scaling measurements
+
+`crates/bench` holds the package `tendrel-bench`. Its library has
+three models: `uniform_chain`, `uniform_tree` and `uniform_star`. Each
+table entry of a model is `1 / c`, where the cardinality `c` is a power
+of two. On each model, each belief entry of `run` is 1. On the chain
+and on the tree, each belief entry of `run_normalized` is `1 / c`.
+`measure` times the calls of one cell with `Instant`. A cell names a
+model, a carrier, `run` or `run_normalized`, the flavor and the worker
+count of a tokio runtime, and the thread count of the pool. After each
+call, `measure` compares each belief entry with its value above, by
+bits on `f64`. The example `scaling` prints one line for each cell of a
+grid. `crates/bench/results/` holds the lines of the runs, each with
+its command, its commit and its machine. A time in that folder is for
+that commit on that machine. No row of `THEOREM_MAP.md` is on a test
+of this crate.
+
+On `f64`, `run_normalized` returns `EngineError::Rule` with `ZeroSum`
+on `uniform_star(1076, 2)` and on `uniform_star(1077, 2)`. On `Exact`,
+it gives `[1/2, 1/2]` at each variable of `uniform_star(1077, 2)`. The
+test `star_underflows_under_run_normalized` holds these rows. Variable
+0 of that model is in each factor, and a product of 1075 entries `0.5`
+is 0 on `f64`.
 
 ## The dependency on peluang
 
@@ -154,8 +178,9 @@ take the Cargo dependency.
 - `Cargo.toml`: the workspace root, with no package.
 - `crates/core`: the package `tendrel-core`, with the traits `Semiring` and
   `ProbCarrier`, the exact rational carrier `Exact` and the min-plus carrier
-  `Tropical`. `ProbCarrier` is a `Semiring` with the method `div_checked`.
-  `Exact` implements it, and `Tropical` does not.
+  `Tropical`, and the `impl` blocks of `Semiring` and `ProbCarrier` for
+  `f64`. `ProbCarrier` is a `Semiring` with the method `div_checked`.
+  `Exact` and `f64` implement it, and `Tropical` does not.
 - `crates/graph`: the package `tendrel-graph`.
   - `FactorGraph` and its tree test `is_tree`.
   - `MessageId`, `Schedule` and `levels`.
@@ -175,10 +200,17 @@ take the Cargo dependency.
 - `crates/engine`: the package `tendrel-engine`.
   - `Executor`: a rayon thread pool with a count of the submitted jobs.
   - `Scheduler`: a sealed trait, with the implementation `StaticScheduler`.
-  - `run`, `run_schedule`, `Outcome`, `EngineError` and `Job`.
+  - `run`, `run_schedule`, `run_normalized`, `Outcome`, `EngineError` and
+    `Job`.
   - `Engine`: a cancellation token and a tracker of the spawned runs.
   - `examples/factor_tree.rs`: one run on the factor graph of Example 1 of
     the paper.
+- `crates/bench`: the package `tendrel-bench`.
+  - The models `uniform_chain`, `uniform_tree` and `uniform_star`.
+  - `Cell`, `Measurement`, `measure` and `BenchError`.
+  - `examples/scaling.rs`: the grids `smoke`, `size`, `cores`, `workers`,
+    `kind` and `reference`.
+  - `results/`: the lines of the timing runs.
 - `crates/rules/tests/formalization_lean/`: the witness tests, each with the
   line `/// THEOREM_MAP: <id>`.
 - `lean/`: the Lake project, pinned by `lean/lean-toolchain`,
@@ -219,7 +251,7 @@ take the Cargo dependency.
 ## WebAssembly
 
 CI checks the library of `tendrel-core` on `wasm32-unknown-unknown` and on
-`wasm32-wasip1`, with `cargo check --lib`. The other three crates have no
+`wasm32-wasip1`, with `cargo check --lib`. The other four crates have no
 wasm check.
 
 ## Requirements

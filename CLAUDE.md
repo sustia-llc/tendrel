@@ -3,11 +3,11 @@
 `tendrel` is a Cargo workspace for a message-passing inference engine,
 beside a Lean 4 library under `lean/`. The root `Cargo.toml` has no
 package. Its members are `crates/core` (the package `tendrel-core`),
-`crates/graph` (`tendrel-graph`), `crates/rules` (`tendrel-rules`) and
-`crates/engine` (`tendrel-engine`).
+`crates/graph` (`tendrel-graph`), `crates/rules` (`tendrel-rules`),
+`crates/engine` (`tendrel-engine`) and `crates/bench` (`tendrel-bench`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.5.0` the Lean library holds 83 theorems, and
+above it. At `v0.5.1` the Lean library holds 83 theorems, and
 `THEOREM_MAP.md` has 30 rows.
 
 ## Build & Test
