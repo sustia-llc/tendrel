@@ -1,9 +1,10 @@
-//! The harness of the scaling measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the type `Cell` of one measurement, `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value, and `write_grid`, which measures the rows of a grid in order and writes the header `COLUMNS` and one line for each row.
+//! The harness of the scaling measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the hidden Markov model of the family `Family::Hmm`, read from the files under `HMM_DATA`, the type `Cell` of one measurement, `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value, and `write_grid`, which measures the rows of a grid in order and writes the header `COLUMNS` and one line for each row.
 
 use std::fmt;
 use std::hint::black_box;
 use std::io::{self, Write};
 use std::iter::repeat_n;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,15 @@ pub const DEFAULT_WARMUPS: usize = 2;
 
 /// The count of the samples of a cell in each grid but `smoke`.
 pub const DEFAULT_SAMPLES: usize = 15;
+
+/// The seed in the names of the files of `Family::Hmm`.
+pub const HMM_SEED: u64 = 1;
+
+/// The folder of the files of `Family::Hmm`: `model-K<c>-s<HMM_SEED>.txt`, `obs-K<c>-T<size>-s<HMM_SEED>.txt` and `fb-K<c>-T<size>-s<HMM_SEED>.txt`.
+pub const HMM_DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/julia/data");
+
+/// The greatest absolute difference of a belief entry of `Family::Hmm` from its hand value.
+pub const HMM_BOUND: f64 = 1e-14;
 
 /// The columns of the header line of `write_grid`, in order.
 pub const COLUMNS: [&str; 18] = [
@@ -46,7 +56,7 @@ pub const COLUMNS: [&str; 18] = [
     "pool_calls",
 ];
 
-/// The family of a model: which of the three functions builds its graph.
+/// The family of a model: which of the three uniform functions builds its graph, or the hidden Markov model of the files under `HMM_DATA`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
     /// `uniform_chain`. The size is the count `n` of the variables.
@@ -55,15 +65,18 @@ pub enum Family {
     Tree,
     /// `uniform_star`. The size is the count `n` of the variables.
     Star,
+    /// The hidden Markov model of `K` states and `T` steps, for `T` of 1 or more. The size is `T` and `c` is `K`. The model is read from `<HMM_DATA>/model-K<c>-s<HMM_SEED>.txt`: `K` on line 1, the `K` entries of `p0` on line 2, the `K` rows of `Tr` and then the `K` rows of `Em`, where `Tr[i][j]` is `p(x' = j | x = i)` and `Em[i][o]` is `p(y = o | x = i)`. The symbols are read from `<HMM_DATA>/obs-K<c>-T<size>-s<HMM_SEED>.txt`: `T` on line 1 and the `T` symbols `y_t` below `K` on line 2. The graph has `T` variables of cardinality `K` and the factors, in order: `[x_0]` with `p0`; for `t` from 1 to `T - 1`, `[x_{t-1}, x_t]` with `Tr` in row-major order; for `t` from 0 to `T - 1`, `[x_t]` whose entry `i` is `Em[i][y_t]`. The hand value of the entry `i` of the belief of `x_t` is the entry `i` of the line `t + 1` of `<HMM_DATA>/fb-K<c>-T<size>-s<HMM_SEED>.txt`, and a belief entry passes when its absolute difference from the hand value is at most `HMM_BOUND`. A cell of this family takes the kind `RunNormalized` or `BuildRunNormalized` and the carrier `F64`.
+    Hmm,
 }
 
 impl fmt::Display for Family {
-    /// Writes `chain`, `tree` or `star`.
+    /// Writes `chain`, `tree`, `star` or `hmm`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Chain => "chain",
             Self::Tree => "tree",
             Self::Star => "star",
+            Self::Hmm => "hmm",
         })
     }
 }
@@ -87,13 +100,15 @@ impl fmt::Display for Carrier {
     }
 }
 
-/// The function of the engine that a call of a cell runs, and the graph that it runs on. The model is the graph of the family and the size of the cell, and the changed model is that graph with each entry of factor 0 set to `u + u` (`Semiring::add`).
+/// The function of the engine that a call of a cell runs, and the graph that it runs on. The model is the graph of the family and the size of the cell, and the changed model is that graph with each entry of factor 0 set to `u + u` (`Semiring::add`). The hand values below are those of the three uniform families. For `Family::Hmm` the hand values are those that `Family::Hmm` states, and only `RunNormalized` and `BuildRunNormalized` run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     /// `run` with `StaticScheduler` on the model. The hand value of each belief entry is the one of the carrier.
     Run,
     /// `run_normalized` with `StaticScheduler` on the model. The hand value of each belief entry is `u`.
     RunNormalized,
+    /// `FactorGraph::new` of the cardinalities and the factors of the model, then `run_normalized` with `StaticScheduler` on that graph in an `Arc`, each inside the clock. The cardinalities and the factors are made before each call, outside the clock. The hand value of each belief entry is `u`.
+    BuildRunNormalized,
     /// `run` with `StaticScheduler` on the changed model. The hand value of each belief entry is `one + one`.
     RunChanged,
     /// `run_normalized` with `StaticScheduler` on the changed model. The hand value of each belief entry is `u`.
@@ -109,13 +124,29 @@ impl Kind {
     fn normalized(self) -> bool {
         matches!(
             self,
-            Self::RunNormalized | Self::RunNormalizedChanged | Self::UpdateNormalized
+            Self::RunNormalized
+                | Self::BuildRunNormalized
+                | Self::RunNormalizedChanged
+                | Self::UpdateNormalized
         )
     }
 
     /// Whether the kind runs on the changed model.
     fn changed(self) -> bool {
-        !matches!(self, Self::Run | Self::RunNormalized)
+        !matches!(
+            self,
+            Self::Run | Self::RunNormalized | Self::BuildRunNormalized
+        )
+    }
+
+    /// Whether the kind builds the graph inside the clock.
+    fn built(self) -> bool {
+        matches!(self, Self::BuildRunNormalized)
+    }
+
+    /// Whether a cell of `Family::Hmm` takes the kind.
+    fn hmm(self) -> bool {
+        matches!(self, Self::RunNormalized | Self::BuildRunNormalized)
     }
 
     /// Whether the kind runs `Session::update`.
@@ -125,11 +156,12 @@ impl Kind {
 }
 
 impl fmt::Display for Kind {
-    /// Writes `run`, `run_normalized`, `run_changed`, `run_normalized_changed`, `update` or `update_normalized`.
+    /// Writes `run`, `run_normalized`, `build_run_normalized`, `run_changed`, `run_normalized_changed`, `update` or `update_normalized`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Run => "run",
             Self::RunNormalized => "run_normalized",
+            Self::BuildRunNormalized => "build_run_normalized",
             Self::RunChanged => "run_changed",
             Self::RunNormalizedChanged => "run_normalized_changed",
             Self::Update => "update",
@@ -176,14 +208,14 @@ impl fmt::Display for Flavor {
     }
 }
 
-/// One cell of a grid: a model, a carrier, a function of the engine, and the runtime and the pool that run it.
+/// One cell of a grid: a model, a carrier, a function of the engine, and the runtime and the pool that run it. The model is one of the three uniform models or, for `Family::Hmm`, the hidden Markov model of `K = c` states and `T = size` steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
     /// The family of the model.
     pub family: Family,
-    /// The size of the model: `n` for a chain or a star, and `d` for a tree.
+    /// The size of the model: `n` for a chain or a star, `d` for a tree, and `T` for a hidden Markov model.
     pub size: usize,
-    /// The cardinality of each variable, a power of two. The table entry `u` is `1 / c`.
+    /// The cardinality of each variable, a power of two. For a uniform model the table entry `u` is `1 / c`, and for a hidden Markov model `c` is `K`.
     pub c: usize,
     /// The carrier of the table entries.
     pub carrier: Carrier,
@@ -237,7 +269,7 @@ pub struct Measurement {
 #[derive(Debug, Error)]
 pub enum BenchError {
     /// The size `size` of a model of `family` is below `least`, the least size of that family.
-    #[error("uniform_{family} has no model of size {size}: the least size is {least}")]
+    #[error("the family {family} has no model of size {size}: the least size is {least}")]
     Size {
         family: Family,
         size: usize,
@@ -305,6 +337,36 @@ pub enum BenchError {
         observed: String,
         expected: String,
     },
+    /// A cell of `Family::Hmm` has the kind `kind` or the carrier `carrier`, and the family takes only the kinds `RunNormalized` and `BuildRunNormalized` on the carrier `F64`.
+    #[error(
+        "the family hmm takes run_normalized or build_run_normalized on f64, observed {kind} on {carrier}"
+    )]
+    HmmCell { kind: Kind, carrier: Carrier },
+    /// The file `path` of a cell of `Family::Hmm` was not read, with the error `source`.
+    #[error("the file {path} was not read")]
+    HmmRead {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    /// The line `line`, counted from 1, of the file `path` of a cell of `Family::Hmm` has the failure `failure`.
+    #[error("{path}, line {line}: {failure}")]
+    HmmParse {
+        path: PathBuf,
+        line: usize,
+        failure: HmmParseFailure,
+    },
+    /// The entry `entry` of the belief of the variable at the position `variable` is `observed`, and its absolute difference from the hand value `expected` is not at most `bound`, or one of the two values is NaN.
+    #[error(
+        "entry {entry} of the belief of variable {variable}: observed {observed:e}, expected {expected:e}, not within {bound:e}"
+    )]
+    BeliefBound {
+        variable: usize,
+        entry: usize,
+        observed: f64,
+        expected: f64,
+        bound: f64,
+    },
     /// `measure` returned the error `source` for the row `row` of a grid in `write_grid`. `columns` holds the columns of the row, as `GridStep::Line` does.
     #[error("the row {columns} of the grid has no measurement")]
     Row {
@@ -349,6 +411,54 @@ impl fmt::Display for GridStep {
     }
 }
 
+/// What failed on one line of a file of `Family::Hmm`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HmmParseFailure {
+    /// The file has no line at this position.
+    MissingLine,
+    /// The file holds `observed` lines and its format holds `expected` lines. The line is the first one past the `expected` lines.
+    LineCount { observed: usize, expected: usize },
+    /// The token `token` at the position `entry`, counted from 1, is not a number of the kind that the line holds.
+    NotANumber { entry: usize, token: String },
+    /// The line holds `observed` entries, and its format holds `expected` entries.
+    EntryCount { observed: usize, expected: usize },
+    /// The symbol `symbol` at the position `entry`, counted from 1, is not below `k`.
+    Symbol {
+        entry: usize,
+        symbol: usize,
+        k: usize,
+    },
+    /// The count `observed` on the line, `K` or `T`, is not the count `expected` of the cell.
+    Count { observed: usize, expected: usize },
+}
+
+impl fmt::Display for HmmParseFailure {
+    /// Writes one sentence that names the failure and its values.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingLine => f.write_str("the line is missing"),
+            Self::LineCount { observed, expected } => {
+                write!(f, "the file holds {observed} lines, expected {expected}")
+            }
+            Self::NotANumber { entry, token } => {
+                write!(f, "the token {entry} {token:?} is not a number")
+            }
+            Self::EntryCount { observed, expected } => {
+                write!(f, "the line holds {observed} entries, expected {expected}")
+            }
+            Self::Symbol { entry, symbol, k } => {
+                write!(f, "the symbol {entry}, {symbol}, is not below {k}")
+            }
+            Self::Count { observed, expected } => {
+                write!(
+                    f,
+                    "the count {observed} is not the count {expected} of the cell"
+                )
+            }
+        }
+    }
+}
+
 /// The columns of `row` that the row sets, in the order of `COLUMNS`, with a tab between two columns: the family, the size, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, and the counts of the warm-up calls and of the samples.
 fn row_columns(row: &Row) -> String {
     let Row {
@@ -372,14 +482,49 @@ fn row_columns(row: &Row) -> String {
     .join("\t")
 }
 
-/// The graph of `variables` variables of cardinality `c` where, for `i` from 1 to `variables - 1`, the factor at the position `i - 1` has the scope `[parent(i), i]` and a table of `c * c` entries, each `first` for the factor at the position 0 and `u` for each other factor. It returns `TableSize` when `c * c` overflows `usize`.
+/// The cardinalities and the factors of a graph, the two arguments of `FactorGraph::new`.
+type Factors<R> = (Vec<usize>, Vec<(Vec<usize>, Vec<R>)>);
+
+/// The family of a uniform model.
+#[derive(Debug, Clone, Copy)]
+enum Shape {
+    /// `uniform_chain`.
+    Chain,
+    /// `uniform_tree`.
+    Tree,
+    /// `uniform_star`.
+    Star,
+}
+
+impl Shape {
+    /// The shape of `family`, and `None` for `Family::Hmm`.
+    fn of(family: Family) -> Option<Self> {
+        match family {
+            Family::Chain => Some(Self::Chain),
+            Family::Tree => Some(Self::Tree),
+            Family::Star => Some(Self::Star),
+            Family::Hmm => None,
+        }
+    }
+
+    /// The family of the shape.
+    fn family(self) -> Family {
+        match self {
+            Self::Chain => Family::Chain,
+            Self::Tree => Family::Tree,
+            Self::Star => Family::Star,
+        }
+    }
+}
+
+/// The cardinalities and the factors of the graph of `variables` variables of cardinality `c` where, for `i` from 1 to `variables - 1`, the factor at the position `i - 1` has the scope `[parent(i), i]` and a table of `c * c` entries, each `first` for the factor at the position 0 and `u` for each other factor. It returns `TableSize` when `c * c` overflows `usize`.
 fn pairwise<R: Semiring>(
     variables: usize,
     c: usize,
     u: &R,
     first: &R,
     parent: impl Fn(usize) -> usize,
-) -> Result<FactorGraph<R>, BenchError> {
+) -> Result<Factors<R>, BenchError> {
     let entries = c.checked_mul(c).ok_or(BenchError::TableSize { c })?;
     let factors = (1..variables)
         .map(|i| {
@@ -387,32 +532,32 @@ fn pairwise<R: Semiring>(
             (vec![parent(i), i], vec![entry.clone(); entries])
         })
         .collect();
-    Ok(FactorGraph::new(vec![c; variables], factors)?)
+    Ok((vec![c; variables], factors))
 }
 
-/// The graph of `uniform_chain`, `uniform_tree` or `uniform_star` for `family`, with `size`, `c` and `u`, where each entry of the factor at the position 0 is `first`. It returns the errors of that function.
-fn model<R: Semiring>(
-    family: Family,
+/// The cardinalities and the factors of the graph of `uniform_chain`, `uniform_tree` or `uniform_star` for `shape`, with `size`, `c` and `u`, where each entry of the factor at the position 0 is `first`. It returns the errors of that function before `FactorGraph::new`.
+fn model_factors<R: Semiring>(
+    shape: Shape,
     size: usize,
     c: usize,
     u: &R,
     first: &R,
-) -> Result<FactorGraph<R>, BenchError> {
-    let least = match family {
-        Family::Chain => 2,
-        Family::Tree => 1,
-        Family::Star => 3,
+) -> Result<Factors<R>, BenchError> {
+    let least = match shape {
+        Shape::Chain => 2,
+        Shape::Tree => 1,
+        Shape::Star => 3,
     };
     if size < least {
         return Err(BenchError::Size {
-            family,
+            family: shape.family(),
             size,
             least,
         });
     }
-    match family {
-        Family::Chain => pairwise(size, c, u, first, |i| i - 1),
-        Family::Tree => {
+    match shape {
+        Shape::Chain => pairwise(size, c, u, first, |i| i - 1),
+        Shape::Tree => {
             let variables = size
                 .checked_add(1)
                 .and_then(|shift| u32::try_from(shift).ok())
@@ -421,26 +566,223 @@ fn model<R: Semiring>(
                 .ok_or(BenchError::VariableCount { d: size })?;
             pairwise(variables, c, u, first, |i| (i - 1) / 2)
         }
-        Family::Star => pairwise(size, c, u, first, |_| 0),
+        Shape::Star => pairwise(size, c, u, first, |_| 0),
     }
+}
+
+/// The graph of `uniform_chain`, `uniform_tree` or `uniform_star` for `shape`, with `size`, `c` and `u`, where each entry of the factor at the position 0 is `first`. It returns the errors of that function.
+fn model<R: Semiring>(
+    shape: Shape,
+    size: usize,
+    c: usize,
+    u: &R,
+    first: &R,
+) -> Result<FactorGraph<R>, BenchError> {
+    let (cardinalities, factors) = model_factors(shape, size, c, u, first)?;
+    Ok(FactorGraph::new(cardinalities, factors)?)
 }
 
 /// The chain of `n` variables of cardinality `c`, for `n` of 2 or more: for `i` from 1 to `n - 1`, one factor on `[i - 1, i]` with `c * c` entries `u`. It returns `Size` for `n` below 2, and `TableSize` when `c * c` overflows `usize`.
 pub fn uniform_chain<R: Semiring>(n: usize, c: usize, u: &R) -> Result<FactorGraph<R>, BenchError> {
-    model(Family::Chain, n, c, u, u)
+    model(Shape::Chain, n, c, u, u)
 }
 
 /// The binary tree of depth `d` with `V = 2^(d+1) - 1` variables of cardinality `c`, for `d` of 1 or more: for `i` from 1 to `V - 1`, one factor on `[(i - 1) / 2, i]` with `c * c` entries `u`, where the division is that of integers. It returns `Size` for `d` of 0, `VariableCount` when `2^(d+1)` overflows `usize`, and `TableSize` when `c * c` overflows `usize`.
 pub fn uniform_tree<R: Semiring>(d: usize, c: usize, u: &R) -> Result<FactorGraph<R>, BenchError> {
-    model(Family::Tree, d, c, u, u)
+    model(Shape::Tree, d, c, u, u)
 }
 
 /// The star of `n` variables of cardinality `c`, for `n` of 3 or more: for `i` from 1 to `n - 1`, one factor on `[0, i]` with `c * c` entries `u`. It returns `Size` for `n` below 3, and `TableSize` when `c * c` overflows `usize`.
 pub fn uniform_star<R: Semiring>(n: usize, c: usize, u: &R) -> Result<FactorGraph<R>, BenchError> {
-    model(Family::Star, n, c, u, u)
+    model(Shape::Star, n, c, u, u)
 }
 
-/// What `measure` needs of a carrier: the value of `1 / c`, the test of two values by bits, and the text of a value.
+/// The parameters of a hidden Markov model of `K` states: the `K` entries of `p0`, and the `K` rows of `K` entries of `Tr` and of `Em`.
+#[derive(Debug, Clone, PartialEq)]
+struct HmmModel {
+    /// The distribution of `x_0`.
+    p0: Vec<f64>,
+    /// `Tr[i][j]`, the probability of `x' = j` given `x = i`.
+    tr: Vec<Vec<f64>>,
+    /// `Em[i][o]`, the probability of `y = o` given `x = i`.
+    em: Vec<Vec<f64>>,
+}
+
+/// The paths of the model file, the symbol file and the posterior file of a cell of `Family::Hmm` with `k` states and `t` steps, under `HMM_DATA` with `HMM_SEED`.
+fn hmm_paths(k: usize, t: usize) -> [PathBuf; 3] {
+    let data = Path::new(HMM_DATA);
+    [
+        data.join(format!("model-K{k}-s{HMM_SEED}.txt")),
+        data.join(format!("obs-K{k}-T{t}-s{HMM_SEED}.txt")),
+        data.join(format!("fb-K{k}-T{t}-s{HMM_SEED}.txt")),
+    ]
+}
+
+/// The text of the file `path`, or `HmmRead` with the path and the error of the read.
+fn hmm_read(path: &Path) -> Result<String, BenchError> {
+    std::fs::read_to_string(path).map_err(|source| BenchError::HmmRead {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// `HmmParse` with `path`, the line at the 0-based position `index`, and `failure`.
+fn parse_error(path: &Path, index: usize, failure: HmmParseFailure) -> BenchError {
+    BenchError::HmmParse {
+        path: path.to_path_buf(),
+        line: index + 1,
+        failure,
+    }
+}
+
+/// The lines of `text`, when it holds `expected` of them. It returns `MissingLine` for the first missing line and `LineCount` for one line or more past `expected`, each with `path`.
+fn hmm_lines<'a>(text: &'a str, expected: usize, path: &Path) -> Result<Vec<&'a str>, BenchError> {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() < expected {
+        return Err(parse_error(path, lines.len(), HmmParseFailure::MissingLine));
+    }
+    if lines.len() > expected {
+        return Err(parse_error(
+            path,
+            expected,
+            HmmParseFailure::LineCount {
+                observed: lines.len(),
+                expected,
+            },
+        ));
+    }
+    Ok(lines)
+}
+
+/// The count on the line at the 0-based position `index` of `lines`, when it is `expected`. It returns `MissingLine`, `NotANumber` or `Count`, each with `path` and the line.
+fn hmm_count(lines: &[&str], index: usize, expected: usize, path: &Path) -> Result<(), BenchError> {
+    let text = lines
+        .get(index)
+        .ok_or_else(|| parse_error(path, index, HmmParseFailure::MissingLine))?;
+    let observed = text.parse::<usize>().map_err(|_| {
+        parse_error(
+            path,
+            index,
+            HmmParseFailure::NotANumber {
+                entry: 1,
+                token: (*text).to_owned(),
+            },
+        )
+    })?;
+    if observed != expected {
+        return Err(parse_error(
+            path,
+            index,
+            HmmParseFailure::Count { observed, expected },
+        ));
+    }
+    Ok(())
+}
+
+/// The `count` numbers of the line at the 0-based position `index` of `lines`, separated by one space, each parsed with `str::parse::<T>`. It returns `NotANumber` for the first token that does not parse and `EntryCount` for another count of tokens, each with `path` and the line.
+fn hmm_numbers<T: std::str::FromStr>(
+    lines: &[&str],
+    index: usize,
+    count: usize,
+    path: &Path,
+) -> Result<Vec<T>, BenchError> {
+    let text = lines
+        .get(index)
+        .ok_or_else(|| parse_error(path, index, HmmParseFailure::MissingLine))?;
+    let values = text
+        .split(' ')
+        .enumerate()
+        .map(|(position, token)| {
+            token.parse::<T>().map_err(|_| {
+                parse_error(
+                    path,
+                    index,
+                    HmmParseFailure::NotANumber {
+                        entry: position + 1,
+                        token: token.to_owned(),
+                    },
+                )
+            })
+        })
+        .collect::<Result<Vec<T>, BenchError>>()?;
+    if values.len() != count {
+        return Err(parse_error(
+            path,
+            index,
+            HmmParseFailure::EntryCount {
+                observed: values.len(),
+                expected: count,
+            },
+        ));
+    }
+    Ok(values)
+}
+
+/// The model of the text `text` of the file `path`, with `k` states: `k` on line 1, `p0` on line 2, then the `k` rows of `Tr` and the `k` rows of `Em`, each of `k` entries, and no other line. It returns `HmmParse` with `path` and the first failing line.
+fn parse_hmm_model(text: &str, path: &Path, k: usize) -> Result<HmmModel, BenchError> {
+    let all: Vec<&str> = text.lines().collect();
+    hmm_count(&all, 0, k, path)?;
+    let lines = hmm_lines(text, 2 + 2 * k, path)?;
+    let p0 = hmm_numbers(&lines, 1, k, path)?;
+    let tr = (0..k)
+        .map(|i| hmm_numbers(&lines, 2 + i, k, path))
+        .collect::<Result<Vec<_>, BenchError>>()?;
+    let em = (0..k)
+        .map(|i| hmm_numbers(&lines, 2 + k + i, k, path))
+        .collect::<Result<Vec<_>, BenchError>>()?;
+    Ok(HmmModel { p0, tr, em })
+}
+
+/// The `t` symbols of the text `text` of the file `path`: `t` on line 1 and `t` symbols below `k` on line 2, and no other line. It returns `HmmParse` with `path` and the first failing line.
+fn parse_hmm_obs(text: &str, path: &Path, k: usize, t: usize) -> Result<Vec<usize>, BenchError> {
+    let all: Vec<&str> = text.lines().collect();
+    hmm_count(&all, 0, t, path)?;
+    let lines = hmm_lines(text, 2, path)?;
+    let symbols: Vec<usize> = hmm_numbers(&lines, 1, t, path)?;
+    if let Some((position, &symbol)) = symbols.iter().enumerate().find(|&(_, &s)| s >= k) {
+        return Err(parse_error(
+            path,
+            1,
+            HmmParseFailure::Symbol {
+                entry: position + 1,
+                symbol,
+                k,
+            },
+        ));
+    }
+    Ok(symbols)
+}
+
+/// The `t` posteriors of the text `text` of the file `path`: `t` lines of `k` entries, and no other line. It returns `HmmParse` with `path` and the first failing line.
+fn parse_hmm_posteriors(
+    text: &str,
+    path: &Path,
+    k: usize,
+    t: usize,
+) -> Result<Vec<Vec<f64>>, BenchError> {
+    let lines = hmm_lines(text, t, path)?;
+    (0..t)
+        .map(|index| hmm_numbers(&lines, index, k, path))
+        .collect()
+}
+
+/// The cardinalities and the factors of the hidden Markov model `model` over the symbols `obs`, as `Family::Hmm` states them.
+fn hmm_factors(model: &HmmModel, obs: &[usize]) -> Factors<f64> {
+    let k = model.p0.len();
+    let mut factors = Vec::with_capacity(2 * obs.len());
+    factors.push((vec![0], model.p0.clone()));
+    let transition: Vec<f64> = model.tr.iter().flatten().copied().collect();
+    for t in 1..obs.len() {
+        factors.push((vec![t - 1, t], transition.clone()));
+    }
+    for (t, &symbol) in obs.iter().enumerate() {
+        let emission = model.em.iter().map(|row| row[symbol]).collect();
+        factors.push((vec![t], emission));
+    }
+    (vec![k; obs.len()], factors)
+}
+
+/// What `measure` needs of a carrier: the value of `1 / c`, the test of two values by bits, the text of a value, and the plan of a cell of `Family::Hmm`.
 trait HandValue: ProbCarrier + 'static {
     /// The value of `1 / c` in the carrier, for `c` of 1 or more.
     fn unit_fraction(c: usize) -> Self;
@@ -448,6 +790,13 @@ trait HandValue: ProbCarrier + 'static {
     fn same_bits(&self, other: &Self) -> bool;
     /// The text of the value. Two values have one text exactly when `same_bits` holds for them.
     fn text(&self) -> String;
+    /// The plan of `cell`, a cell of `Family::Hmm` of a size of 1 or more. On a carrier other than `f64` it returns `HmmCell` with the kind and the carrier of the cell.
+    fn hmm_plan(cell: &Cell) -> Result<Plan<Self>, BenchError> {
+        Err(BenchError::HmmCell {
+            kind: cell.kind,
+            carrier: cell.carrier,
+        })
+    }
 }
 
 impl HandValue for f64 {
@@ -461,6 +810,22 @@ impl HandValue for f64 {
 
     fn text(&self) -> String {
         format!("{self:e} (bits {:#x})", self.to_bits())
+    }
+
+    /// Reads and parses the model file, the symbol file and the posterior file of `cell`, in that order, and builds the graph of `Family::Hmm` once. The check of the beliefs is `check_near` against the posteriors with `HMM_BOUND`. It returns `HmmRead`, `HmmParse` or `Graph`.
+    fn hmm_plan(cell: &Cell) -> Result<Plan<Self>, BenchError> {
+        let (k, t) = (cell.c, cell.size);
+        let [model_path, obs_path, fb_path] = hmm_paths(k, t);
+        let model = parse_hmm_model(&hmm_read(&model_path)?, &model_path, k)?;
+        let obs = parse_hmm_obs(&hmm_read(&obs_path)?, &obs_path, k, t)?;
+        let expected = parse_hmm_posteriors(&hmm_read(&fb_path)?, &fb_path, k, t)?;
+        let (graph, build) = graph_and_build(cell.kind, hmm_factors(&model, &obs))?;
+        Ok(Plan {
+            graph: Arc::new(graph),
+            build,
+            session: None,
+            check: Box::new(move |beliefs| check_near(t, k, beliefs, &expected, HMM_BOUND)),
+        })
     }
 }
 
@@ -478,7 +843,7 @@ impl HandValue for Exact {
     }
 }
 
-/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. Then it builds, once, the graph of the model, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: inside a task of `tokio::spawn` with `Drive::Spawned`, whose handle the `block_on` awaits, and polled by the `block_on` with `Drive::Direct`. An error of the handle returns as `SessionStart` with the source `Join`. An error of the start returns as `SessionStart` with the source `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below, where a failure returns as `SessionStart` with the source `BeliefCount`, `BeliefLength` or `BeliefEntry`. Then `Session::set_table` gives factor 0 the table of the changed model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. The hand value of each kind is the one that `Kind` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, and the counts `messages` and `pool_calls` of the last sample. With `Drive::Spawned`, a panic of a rule in the start of a session returns as `SessionStart` with the source `Join`, and a panic of a rule in a call returns as `Join`. With `Drive::Direct`, a panic of a rule in the start of a session or in a call resumes in `measure`.
+/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. For `Family::Hmm` the next checks are `HmmCell`, for a kind other than `Kind::RunNormalized` and `Kind::BuildRunNormalized` or a carrier other than `Carrier::F64`, and `Size`, for a size of 0. Then, for `Family::Hmm`, it reads and parses the model file, the symbol file and the posterior file that `Family::Hmm` names, in that order and once, and an error of one of them returns as `HmmRead` or `HmmParse`. Then it builds, once, the graph of the model, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: inside a task of `tokio::spawn` with `Drive::Spawned`, whose handle the `block_on` awaits, and polled by the `block_on` with `Drive::Direct`. An error of the handle returns as `SessionStart` with the source `Join`. An error of the start returns as `SessionStart` with the source `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below, where a failure returns as `SessionStart` with the source `BeliefCount`, `BeliefLength` or `BeliefEntry`. Then `Session::set_table` gives factor 0 the table of the changed model. For `Kind::BuildRunNormalized`, before each call and outside the clock, it copies the cardinalities and the factors of the model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine, and for `Kind::BuildRunNormalized` before `FactorGraph::new` of the copy, and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. For `Family::Hmm` an entry whose absolute difference from its hand value is not at most `HMM_BOUND`, or is NaN, returns as `BeliefBound` in place of `BeliefEntry`. The hand value of each kind is the one that `Kind` states, and for `Family::Hmm` the one that `Family::Hmm` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, and the counts `messages` and `pool_calls` of the last sample. With `Drive::Spawned`, a panic of a rule in the start of a session returns as `SessionStart` with the source `Join`, and a panic of a rule in a call returns as `Join`. With `Drive::Direct`, a panic of a rule in the start of a session or in a call resumes in `measure`.
 pub fn measure(cell: &Cell, warmups: usize, samples: usize) -> Result<Measurement, BenchError> {
     match cell.carrier {
         Carrier::F64 => measure_on::<f64>(cell, warmups, samples),
@@ -570,35 +935,33 @@ fn measure_on<P: HandValue>(
     if samples == 0 {
         return Err(BenchError::NoSamples);
     }
-    let u = P::unit_fraction(cell.c);
-    let base = model(cell.family, cell.size, cell.c, &u, &u)?;
-    let changed_entry = u.add(&u);
-    let graph = Arc::new(if cell.kind.changed() {
-        model(cell.family, cell.size, cell.c, &u, &changed_entry)?
-    } else {
-        base.clone()
-    });
+    let plan = match Shape::of(cell.family) {
+        Some(shape) => uniform_plan::<P>(cell, shape)?,
+        None => {
+            if !cell.kind.hmm() || cell.carrier != Carrier::F64 {
+                return Err(BenchError::HmmCell {
+                    kind: cell.kind,
+                    carrier: cell.carrier,
+                });
+            }
+            if cell.size < 1 {
+                return Err(BenchError::Size {
+                    family: cell.family,
+                    size: cell.size,
+                    least: 1,
+                });
+            }
+            P::hmm_plan(cell)?
+        }
+    };
+    let Plan {
+        graph,
+        build,
+        session: change,
+        check,
+    } = plan;
     let variables = graph.cardinalities().len();
     let level_count = levels(&graph)?.levels().len();
-    let model_hand = if cell.kind.normalized() { u } else { P::one() };
-    let hand = if cell.kind.changed() && !cell.kind.normalized() {
-        model_hand.add(&model_hand)
-    } else {
-        model_hand.clone()
-    };
-    let change: Option<(FactorId, Vec<P>)> = if cell.kind.update() {
-        let first = graph
-            .factors()
-            .next()
-            .expect("invariant: each model of a size that `model` accepts has a factor 0");
-        let table = graph
-            .table(first)
-            .expect("invariant: `first` is a factor of `graph`")
-            .to_vec();
-        Some((first, table))
-    } else {
-        None
-    };
     let executor = Arc::new(Executor::with_num_threads(cell.pool)?);
     let runtime = match cell.flavor {
         Flavor::CurrentThread => Builder::new_current_thread().build(),
@@ -613,7 +976,13 @@ fn measure_on<P: HandValue>(
     let mut messages = 0;
     let mut pool_calls = 0;
     for recorded in repeat_n(false, warmups).chain(repeat_n(true, samples)) {
-        let start = if let Some((first, table)) = &change {
+        let start = if let Some(SessionPlan {
+            base,
+            model_hand,
+            first,
+            table,
+        }) = &change
+        {
             let started = session_start(
                 cell.kind.normalized(),
                 Arc::clone(&executor),
@@ -630,12 +999,14 @@ fn measure_on<P: HandValue>(
                 Drive::Direct => runtime.block_on(started),
             };
             let mut session = started.map_err(|error| start_failed(BenchError::Engine(error)))?;
-            check_beliefs(variables, cell.c, session.outcome().beliefs(), &model_hand)
+            check_beliefs(variables, cell.c, session.outcome().beliefs(), model_hand)
                 .map_err(start_failed)?;
             session.set_table(*first, table.clone()).expect(
                 "invariant: `first` is a factor of the model, and `table` has the length of its table",
             );
             Start::Session(session)
+        } else if let Some(factors) = &build {
+            Start::Build(factors.clone())
         } else {
             Start::Graph(Arc::clone(&graph))
         };
@@ -643,7 +1014,7 @@ fn measure_on<P: HandValue>(
         let (elapsed, ran) = one_call(cell, &runtime, &engine, start)?;
         pool_calls = executor.submitted() - before;
         let outcome = ran.outcome();
-        check_beliefs(variables, cell.c, outcome.beliefs(), &hand)?;
+        check(outcome.beliefs())?;
         messages = outcome.message_count();
         if recorded {
             times_ns.push(elapsed.as_nanos());
@@ -667,6 +1038,90 @@ fn measure_on<P: HandValue>(
     })
 }
 
+/// The check of the beliefs of one call: `Ok`, or the first failure.
+type Check<P> = Box<dyn Fn(&[Vec<P>]) -> Result<(), BenchError>>;
+
+/// What the calls of a cell run on and how their beliefs are checked, built once by `measure_on` before the first call.
+struct Plan<P> {
+    /// The graph that a call of `Kind::Run`, `Kind::RunNormalized`, `Kind::RunChanged` or `Kind::RunNormalizedChanged` runs on. The measurement counts its variables and its levels.
+    graph: Arc<FactorGraph<P>>,
+    /// For `Kind::BuildRunNormalized`, the cardinalities and the factors of `graph`, of which each call gets a copy.
+    build: Option<Factors<P>>,
+    /// For `Kind::Update` and `Kind::UpdateNormalized`, the session that each call starts and changes.
+    session: Option<SessionPlan<P>>,
+    /// The check of the beliefs of each call.
+    check: Check<P>,
+}
+
+/// The start of the session of an update: the model, the hand value of the beliefs of the start, and factor 0 with its table in the changed model.
+struct SessionPlan<P> {
+    /// The model that `Session::start` or `Session::start_normalized` takes.
+    base: FactorGraph<P>,
+    /// The hand value of each belief entry of the start: that of `Kind::Run` or of `Kind::RunNormalized`.
+    model_hand: P,
+    /// Factor 0.
+    first: FactorId,
+    /// The table of factor 0 in the changed model.
+    table: Vec<P>,
+}
+
+/// The graph of `factors`, and for `Kind::BuildRunNormalized` the factors as well. It returns `Graph` for the error of `FactorGraph::new`.
+fn graph_and_build<P: Clone>(
+    kind: Kind,
+    factors: Factors<P>,
+) -> Result<(FactorGraph<P>, Option<Factors<P>>), BenchError> {
+    if kind.built() {
+        let graph = FactorGraph::new(factors.0.clone(), factors.1.clone())?;
+        Ok((graph, Some(factors)))
+    } else {
+        Ok((FactorGraph::new(factors.0, factors.1)?, None))
+    }
+}
+
+/// The plan of `cell`, a cell of the uniform family `shape`, on the carrier `P`: the graph of the model, or of the changed model for a kind that runs on it, and the check of each belief entry against the hand value that `Kind` states. It returns the errors of `uniform_chain`, `uniform_tree` or `uniform_star`.
+fn uniform_plan<P: HandValue>(cell: &Cell, shape: Shape) -> Result<Plan<P>, BenchError> {
+    let u = P::unit_fraction(cell.c);
+    let (base, build) =
+        graph_and_build(cell.kind, model_factors(shape, cell.size, cell.c, &u, &u)?)?;
+    let changed_entry = u.add(&u);
+    let graph = Arc::new(if cell.kind.changed() {
+        model(shape, cell.size, cell.c, &u, &changed_entry)?
+    } else {
+        base.clone()
+    });
+    let model_hand = if cell.kind.normalized() { u } else { P::one() };
+    let hand = if cell.kind.changed() && !cell.kind.normalized() {
+        model_hand.add(&model_hand)
+    } else {
+        model_hand.clone()
+    };
+    let session = if cell.kind.update() {
+        let first = graph
+            .factors()
+            .next()
+            .expect("invariant: each model of a size that `model` accepts has a factor 0");
+        let table = graph
+            .table(first)
+            .expect("invariant: `first` is a factor of `graph`")
+            .to_vec();
+        Some(SessionPlan {
+            base,
+            model_hand,
+            first,
+            table,
+        })
+    } else {
+        None
+    };
+    let (variables, c) = (graph.cardinalities().len(), cell.c);
+    Ok(Plan {
+        graph,
+        build,
+        session,
+        check: Box::new(move |beliefs| check_beliefs(variables, c, beliefs, &hand)),
+    })
+}
+
 /// The least value of `times`, the value at the position `(k - 1) / 2` of `times` in increasing order, where `k` is the length of `times` and the division is that of integers, and the greatest value of `times`, for each list that is not empty. It returns `None` for an empty list.
 fn order_statistics(times: &[u128]) -> Option<(u128, u128, u128)> {
     let mut ordered = times.to_vec();
@@ -682,6 +1137,8 @@ fn order_statistics(times: &[u128]) -> Option<(u128, u128, u128)> {
 enum Start<P> {
     /// The graph of `run` or of `run_normalized`.
     Graph(Arc<FactorGraph<P>>),
+    /// The cardinalities and the factors of the graph of `Kind::BuildRunNormalized`.
+    Build(Factors<P>),
     /// The session of `Kind::Update` or of `Kind::UpdateNormalized`, with factor 0 changed.
     Session(Session<P>),
 }
@@ -741,7 +1198,14 @@ async fn session_update<P: HandValue>(
     Ok(session)
 }
 
-/// One call of `cell` in one `block_on` of `runtime`: the time on the clock and what the call gave. With `Start::Graph` the call runs `run` or `run_normalized` on the graph, and with `Start::Session` it runs `Session::update` of the session. The clock starts inside `block_on`, before the call of `engine` or of `tokio::spawn` for `Drive::Spawned` and before the call of the function of the kind for `Drive::Direct`. With `Drive::Spawned` an update runs in a task of `tokio::spawn` with the token of `engine`, outside the tracker of `engine`. The clock stops after the await and after the result went through `std::hint::black_box`. An error of the handle returns as `Join`, and an error of the run as `Engine`. A panic of a rule returns as `Join` with `Drive::Spawned`, and it resumes in this function with `Drive::Direct`.
+/// The graph of `FactorGraph::new` of the cardinalities and the factors `factors`, in an `Arc`, for a copy of the factors from which `graph_and_build` built a graph.
+fn built_graph<P>((cardinalities, factors): Factors<P>) -> Arc<FactorGraph<P>> {
+    Arc::new(FactorGraph::new(cardinalities, factors).expect(
+        "invariant: `graph_and_build` built a graph from the same cardinalities and factors",
+    ))
+}
+
+/// One call of `cell` in one `block_on` of `runtime`: the time on the clock and what the call gave. With `Start::Graph` the call runs `run` or `run_normalized` on the graph, with `Start::Build` it runs `FactorGraph::new` of the factors and then `run_normalized` on that graph in an `Arc`, inside the clock, and with `Start::Session` it runs `Session::update` of the session. The clock starts inside `block_on`, before the call of `engine` or of `tokio::spawn` for `Drive::Spawned` and before the call of the function of the kind for `Drive::Direct`. With `Drive::Spawned` an update runs in a task of `tokio::spawn` with the token of `engine`, outside the tracker of `engine`. The clock stops after the await and after the result went through `std::hint::black_box`. An error of the handle returns as `Join`, and an error of the run as `Engine`. A panic of a rule returns as `Join` with `Drive::Spawned`, and it resumes in this function with `Drive::Direct`.
 fn one_call<P: HandValue>(
     cell: &Cell,
     runtime: &Runtime,
@@ -760,6 +1224,10 @@ fn one_call<P: HandValue>(
                         .map(|result| result.map(Ran::Run)),
                     Start::Graph(graph) => engine
                         .spawn_run(graph, StaticScheduler)
+                        .await
+                        .map(|result| result.map(Ran::Run)),
+                    Start::Build(factors) => engine
+                        .spawn_run_normalized(built_graph(factors), StaticScheduler)
                         .await
                         .map(|result| result.map(Ran::Run)),
                     Start::Session(session) => {
@@ -781,6 +1249,11 @@ fn one_call<P: HandValue>(
                     Start::Graph(graph) => static_run(normalized, executor, graph, token)
                         .await
                         .map(Ran::Run),
+                    Start::Build(factors) => {
+                        static_run(normalized, executor, built_graph(factors), token)
+                            .await
+                            .map(Ran::Run)
+                    }
                     Start::Session(session) => {
                         session_update(session, token).await.map(Ran::Update)
                     }
@@ -827,6 +1300,49 @@ fn check_beliefs<P: HandValue>(
     Ok(())
 }
 
+/// `Ok` when `beliefs` holds `variables` beliefs of `c` entries each, and each entry is within `bound` of the entry at the same position of `expected`: its absolute difference from it is at most `bound`, which fails when one of the two is NaN. In other cases it returns the first failure, in the order of the variables and then of the entries: `BeliefCount`, `BeliefLength` or `BeliefBound`. An entry with no entry at its position in `expected` fails as `BeliefBound` with the expected value NaN.
+fn check_near(
+    variables: usize,
+    c: usize,
+    beliefs: &[Vec<f64>],
+    expected: &[Vec<f64>],
+    bound: f64,
+) -> Result<(), BenchError> {
+    if beliefs.len() != variables {
+        return Err(BenchError::BeliefCount {
+            observed: beliefs.len(),
+            expected: variables,
+        });
+    }
+    for (variable, belief) in beliefs.iter().enumerate() {
+        if belief.len() != c {
+            return Err(BenchError::BeliefLength {
+                variable,
+                observed: belief.len(),
+                expected: c,
+            });
+        }
+        for (entry, &observed) in belief.iter().enumerate() {
+            let expected = expected
+                .get(variable)
+                .and_then(|row| row.get(entry))
+                .copied()
+                .unwrap_or(f64::NAN);
+            let within = (observed - expected).abs() <= bound;
+            if !within {
+                return Err(BenchError::BeliefBound {
+                    variable,
+                    entry,
+                    observed,
+                    expected,
+                    bound,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -835,6 +1351,358 @@ mod tests {
 
     /// Whether a result of `check_beliefs` is the expected one.
     type Expected = fn(&Result<(), BenchError>) -> bool;
+
+    /// The beliefs of two variables of cardinality 2 that hold `[0.25, 0.75]` and `[0.5, last]`.
+    fn near_beliefs(last: f64) -> Vec<Vec<f64>> {
+        vec![vec![0.25, 0.75], vec![0.5, last]]
+    }
+
+    /// The `Debug` text of `BeliefBound` with `variable` and `entry` and the other fields cut, `Ok` for `Ok`, and the `Debug` text of each other error.
+    fn bound_text(observed: &Result<(), BenchError>) -> String {
+        match observed {
+            Ok(()) => "Ok".to_owned(),
+            Err(BenchError::BeliefBound {
+                variable,
+                entry,
+                bound,
+                ..
+            }) => format!("BeliefBound({variable}, {entry}, bound {bound:e})"),
+            Err(other) => format!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn check_near_takes_the_bound() {
+        let expected = near_beliefs(0.5);
+        let rows: Vec<(&str, Result<(), BenchError>, &str)> = vec![
+            (
+                "entry (1, 1) at expected + 0.5e-14",
+                check_near(2, 2, &near_beliefs(0.5 + 0.5e-14), &expected, HMM_BOUND),
+                "Ok",
+            ),
+            (
+                "entry (1, 1) at expected - 0.5e-14",
+                check_near(2, 2, &near_beliefs(0.5 - 0.5e-14), &expected, HMM_BOUND),
+                "Ok",
+            ),
+            (
+                "entry (1, 1) at expected + 2e-14",
+                check_near(2, 2, &near_beliefs(0.5 + 2e-14), &expected, HMM_BOUND),
+                "BeliefBound(1, 1, bound 1e-14)",
+            ),
+            (
+                "entry (1, 1) at expected - 2e-14",
+                check_near(2, 2, &near_beliefs(0.5 - 2e-14), &expected, HMM_BOUND),
+                "BeliefBound(1, 1, bound 1e-14)",
+            ),
+            (
+                "entry (1, 1) NaN",
+                check_near(2, 2, &near_beliefs(f64::NAN), &expected, HMM_BOUND),
+                "BeliefBound(1, 1, bound 1e-14)",
+            ),
+            (
+                "expected entry (1, 1) NaN",
+                check_near(2, 2, &near_beliefs(0.5), &near_beliefs(f64::NAN), HMM_BOUND),
+                "BeliefBound(1, 1, bound 1e-14)",
+            ),
+            (
+                "expected with no row for variable 1",
+                check_near(2, 2, &near_beliefs(0.5), &expected[..1], HMM_BOUND),
+                "BeliefBound(1, 0, bound 1e-14)",
+            ),
+            (
+                "entry (0, 0) at expected + 2e-14 and entry (1, 1) NaN",
+                check_near(
+                    2,
+                    2,
+                    &[vec![0.25 + 2e-14, 0.75], vec![0.5, f64::NAN]],
+                    &expected,
+                    HMM_BOUND,
+                ),
+                "BeliefBound(0, 0, bound 1e-14)",
+            ),
+            (
+                "1 belief for 2 variables",
+                check_near(2, 2, &expected[..1], &expected, HMM_BOUND),
+                "BeliefCount { observed: 1, expected: 2 }",
+            ),
+            (
+                "belief 1 of 3 entries",
+                check_near(
+                    2,
+                    2,
+                    &[vec![0.25, 0.75], vec![0.5, 0.5, 0.0]],
+                    &expected,
+                    HMM_BOUND,
+                ),
+                "BeliefLength { variable: 1, observed: 3, expected: 2 }",
+            ),
+        ];
+        let failures: Vec<String> = rows
+            .iter()
+            .filter_map(|(what, observed, expected)| {
+                let observed = bound_text(observed);
+                (observed != *expected)
+                    .then(|| format!("{what}: observed {observed}, expected {expected}"))
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn check_near_names_the_values_of_a_failure() {
+        let observed = check_near(
+            2,
+            2,
+            &near_beliefs(0.5 + 2e-14),
+            &near_beliefs(0.5),
+            HMM_BOUND,
+        );
+        let fields = match &observed {
+            Err(BenchError::BeliefBound {
+                observed, expected, ..
+            }) => Some((observed.to_bits(), expected.to_bits())),
+            _ => None,
+        };
+        assert_eq!(
+            fields,
+            Some(((0.5 + 2e-14_f64).to_bits(), 0.5_f64.to_bits())),
+            "observed {observed:?}"
+        );
+    }
+
+    /// The label of the text of each parser test.
+    const LABEL: &str = "/no/such/folder/label.txt";
+
+    /// The value of `observed`, or `(line, failure)` of an `HmmParse` with the path `LABEL`, or the `Debug` text of each other error.
+    fn located<T>(observed: Result<T, BenchError>) -> Result<T, String> {
+        observed.map_err(|error| match error {
+            BenchError::HmmParse {
+                path,
+                line,
+                failure,
+            } if path == Path::new(LABEL) => format!("line {line}: {failure:?}"),
+            other => format!("{other:?}"),
+        })
+    }
+
+    /// The model text of `K = 2` with each line valid.
+    const MODEL: &str = "2\n0.5 0.5\n0.9 0.1\n0.2 0.8\n0.3 0.7\n0.6 0.4\n";
+
+    #[test]
+    fn parse_hmm_model_reads_the_lines_and_names_a_failure() {
+        let path = Path::new(LABEL);
+        let mut failures: Vec<String> = Vec::new();
+        let observed = located(parse_hmm_model(MODEL, path, 2));
+        let expected = Ok(HmmModel {
+            p0: vec![0.5, 0.5],
+            tr: vec![vec![0.9, 0.1], vec![0.2, 0.8]],
+            em: vec![vec![0.3, 0.7], vec![0.6, 0.4]],
+        });
+        if observed != expected {
+            failures.push(format!(
+                "valid model: observed {observed:?}, expected {expected:?}"
+            ));
+        }
+        let extra = format!("{MODEL}1\n");
+        let bad_token = MODEL.replacen("0.9 0.1", "0.9 abc", 1);
+        let bad_count = MODEL.replacen("0.5 0.5", "0.5 0.5 0.0", 1);
+        let rows: Vec<(&str, &str, usize, &str)> = vec![
+            ("empty text", "", 2, "line 1: MissingLine"),
+            (
+                "K 3 for a cell of c 2",
+                MODEL,
+                3,
+                "line 1: Count { observed: 2, expected: 3 }",
+            ),
+            (
+                "K x",
+                "x\n",
+                2,
+                "line 1: NotANumber { entry: 1, token: \"x\" }",
+            ),
+            (
+                "3 lines of 6",
+                "2\n0.5 0.5\n0.9 0.1\n",
+                2,
+                "line 4: MissingLine",
+            ),
+            (
+                "7 lines of 6",
+                &extra,
+                2,
+                "line 7: LineCount { observed: 7, expected: 6 }",
+            ),
+            (
+                "abc on line 3",
+                &bad_token,
+                2,
+                "line 3: NotANumber { entry: 2, token: \"abc\" }",
+            ),
+            (
+                "3 entries on line 2",
+                &bad_count,
+                2,
+                "line 2: EntryCount { observed: 3, expected: 2 }",
+            ),
+        ];
+        for (what, text, k, expected) in rows {
+            let observed = located(parse_hmm_model(text, path, k));
+            if observed != Err(expected.to_owned()) {
+                failures.push(format!(
+                    "{what}: observed {observed:?}, expected {expected}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn parse_hmm_obs_reads_the_symbols_and_names_a_failure() {
+        let path = Path::new(LABEL);
+        let mut failures: Vec<String> = Vec::new();
+        let observed = located(parse_hmm_obs("3\n0 1 1\n", path, 2, 3));
+        if observed != Ok(vec![0, 1, 1]) {
+            failures.push(format!(
+                "valid symbols: observed {observed:?}, expected Ok([0, 1, 1])"
+            ));
+        }
+        let rows: Vec<(&str, &str, &str)> = vec![
+            (
+                "T 4 for a cell of size 3",
+                "4\n0 1 1 0\n",
+                "line 1: Count { observed: 4, expected: 3 }",
+            ),
+            (
+                "symbol 2 of K 2",
+                "3\n0 2 1\n",
+                "line 2: Symbol { entry: 2, symbol: 2, k: 2 }",
+            ),
+            (
+                "2 symbols of 3",
+                "3\n0 1\n",
+                "line 2: EntryCount { observed: 2, expected: 3 }",
+            ),
+            ("no line 2", "3\n", "line 2: MissingLine"),
+            (
+                "symbol -1",
+                "3\n0 -1 1\n",
+                "line 2: NotANumber { entry: 2, token: \"-1\" }",
+            ),
+            (
+                "3 lines of 2",
+                "3\n0 1 1\n\n",
+                "line 3: LineCount { observed: 3, expected: 2 }",
+            ),
+        ];
+        for (what, text, expected) in rows {
+            let observed = located(parse_hmm_obs(text, path, 2, 3));
+            if observed != Err(expected.to_owned()) {
+                failures.push(format!(
+                    "{what}: observed {observed:?}, expected {expected}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn parse_hmm_posteriors_reads_the_rows_and_names_a_failure() {
+        let path = Path::new(LABEL);
+        let mut failures: Vec<String> = Vec::new();
+        let observed = located(parse_hmm_posteriors("0.25 0.75\n0.5 0.5\n", path, 2, 2));
+        let expected = Ok(vec![vec![0.25, 0.75], vec![0.5, 0.5]]);
+        if observed != expected {
+            failures.push(format!(
+                "valid posteriors: observed {observed:?}, expected {expected:?}"
+            ));
+        }
+        let rows: Vec<(&str, &str, &str)> = vec![
+            ("1 line of 2", "0.25 0.75\n", "line 2: MissingLine"),
+            (
+                "3 lines of 2",
+                "0.25 0.75\n0.5 0.5\n0.5 0.5\n",
+                "line 3: LineCount { observed: 3, expected: 2 }",
+            ),
+            (
+                "x on line 1",
+                "0.25 x\n0.5 0.5\n",
+                "line 1: NotANumber { entry: 2, token: \"x\" }",
+            ),
+            (
+                "1 entry on line 2",
+                "0.25 0.75\n0.5\n",
+                "line 2: EntryCount { observed: 1, expected: 2 }",
+            ),
+        ];
+        for (what, text, expected) in rows {
+            let observed = located(parse_hmm_posteriors(text, path, 2, 2));
+            if observed != Err(expected.to_owned()) {
+                failures.push(format!(
+                    "{what}: observed {observed:?}, expected {expected}"
+                ));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn hmm_read_names_a_file_that_is_not_read() {
+        let path = std::env::temp_dir().join(format!(
+            "tendrel-bench-hmm-{}-no-such-file.txt",
+            std::process::id()
+        ));
+        let observed = match hmm_read(&path) {
+            Err(BenchError::HmmRead {
+                path: named,
+                source,
+            }) => Some((named, source.kind())),
+            _ => None,
+        };
+        assert_eq!(observed, Some((path, io::ErrorKind::NotFound)));
+    }
+
+    #[test]
+    fn hmm_factors_follow_the_order_of_the_family() {
+        let model = HmmModel {
+            p0: vec![0.5, 0.5],
+            tr: vec![vec![0.9, 0.1], vec![0.2, 0.8]],
+            em: vec![vec![0.3, 0.7], vec![0.6, 0.4]],
+        };
+        let observed = hmm_factors(&model, &[1, 0, 1]);
+        let expected: Factors<f64> = (
+            vec![2, 2, 2],
+            vec![
+                (vec![0], vec![0.5, 0.5]),
+                (vec![0, 1], vec![0.9, 0.1, 0.2, 0.8]),
+                (vec![1, 2], vec![0.9, 0.1, 0.2, 0.8]),
+                (vec![0], vec![0.7, 0.4]),
+                (vec![1], vec![0.3, 0.6]),
+                (vec![2], vec![0.7, 0.4]),
+            ],
+        );
+        assert_eq!(observed, expected);
+    }
 
     #[test]
     fn check_beliefs_rejects_each_wrong_list() {
