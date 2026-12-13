@@ -1,4 +1,4 @@
-//! The helpers that the test targets of the host share, copied from the helpers of the test targets of the engine: the limit of a wait, `Exact` values, the star, a gate for pool threads, the collector of the mismatches of one test and a macro for a carrier with a hook in `mul`. A flag that a thread sets and another thread waits for is added.
+//! The helpers that the test targets of the host share, copied from the helpers of the test targets of the engine: the limit of a wait, `Exact` values, the star, a gate for pool threads, the collector of the mismatches of one test and a macro for a carrier with a hook in `mul`. A flag that a thread sets and another thread waits for is added, and so are the fixtures of the filter, its reference chain of `peluang::filter::step`, a streamed run of `spawn_filter` and a macro for a probability carrier with a hook in `mul`.
 
 #![allow(
     dead_code,
@@ -257,6 +257,162 @@ macro_rules! carrier_with_mul_hook {
                 Self(<tendrel_core::Exact as tendrel_core::Semiring>::mul(
                     &self.0, &other.0,
                 ))
+            }
+        }
+    };
+}
+
+/// The prior of the filter model: `(1/2, 1/3, 1/6)`.
+pub fn prior() -> Vec<Exact> {
+    vec![q(1, 2), q(1, 3), q(1, 6)]
+}
+
+/// The transition `f` of the filter model, one row for each previous value `z`.
+pub fn transition() -> Vec<Exact> {
+    vec![
+        q(1, 2),
+        q(1, 4),
+        q(1, 4),
+        q(1, 3),
+        q(1, 3),
+        q(1, 3),
+        q(0, 1),
+        q(1, 2),
+        q(1, 2),
+    ]
+}
+
+/// The emission `g` of the filter model, one row of 2 observations for each hidden value `x`.
+pub fn emission() -> Vec<Exact> {
+    vec![q(3, 4), q(1, 4), q(1, 2), q(1, 2), q(1, 5), q(4, 5)]
+}
+
+/// The emission `g0`: the rows of `g` with a third observation of weight 0.
+pub fn emission_g0() -> Vec<Exact> {
+    vec![
+        q(3, 4),
+        q(1, 4),
+        q(0, 1),
+        q(1, 2),
+        q(1, 2),
+        q(0, 1),
+        q(1, 5),
+        q(4, 5),
+        q(0, 1),
+    ]
+}
+
+/// The observation sequence of length `n`: `1` at `t` when `(7 t + 3) mod 5 < 2`, and `0` in other cases.
+pub fn sequence(n: usize) -> Vec<usize> {
+    (0..n).map(|t| usize::from((7 * t + 3) % 5 < 2)).collect()
+}
+
+/// The filter model with 3 hidden values, `observations` observations, and each entry `lift` of the entry of the fixture.
+pub fn filter_model<R: tendrel_core::ProbCarrier>(
+    lift: impl Fn(&Exact) -> R,
+    observations: usize,
+    emission: &[Exact],
+) -> anyhow::Result<Arc<tendrel_host::FilterModel<R>>> {
+    let lifted = |values: &[Exact]| values.iter().map(&lift).collect::<Vec<R>>();
+    Ok(Arc::new(tendrel_host::FilterModel::new(
+        3,
+        observations,
+        lifted(&prior()),
+        lifted(&transition()),
+        lifted(emission),
+    )?))
+}
+
+/// The peluang kernels of the filter model over `Exact`: the prior state, `f : 3 → 3` and `g : 3 → observations`.
+pub fn kernels(
+    observations: usize,
+    emission: Vec<Exact>,
+) -> anyhow::Result<(
+    peluang::kernel::Kernel<Exact>,
+    peluang::kernel::Kernel<Exact>,
+    peluang::kernel::Kernel<Exact>,
+)> {
+    use peluang::finset::FinObj;
+    use peluang::kernel::Kernel;
+    let prior = Kernel::state(FinObj::new(3), prior())?;
+    let f = Kernel::new(FinObj::new(3), FinObj::new(3), transition())?;
+    let g = Kernel::new(FinObj::new(3), FinObj::new(observations), emission)?;
+    Ok((prior, f, g))
+}
+
+/// The chain of `peluang::filter::step` from the prior over `Exact` with `g`: entry `t` is the column of the state after the observations `0..=t`.
+pub fn reference_chain(observations: &[usize]) -> anyhow::Result<Vec<Vec<Exact>>> {
+    let (mut state, f, g) = kernels(2, emission())?;
+    let mut out = Vec::with_capacity(observations.len());
+    for &y in observations {
+        state = peluang::filter::step(&state, &f, &g, y)?;
+        let column = state
+            .column(0)
+            .ok_or_else(|| anyhow::anyhow!("a state has no column 0"))?;
+        out.push(column.to_vec());
+    }
+    Ok(out)
+}
+
+/// What a streamed run gave: each item in order, and the end of the task.
+pub struct Streamed<P> {
+    pub items: Vec<Result<tendrel_host::Posterior<P>, tendrel_host::StepError>>,
+    pub end: tendrel_host::FilterEnd,
+}
+
+/// Sends `observations` through `spawn_filter(model, capacity)` from a second task while it reads the posteriors to their end, then joins the task of the filter and the sender task. Each wait is under `tokio::time::timeout` with `LIMIT`.
+pub async fn stream<P: tendrel_core::ProbCarrier + 'static>(
+    host: &tendrel_host::Host,
+    model: Arc<tendrel_host::FilterModel<P>>,
+    capacity: usize,
+    observations: Vec<usize>,
+) -> anyhow::Result<Streamed<P>> {
+    let tendrel_host::Filter {
+        observations: input,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, capacity);
+    let sender = tokio::spawn(async move {
+        for y in observations {
+            if input.send(y).await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut items = Vec::new();
+    while let Some(item) = tokio::time::timeout(LIMIT, posteriors.recv())
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "stream: no item and no end within {LIMIT:?} after {} item(s)",
+                items.len()
+            )
+        })?
+    {
+        items.push(item);
+    }
+    let end = tokio::time::timeout(LIMIT, task).await.map_err(|_| {
+        anyhow::anyhow!("stream: the task of the filter has no end within {LIMIT:?}")
+    })??;
+    tokio::time::timeout(LIMIT, sender)
+        .await
+        .map_err(|_| anyhow::anyhow!("stream: the sender task has no end within {LIMIT:?}"))??;
+    Ok(Streamed { items, end })
+}
+
+/// Defines the carrier `$name` over `Exact` with `Semiring` and `ProbCarrier`. Its `add`, `mul` and `div_checked` give the `Exact` result, and its `mul` runs `$hook` first.
+#[allow(
+    unused_macros,
+    reason = "each test target that includes this file uses a part of it"
+)]
+macro_rules! prob_carrier_with_mul_hook {
+    ($name:ident, $hook:block) => {
+        carrier_with_mul_hook!($name, $hook);
+
+        impl tendrel_core::ProbCarrier for $name {
+            fn div_checked(&self, other: &Self) -> Option<Self> {
+                <tendrel_core::Exact as tendrel_core::ProbCarrier>::div_checked(&self.0, &other.0)
+                    .map(Self)
             }
         }
     };
