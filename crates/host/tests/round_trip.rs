@@ -1,62 +1,51 @@
-//! The echo task of a host: 1000 items through `spawn_echo(16)` on a current-thread runtime and on a multi-thread runtime of 2 workers.
+//! The stream round trip of a host: 1000 observations through `spawn_filter` of 16 slots on `f64`, on a current-thread runtime and on a multi-thread runtime of 2 workers. Each observation gives one `Ok` posterior, in order.
 
 mod common;
+mod fast;
 
 use std::sync::Arc;
 
-use anyhow::Context;
-use common::{Failures, LIMIT};
+use common::{Failures, LIMIT, emission, filter_model, sequence, stream};
+use fast::lift;
 use tendrel_engine::Executor;
-use tendrel_host::{Host, ShutdownReport};
+use tendrel_host::{FilterEnd, Host, ShutdownReport};
 use tokio::time::timeout;
 
-/// The count of the items of a round trip.
-const ITEMS: u64 = 1000;
+/// The count of the observations of a round trip.
+const ITEMS: usize = 1000;
 
-/// Sends the items `0..ITEMS` through `spawn_echo(16)` while it receives them, then drops the input and reads the output to its end. Each mismatch names `flavor`.
+/// Streams the observations `sequence(ITEMS)` through `spawn_filter(model, 16)` and reads the posteriors to their end. Each mismatch names `flavor`.
 async fn round_trip(flavor: &str) -> anyhow::Result<()> {
     let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
-    let (input, mut output) = host.spawn_echo::<u64>(16);
-    let expected: Vec<u64> = (0..ITEMS).collect();
-    let sent = expected.clone();
-    let sender = async move {
-        for item in sent {
-            input
-                .send(item)
-                .await
-                .context("PR1: the input of the echo is closed")?;
-        }
-        anyhow::Ok(())
-    };
-    let receiver = async {
-        let mut received = Vec::new();
-        while let Some(item) = output.recv().await {
-            received.push(item);
-        }
-        received
-    };
-    let (sent, received) = timeout(LIMIT, async { tokio::join!(sender, receiver) })
-        .await
-        .context("PR1: the round trip has no end")?;
+    let streamed = stream(
+        &host,
+        filter_model(lift, 2, &emission())?,
+        16,
+        sequence(ITEMS),
+    )
+    .await?;
     let mut failures = Failures::default();
-    if let Err(error) = sent {
-        return failures.finish_after(Err(error));
-    }
     failures.same(
         &format!("PR1 {flavor} count of the received items"),
-        &received.len(),
-        &expected.len(),
+        &streamed.items.len(),
+        &ITEMS,
     );
-    let first_difference = received
+    let first_difference = streamed
+        .items
         .iter()
-        .zip(&expected)
-        .position(|(observed, wanted)| observed != wanted);
+        .enumerate()
+        .position(|(t, item)| !matches!(item, Ok(posterior) if posterior.index == t));
     failures.same(
-        &format!("PR1 {flavor} first position where a received item differs"),
+        &format!("PR1 {flavor} first position whose item is not Ok with its index"),
         &first_difference,
         &None,
     );
-    let report = host.shutdown_within(LIMIT).await;
+    failures.same(
+        &format!("PR1 {flavor} end of the task of the filter"),
+        &streamed.end,
+        &FilterEnd::InputClosed { steps: ITEMS },
+    );
+    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT)).await?;
     failures.same(
         &format!("PR1 {flavor} shutdown_within after the round trip"),
         &report,

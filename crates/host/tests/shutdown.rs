@@ -1,4 +1,4 @@
-//! The shutdown of a host while a job of a run of the star waits at a gate: the bounded wait with real time on pools of 1 and 4 threads, the count `remaining` of the report, the bound under paused time, the rule entries of the jobs after the cancel, and a drop of each `Arc<Executor>` while the job is held.
+//! The shutdown of a host while a job of a run of the star waits at a gate: the bounded wait with real time on pools of 1 and 4 threads, the count `remaining` of the report, the bound under paused time, the rule entries of the jobs after the cancel, and a drop of each `Arc<Executor>` while the job is held. Each wait is under `tokio::time::timeout`, and a test under paused time resumes the clock before it awaits the run after the gate opened.
 
 #[macro_use]
 mod common;
@@ -42,7 +42,13 @@ where
     .context("bounded wait: the wait at the gate has no end")???;
     let mut failures = Failures::default();
     failures.record(&format!("{config} jobs at the gate together"), &at_gate);
-    let report = host.shutdown_within(SHORT).await;
+    let report = timeout(LIMIT, host.shutdown_within(SHORT)).await;
+    let Ok(report) = report else {
+        gate.open();
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "{config}: shutdown_within(SHORT) has no end within {LIMIT:?}"
+        )));
+    };
     failures.same(
         &format!("PS2 {config} shutdown_within(SHORT).drained"),
         &report.drained,
@@ -82,7 +88,12 @@ where
         &end.wait_within(LIMIT),
         &true,
     );
-    let second = host.shutdown_within(LIMIT).await;
+    let Ok(second) = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT)).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "{config}: the second shutdown_within(LIMIT) has no end within {:?}",
+            LIMIT + LIMIT
+        )));
+    };
     failures.same(
         &format!("{config} second shutdown_within(LIMIT) after the gate opened"),
         &second,
@@ -143,14 +154,25 @@ async fn paused_bound() -> anyhow::Result<()> {
     let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
     let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
     let handle = host.engine().spawn_run(graph, StaticScheduler);
-    let at_gate = spawn_blocking(|| GATE.highest_after_wait_for(1))
-        .await
-        .context("PS3: the wait at the gate did not end with a value")??;
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        spawn_blocking(|| GATE.highest_after_wait_for(1)),
+    )
+    .await
+    .context("PS3: the wait at the gate has no end")?
+    .context("PS3: the wait at the gate did not end with a value")??;
     let mut failures = Failures::default();
     failures.record("PS3 jobs at the gate together", &at_gate);
     let before = tokio::time::Instant::now();
-    let report = host.shutdown_within(bound).await;
+    let report = timeout(bound + LIMIT, host.shutdown_within(bound)).await;
     let elapsed = before.elapsed();
+    let Ok(report) = report else {
+        GATE.open();
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS3: shutdown_within(bound) has no end within {:?}",
+            bound + LIMIT
+        )));
+    };
     failures.same(
         "PS3 virtual time across shutdown_within(bound)",
         &elapsed,
@@ -167,14 +189,26 @@ async fn paused_bound() -> anyhow::Result<()> {
         &false,
     );
     GATE.open();
-    let ended = spawn_blocking(|| END.wait_within(LIMIT))
+    let ended = timeout(LIMIT + LIMIT, spawn_blocking(|| END.wait_within(LIMIT)))
         .await
-        .context("PS3: the wait for the end flag did not end with a value")?;
+        .map_err(anyhow::Error::from)
+        .and_then(|joined| {
+            joined.context("PS3: the wait for the end flag did not end with a value")
+        });
+    let ended = match ended {
+        Ok(ended) => ended,
+        Err(error) => return failures.finish_after(Err(error)),
+    };
     failures.same("PS3 end flag after the gate opened", &ended, &true);
-    let result = handle
+    tokio::time::resume();
+    let joined = timeout(LIMIT, handle)
         .await
-        .context("PS3: the task of the run did not end with a value")?
-        .map(|outcome| outcome.message_count());
+        .context("PS3: the run has no end after the gate opened")
+        .and_then(|joined| joined.context("PS3: the task of the run did not end with a value"));
+    let result = match joined {
+        Ok(result) => result.map(|outcome| outcome.message_count()),
+        Err(error) => return failures.finish_after(Err(error)),
+    };
     failures.same(
         "PS3 run result after the gate opened",
         &result,
@@ -192,12 +226,23 @@ async fn remaining_counts_a_held_run() -> anyhow::Result<()> {
     let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
     let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
     let handle = host.engine().spawn_run(graph, StaticScheduler);
-    let at_gate = spawn_blocking(|| GATE.highest_after_wait_for(1))
-        .await
-        .context("H4: the wait at the gate did not end with a value")??;
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        spawn_blocking(|| GATE.highest_after_wait_for(1)),
+    )
+    .await
+    .context("H4: the wait at the gate has no end")?
+    .context("H4: the wait at the gate did not end with a value")??;
     let mut failures = Failures::default();
     failures.record("H4 jobs at the gate together", &at_gate);
-    let report = host.shutdown_within(SHORT).await;
+    let report = timeout(SHORT + LIMIT, host.shutdown_within(SHORT)).await;
+    let Ok(report) = report else {
+        GATE.open();
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "H4: shutdown_within(SHORT) has no end within {:?}",
+            SHORT + LIMIT
+        )));
+    };
     failures.same(
         "H4 shutdown_within(SHORT) with one held run and no task of the host",
         &report,
@@ -207,16 +252,26 @@ async fn remaining_counts_a_held_run() -> anyhow::Result<()> {
         },
     );
     GATE.open();
-    let result = handle
+    tokio::time::resume();
+    let joined = timeout(LIMIT, handle)
         .await
-        .context("H4: the task of the run did not end with a value")?
-        .map(|outcome| outcome.message_count());
+        .context("H4: the run has no end after the gate opened")
+        .and_then(|joined| joined.context("H4: the task of the run did not end with a value"));
+    let result = match joined {
+        Ok(result) => result.map(|outcome| outcome.message_count()),
+        Err(error) => return failures.finish_after(Err(error)),
+    };
     failures.same(
         "H4 run result after the gate opened",
         &result,
         &Err(EngineError::Cancelled),
     );
-    let second = host.shutdown_within(LIMIT).await;
+    let Ok(second) = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT)).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "H4: the second shutdown_within(LIMIT) has no end within {:?}",
+            LIMIT + LIMIT
+        )));
+    };
     failures.same(
         "H4 second shutdown_within(LIMIT) after the run ended",
         &second,
@@ -280,8 +335,14 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
     .context("PJ3: the wait at the gate has no end")???;
     let mut failures = Failures::default();
     failures.record("PJ3 jobs at the gate together", &at_gate);
-    let report = host.shutdown_within(SHORT).await;
+    let report = timeout(LIMIT, host.shutdown_within(SHORT)).await;
     ARMED.store(true, Ordering::SeqCst);
+    let Ok(report) = report else {
+        GATE.open();
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PJ3: shutdown_within(SHORT) has no end within {LIMIT:?}"
+        )));
+    };
     failures.record("PJ3 shutdown_within(SHORT)", &report);
     let entries_at_cancel = ENTRIES.load(Ordering::SeqCst);
     let submitted_at_cancel = executor.submitted();
@@ -315,7 +376,12 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
         &result,
         &Err(EngineError::Cancelled),
     );
-    let drained = host.shutdown_within(LIMIT).await;
+    let Ok(drained) = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT)).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PJ3: the second shutdown_within(LIMIT) has no end within {:?}",
+            LIMIT + LIMIT
+        )));
+    };
     failures.record("PJ3 second shutdown_within(LIMIT)", &drained);
     failures.record("PJ3 submitted() at the end", &executor.submitted());
     failures.same(
@@ -392,10 +458,10 @@ async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
         &true,
     );
     if returned {
-        let joined = dropper.join();
+        let joined = timeout(LIMIT, spawn_blocking(move || dropper.join())).await;
         failures.same(
-            "PJ5 the drop thread ended with no panic",
-            &joined.is_ok(),
+            "PJ5 the drop thread ended with no panic within LIMIT",
+            &matches!(joined, Ok(Ok(Ok(())))),
             &true,
         );
     }

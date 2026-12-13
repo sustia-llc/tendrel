@@ -1,0 +1,693 @@
+//! The shutdown of a host while a step of the filter waits at a gate in a rule, with a free slot and with a full posterior stream; a cancel after a step ended with a posterior and after a step ended with an error, each with a slot freed before the task of the filter runs, and after a step ended while the posterior stream is full; a step that starts after the wait for the engine ended, with a count of the calls of the carrier of its rules; and a panic in a rule of a step, seen through the handle of the task of the filter. Each wait is under `tokio::time::timeout`.
+
+#[macro_use]
+mod common;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+
+use anyhow::Context;
+use common::{Failures, Flag, Gate, LIMIT, emission, emission_g0, filter_model};
+use tendrel_core::{Exact, ProbCarrier, Semiring};
+use tendrel_engine::{EngineError, Executor};
+use tendrel_host::{Filter, FilterEnd, Host, ShutdownReport, StepError};
+use tendrel_rules::RulesError;
+use tokio::task::spawn_blocking;
+use tokio::time::timeout;
+
+/// The bound of a wait that a held job makes elapse.
+const SHORT: Duration = Duration::from_millis(50);
+
+/// PS1: one observation, a job of its step held at `gate`, `shutdown_within(SHORT)` under `timeout(LIMIT)`, then the gate opens.
+async fn held_step<P: ProbCarrier + 'static>(
+    config: &str,
+    model: Arc<tendrel_host::FilterModel<P>>,
+    gate: &'static Gate,
+    end: &'static Flag,
+) -> anyhow::Result<()> {
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, 4);
+    timeout(LIMIT, observations.send(0))
+        .await
+        .context("PS1: the send of the observation has no end")??;
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        spawn_blocking(move || gate.highest_after_wait_for(1)),
+    )
+    .await
+    .context("PS1: the wait at the gate has no end")???;
+    let mut failures = Failures::default();
+    failures.record(&format!("PS1 {config} jobs at the gate together"), &at_gate);
+    let report = timeout(LIMIT, host.shutdown_within(SHORT)).await;
+    let running = host.engine().running();
+    gate.open();
+    let Ok(report) = report else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS1 {config}: shutdown_within(SHORT) has no end within {LIMIT:?}"
+        )));
+    };
+    failures.same(
+        &format!("PS1 {config} shutdown_within(SHORT) with a held step"),
+        &report,
+        &ShutdownReport {
+            drained: false,
+            remaining: 2,
+        },
+    );
+    failures.record(
+        &format!("PS1 {config} engine running() at the end of the bounded wait"),
+        &running,
+    );
+    failures.same(
+        &format!("PS1 {config} end flag of the held job within LIMIT after the gate opened"),
+        &end.wait_within(LIMIT),
+        &true,
+    );
+    let next = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS1: the posterior receiver has no item and no end")?;
+    failures.same(
+        &format!("PS1 {config} posterior receiver after the gate opened"),
+        &next.map(|item| item.map(|posterior| posterior.index)),
+        &None,
+    );
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("PS1: the task of the filter has no end")?;
+    failures.same(
+        &format!("PS1 {config} end of the task of the filter"),
+        &joined.ok(),
+        &Some(FilterEnd::Cancelled { steps: 0 }),
+    );
+    let second = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .context("PS1: the second shutdown_within has no end")?;
+    failures.same(
+        &format!("PS1 {config} second shutdown_within(LIMIT)"),
+        &second,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.finish()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn held_step_ct() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static END: Flag = Flag::new();
+    prob_carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+        END.set();
+    });
+    let model = filter_model(|x| GateOnMul(x.clone()), 2, &emission())?;
+    held_step("ct", model, &GATE, &END).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn held_step_mt2() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static END: Flag = Flag::new();
+    prob_carrier_with_mul_hook!(GateOnMul, {
+        GATE.pass();
+        END.set();
+    });
+    let model = filter_model(|x| GateOnMul(x.clone()), 2, &emission())?;
+    held_step("mt2", model, &GATE, &END).await
+}
+
+/// PS2: capacity 1. The posterior 0 fills the posterior stream and is not read; a job of the step at index 1 is held at a gate, `shutdown_within(SHORT)` runs under `timeout(LIMIT)`, then the gate opens. The task of the filter is joined before the posterior stream is read.
+#[tokio::test(flavor = "current_thread")]
+async fn held_step_with_a_full_output() -> anyhow::Result<()> {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static GATE: Gate = Gate::new();
+    prob_carrier_with_mul_hook!(GateOnMulWhenArmed, {
+        if ARMED.load(Ordering::SeqCst) {
+            GATE.pass();
+        }
+    });
+    let model = filter_model(|x| GateOnMulWhenArmed(x.clone()), 2, &emission())?;
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, 1);
+    timeout(LIMIT, observations.send(0))
+        .await
+        .context("PS2: the send of the observation 0 has no end")??;
+    timeout(LIMIT, async {
+        while posteriors.is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS2: the posterior stream holds no item")?;
+    ARMED.store(true, Ordering::SeqCst);
+    timeout(LIMIT, observations.send(1))
+        .await
+        .context("PS2: the send of the observation 1 has no end")??;
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        spawn_blocking(|| GATE.highest_after_wait_for(1)),
+    )
+    .await
+    .context("PS2: the wait at the gate has no end")???;
+    let mut failures = Failures::default();
+    failures.record("PS2 jobs at the gate together", &at_gate);
+    let report = timeout(LIMIT, host.shutdown_within(SHORT)).await;
+    GATE.open();
+    let Ok(report) = report else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS2: shutdown_within(SHORT) has no end within {LIMIT:?}"
+        )));
+    };
+    failures.record("PS2 shutdown_within(SHORT) with a held step", &report);
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("PS2: the task of the filter has no end")?;
+    failures.same(
+        "PS2 end of the task of the filter",
+        &joined.ok(),
+        &Some(FilterEnd::Cancelled { steps: 1 }),
+    );
+    let first = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS2: the posterior receiver has no first item and no end")?;
+    failures.same(
+        "PS2 first item of the posterior receiver after the end of the task",
+        &first.map(|item| item.map(|posterior| posterior.index)),
+        &Some(Ok(0)),
+    );
+    let next = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS2: the posterior receiver has no second item and no end")?;
+    failures.same(
+        "PS2 second item of the posterior receiver after the end of the task",
+        &next.map(|item| item.map(|posterior| posterior.index)),
+        &None,
+    );
+    let second = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .context("PS2: the second shutdown_within has no end")?;
+    failures.same(
+        "PS2 second shutdown_within(LIMIT)",
+        &second,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.finish()
+}
+
+/// PS3: capacity 1 on the current-thread runtime. The posterior 0 fills the posterior stream and is not read. The run of the step at index 1 ends before the cancel: a rule of it set a flag, and then `Engine::running` is 0. With no await between them, the root token is cancelled and `try_recv` takes the posterior 0, so the slot is free when the task of the filter runs next.
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_after_a_step_ended_with_a_freed_slot() -> anyhow::Result<()> {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static STEP_ONE: Flag = Flag::new();
+    prob_carrier_with_mul_hook!(FlagOnMulWhenArmed, {
+        if ARMED.load(Ordering::SeqCst) {
+            STEP_ONE.set();
+        }
+    });
+    let model = filter_model(|x| FlagOnMulWhenArmed(x.clone()), 2, &emission())?;
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, 1);
+    timeout(LIMIT, observations.send(0))
+        .await
+        .context("PS3: the send of the observation 0 has no end")??;
+    timeout(LIMIT, async {
+        while posteriors.is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS3: the posterior stream holds no item")?;
+    ARMED.store(true, Ordering::SeqCst);
+    timeout(LIMIT, observations.send(1))
+        .await
+        .context("PS3: the send of the observation 1 has no end")??;
+    timeout(LIMIT, async {
+        while !(STEP_ONE.is_set() && host.engine().running() == 0) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS3: the run of the step at index 1 has no end")?;
+    host.cancellation_token().cancel();
+    let taken = posteriors.try_recv();
+    let mut failures = Failures::default();
+    failures.same(
+        "PS3 try_recv right after the cancel",
+        &taken.map(|item| item.map(|posterior| posterior.index)),
+        &Ok(Ok(0)),
+    );
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("PS3: the task of the filter has no end")?;
+    failures.same(
+        "PS3 end of the task of the filter",
+        &joined.ok(),
+        &Some(FilterEnd::Cancelled { steps: 2 }),
+    );
+    let first = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS3: the posterior receiver has no item and no end")?;
+    failures.same(
+        "PS3 item of the posterior receiver after the end of the task",
+        &first.map(|item| item.map(|posterior| posterior.index)),
+        &Some(Ok(1)),
+    );
+    let next = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS3: the posterior receiver has no end")?;
+    failures.same(
+        "PS3 next item of the posterior receiver after the end of the task",
+        &next.map(|item| item.map(|posterior| posterior.index)),
+        &None,
+    );
+    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .context("PS3: shutdown_within has no end")?;
+    failures.same(
+        "PS3 shutdown_within(LIMIT)",
+        &report,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.finish()
+}
+
+/// PS5: the PS3 pattern with no `try_recv`. The posterior 0 fills the posterior stream and is not read. The run of the step at index 1 ends before the cancel: a rule of it set a flag, and then `Engine::running` is 0. Then the root token is cancelled while the posterior stream is full.
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_after_a_step_ended_with_a_full_output() -> anyhow::Result<()> {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static STEP_ONE: Flag = Flag::new();
+    prob_carrier_with_mul_hook!(FlagOnMulWhenArmed, {
+        if ARMED.load(Ordering::SeqCst) {
+            STEP_ONE.set();
+        }
+    });
+    let model = filter_model(|x| FlagOnMulWhenArmed(x.clone()), 2, &emission())?;
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, 1);
+    timeout(LIMIT, observations.send(0))
+        .await
+        .context("PS5: the send of the observation 0 has no end")??;
+    timeout(LIMIT, async {
+        while posteriors.is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS5: the posterior stream holds no item")?;
+    ARMED.store(true, Ordering::SeqCst);
+    timeout(LIMIT, observations.send(1))
+        .await
+        .context("PS5: the send of the observation 1 has no end")??;
+    timeout(LIMIT, async {
+        while !(STEP_ONE.is_set() && host.engine().running() == 0) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS5: the run of the step at index 1 has no end")?;
+    host.cancellation_token().cancel();
+    let mut failures = Failures::default();
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("PS5: the task of the filter has no end")?;
+    let observed = match joined {
+        Ok(end) => format!("Ok({end:?})"),
+        Err(error) if error.is_panic() => {
+            format!("panic: {}", payload_text(&*error.into_panic()))
+        }
+        Err(error) => format!("Err({error})"),
+    };
+    failures.same(
+        "PS5 end of the task of the filter",
+        &observed,
+        &format!("Ok({:?})", FilterEnd::Cancelled { steps: 1 }),
+    );
+    let first = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS5: the posterior receiver has no item and no end")?;
+    failures.same(
+        "PS5 item of the posterior receiver after the end of the task",
+        &first.map(|item| item.map(|posterior| posterior.index)),
+        &Some(Ok(0)),
+    );
+    let next = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS5: the posterior receiver has no end")?;
+    failures.same(
+        "PS5 next item of the posterior receiver after the end of the task",
+        &next.map(|item| item.map(|posterior| posterior.index)),
+        &None,
+    );
+    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .context("PS5: shutdown_within has no end")?;
+    failures.same(
+        "PS5 shutdown_within(LIMIT)",
+        &report,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.finish()
+}
+
+/// PS4: the PS3 pattern with the emission g0, where the observation 2 has mass 0. The posterior 0 fills the posterior stream and is not read. The run of the step at index 1, on the observation 2, ends with an error before the cancel: an operation of the carrier in a rule of it set a flag, and then `Engine::running` is 0. With no await between them, the root token is cancelled and `try_recv` takes the posterior 0.
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_after_a_step_failed_with_a_freed_slot() -> anyhow::Result<()> {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static STEP_ONE: Flag = Flag::new();
+
+    /// Sets `STEP_ONE` when `ARMED` is set.
+    fn mark() {
+        if ARMED.load(Ordering::SeqCst) {
+            STEP_ONE.set();
+        }
+    }
+
+    /// A carrier over `Exact` whose each operation runs `mark` first.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Marked(Exact);
+
+    impl Semiring for Marked {
+        fn zero() -> Self {
+            mark();
+            Self(<Exact as Semiring>::zero())
+        }
+
+        fn one() -> Self {
+            mark();
+            Self(<Exact as Semiring>::one())
+        }
+
+        fn add(&self, other: &Self) -> Self {
+            mark();
+            Self(<Exact as Semiring>::add(&self.0, &other.0))
+        }
+
+        fn mul(&self, other: &Self) -> Self {
+            mark();
+            Self(<Exact as Semiring>::mul(&self.0, &other.0))
+        }
+    }
+
+    impl ProbCarrier for Marked {
+        fn div_checked(&self, other: &Self) -> Option<Self> {
+            mark();
+            <Exact as ProbCarrier>::div_checked(&self.0, &other.0).map(Self)
+        }
+    }
+
+    let model = filter_model(|x| Marked(x.clone()), 3, &emission_g0())?;
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, 1);
+    timeout(LIMIT, observations.send(0))
+        .await
+        .context("PS4: the send of the observation 0 has no end")??;
+    timeout(LIMIT, async {
+        while posteriors.is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS4: the posterior stream holds no item")?;
+    ARMED.store(true, Ordering::SeqCst);
+    timeout(LIMIT, observations.send(2))
+        .await
+        .context("PS4: the send of the observation 2 has no end")??;
+    timeout(LIMIT, async {
+        while !(STEP_ONE.is_set() && host.engine().running() == 0) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS4: the run of the step at index 1 has no end")?;
+    host.cancellation_token().cancel();
+    let taken = posteriors.try_recv();
+    let mut failures = Failures::default();
+    failures.same(
+        "PS4 try_recv right after the cancel",
+        &taken.map(|item| item.map(|posterior| posterior.index)),
+        &Ok(Ok(0)),
+    );
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("PS4: the task of the filter has no end")?;
+    failures.same(
+        "PS4 end of the task of the filter",
+        &joined.ok(),
+        &Some(FilterEnd::Cancelled { steps: 1 }),
+    );
+    let first = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS4: the posterior receiver has no item and no end")?;
+    failures.record(
+        "PS4 item of the posterior receiver after the end of the task",
+        &first
+            .as_ref()
+            .map(|item| item.as_ref().map(|posterior| posterior.index)),
+    );
+    failures.same(
+        "PS4 item is Some(Err(Run { index: 1, Rule { ZeroSum } }))",
+        &matches!(
+            first,
+            Some(Err(StepError::Run {
+                index: 1,
+                source: EngineError::Rule {
+                    source: RulesError::ZeroSum,
+                    ..
+                },
+            }))
+        ),
+        &true,
+    );
+    let next = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS4: the posterior receiver has no end")?;
+    failures.same(
+        "PS4 next item of the posterior receiver after the end of the task",
+        &next.map(|item| item.map(|posterior| posterior.index)),
+        &None,
+    );
+    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .context("PS4: shutdown_within has no end")?;
+    failures.same(
+        "PS4 shutdown_within(LIMIT)",
+        &report,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.finish()
+}
+
+/// Issue #59 item 4: `Engine::shutdown` of the engine of the host ends first, with the root token not cancelled. Then one observation: the step starts after the wait for the engine ended. A carrier counts each call of its `zero`, `one`, `add`, `mul` and `div_checked`, so a rule of the step that runs moves the count.
+#[tokio::test(flavor = "current_thread")]
+async fn step_after_engine_wait() -> anyhow::Result<()> {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    /// Counts one call of the carrier.
+    fn call() {
+        CALLS.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// A carrier over `Exact` whose each operation counts one call.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Counted(Exact);
+
+    impl Semiring for Counted {
+        fn zero() -> Self {
+            call();
+            Self(<Exact as Semiring>::zero())
+        }
+
+        fn one() -> Self {
+            call();
+            Self(<Exact as Semiring>::one())
+        }
+
+        fn add(&self, other: &Self) -> Self {
+            call();
+            Self(<Exact as Semiring>::add(&self.0, &other.0))
+        }
+
+        fn mul(&self, other: &Self) -> Self {
+            call();
+            Self(<Exact as Semiring>::mul(&self.0, &other.0))
+        }
+    }
+
+    impl ProbCarrier for Counted {
+        fn div_checked(&self, other: &Self) -> Option<Self> {
+            call();
+            <Exact as ProbCarrier>::div_checked(&self.0, &other.0).map(Self)
+        }
+    }
+
+    let executor = Arc::new(Executor::with_num_threads(1)?);
+    let host = Host::new(Arc::clone(&executor));
+    let model = filter_model(|x| Counted(x.clone()), 2, &emission())?;
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, 4);
+    timeout(LIMIT, host.engine().shutdown())
+        .await
+        .context("item 4: Engine::shutdown has no end")?;
+    let mut failures = Failures::default();
+    failures.same(
+        "item 4 engine running() after Engine::shutdown",
+        &host.engine().running(),
+        &0,
+    );
+    failures.same(
+        "item 4 root token cancelled after Engine::shutdown",
+        &host.cancellation_token().is_cancelled(),
+        &false,
+    );
+    let calls_before = CALLS.load(Ordering::SeqCst);
+    failures.record("item 4 carrier calls before the observation", &calls_before);
+    timeout(LIMIT, observations.send(0))
+        .await
+        .context("item 4: the send of the observation has no end")??;
+    let item = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("item 4: the posterior receiver has no item and no end")?;
+    failures.same(
+        "item 4 item of a step that started after the engine wait ended",
+        &item,
+        &Some(Err(StepError::Run {
+            index: 0,
+            source: EngineError::Cancelled,
+        })),
+    );
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("item 4: the task of the filter has no end")?;
+    failures.same(
+        "item 4 end of the task of the filter",
+        &joined.ok(),
+        &Some(FilterEnd::StepFailed { steps: 0 }),
+    );
+    failures.same(
+        "item 4 engine running() after the task ended",
+        &host.engine().running(),
+        &0,
+    );
+    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .context("item 4: shutdown_within has no end")?;
+    failures.same(
+        "item 4 shutdown_within(LIMIT)",
+        &report,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.record("item 4 submitted() of the executor", &executor.submitted());
+    failures.same(
+        "item 4 carrier calls of the rules of the step",
+        &(CALLS.load(Ordering::SeqCst) - calls_before),
+        &0,
+    );
+    failures.finish()
+}
+
+/// The text of the payload of a panic: a `&str` or a `String`, and a fixed note in other cases.
+fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_owned()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "a payload that is not a text".to_owned()
+    }
+}
+
+/// PH1: a rule of the first step panics. The handle of the task of the filter holds the panic, and the posterior receiver gets its end.
+#[tokio::test(flavor = "current_thread")]
+async fn panic_in_a_step() -> anyhow::Result<()> {
+    prob_carrier_with_mul_hook!(PanicOnMul, {
+        if std::hint::black_box(true) {
+            panic!("PH1 panic in a rule");
+        }
+    });
+    let model = filter_model(|x| PanicOnMul(x.clone()), 2, &emission())?;
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, 4);
+    timeout(LIMIT, observations.send(0))
+        .await
+        .context("PH1: the send of the observation has no end")??;
+    let mut failures = Failures::default();
+    let next = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PH1: the posterior receiver has no item and no end")?;
+    failures.same(
+        "PH1 posterior receiver after the panic",
+        &next.map(|item| item.map(|posterior| posterior.index)),
+        &None,
+    );
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("PH1: the task of the filter has no end")?;
+    let observed = match joined {
+        Ok(end) => format!("Ok({end:?})"),
+        Err(error) if error.is_panic() => {
+            format!("panic: {}", payload_text(&*error.into_panic()))
+        }
+        Err(error) => format!("Err({error})"),
+    };
+    failures.same(
+        "PH1 handle of the task of the filter",
+        &observed,
+        &"panic: PH1 panic in a rule".to_owned(),
+    );
+    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .context("PH1: shutdown_within has no end")?;
+    failures.same(
+        "PH1 shutdown_within(LIMIT) after the panic",
+        &report,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.finish()
+}

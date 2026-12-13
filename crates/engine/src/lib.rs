@@ -448,6 +448,11 @@ impl Engine {
         &self.token
     }
 
+    /// The executor of the engine.
+    pub fn executor(&self) -> &Arc<Executor> {
+        &self.executor
+    }
+
     /// Spawns `run` of `graph` with `scheduler` as a task of the tracker, on the tokio runtime of the calling thread, with the executor of the engine and a clone of its token. The handle that it returns holds the result of the run, and the panic of the run when a rule panicked. It panics when the calling thread has no tokio runtime.
     #[must_use = "the handle holds the result and the panic of the run"]
     pub fn spawn_run<R, S>(

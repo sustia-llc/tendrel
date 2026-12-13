@@ -1,16 +1,54 @@
-//! A host on a multi-thread runtime of `<workers>` workers and a pool of `<pool>` threads. It prints the `Threads:` line of `/proc/self/status` after the build of the runtime, after the build of the executor, after a round trip of 1000 items through the echo task, and, with the argument `signal`, after the first poll of `tokio::signal::ctrl_c()`. Then it prints the report of `shutdown_within(BOUND)`. It exits with an error when `<workers>` or `<pool>` is 0, when the count of the `Threads:` line after the build of the executor is not `1 + <workers> + <pool>`, when the round trip does not return the 1000 items in order, with the argument `signal` when the first poll of `ctrl_c()` returns an error or the count of the `Threads:` line after it differs from the count before it, and when the report is not `drained: true, remaining: 0`.
+//! A host on a multi-thread runtime of `<workers>` workers and a pool of `<pool>` threads. It prints the `Threads:` line of `/proc/self/status` after the build of the runtime, after the build of the executor, after a stream of `<observations>` observations through `spawn_filter` on `f64`, and, with the argument `signal`, after the first poll of `tokio::signal::ctrl_c()`. The model has 3 hidden values and 2 observations, and observation `t` is 1 when `(7 t + 3) mod 5 < 2` and 0 in other cases. It prints the last posterior and the report of `shutdown_within(BOUND)`. It exits with an error when `<workers>`, `<pool>` or `<observations>` is 0, when the count of the `Threads:` line after the build of the executor is not `1 + <workers> + <pool>`, when the stream does not give one `Ok` posterior for each observation with its index in order, when the task of the filter does not end with `InputClosed` after `<observations>` steps, with the argument `signal` when the first poll of `ctrl_c()` returns an error or the count of the `Threads:` line after it differs from the count before it, and when the report is not `drained: true, remaining: 0`.
 //!
-//! Usage: `host <workers> <pool> [signal]`.
+//! Usage: `host <workers> <pool> <observations> [signal]`.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
 use tendrel_engine::Executor;
-use tendrel_host::{Host, ShutdownReport};
+use tendrel_host::{Filter, FilterEnd, FilterModel, Host, ShutdownReport};
 
 /// The bound of the wait of the shutdown.
 const BOUND: Duration = Duration::from_secs(5);
+
+/// The usage line.
+const USAGE: &str = "usage: host <workers> <pool> <observations> [signal]";
+
+/// The model of the stream: the prior `(1/2, 1/3, 1/6)`, the transition with the rows `(1/2, 1/4, 1/4)`, `(1/3, 1/3, 1/3)` and `(0, 1/2, 1/2)`, and the emission with the rows `(3/4, 1/4)`, `(1/2, 1/2)` and `(1/5, 4/5)`.
+fn model() -> anyhow::Result<FilterModel<f64>> {
+    Ok(FilterModel::new(
+        3,
+        2,
+        vec![1.0 / 2.0, 1.0 / 3.0, 1.0 / 6.0],
+        vec![
+            1.0 / 2.0,
+            1.0 / 4.0,
+            1.0 / 4.0,
+            1.0 / 3.0,
+            1.0 / 3.0,
+            1.0 / 3.0,
+            0.0,
+            1.0 / 2.0,
+            1.0 / 2.0,
+        ],
+        vec![
+            3.0 / 4.0,
+            1.0 / 4.0,
+            1.0 / 2.0,
+            1.0 / 2.0,
+            1.0 / 5.0,
+            4.0 / 5.0,
+        ],
+    )?)
+}
+
+/// The count of an argument.
+fn count(arg: Option<String>, name: &str) -> anyhow::Result<usize> {
+    arg.context(USAGE)?
+        .parse()
+        .with_context(|| format!("<{name}> is not a count"))
+}
 
 /// The `Threads:` line of `/proc/self/status`.
 fn threads() -> anyhow::Result<String> {
@@ -34,26 +72,20 @@ fn thread_count(line: &str) -> anyhow::Result<usize> {
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let workers: usize = args
-        .next()
-        .context("usage: host <workers> <pool> [signal]")?
-        .parse()
-        .context("<workers> is not a count")?;
-    let pool: usize = args
-        .next()
-        .context("usage: host <workers> <pool> [signal]")?
-        .parse()
-        .context("<pool> is not a count")?;
+    let workers = count(args.next(), "workers")?;
+    let pool = count(args.next(), "pool")?;
+    let observations = count(args.next(), "observations")?;
     let signal = match args.next().as_deref() {
         None => false,
         Some("signal") => true,
-        Some(other) => anyhow::bail!("the third argument is `signal`, not `{other}`"),
+        Some(other) => anyhow::bail!("the fourth argument is `signal`, not `{other}`"),
     };
-    println!("args: workers={workers} pool={pool} signal={signal}");
+    println!("args: workers={workers} pool={pool} observations={observations} signal={signal}");
     anyhow::ensure!(
-        workers > 0 && pool > 0,
-        "usage: host <workers> <pool> [signal], where <workers> and <pool> are counts above 0: observed workers={workers} pool={pool}"
+        workers > 0 && pool > 0 && observations > 0,
+        "{USAGE}, where <workers>, <pool> and <observations> are counts above 0: observed workers={workers} pool={pool} observations={observations}"
     );
+    let model = Arc::new(model()?);
     println!("start: {}", threads()?);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
@@ -73,35 +105,49 @@ fn main() -> anyhow::Result<()> {
     );
     runtime.block_on(async {
         let host = Host::new(executor);
-        let (input, mut output) = host.spawn_echo::<u64>(16);
+        let Filter {
+            observations: input,
+            mut posteriors,
+            task,
+        } = host.spawn_filter(model, 16);
         let sender = async move {
-            for item in 0..1000_u64 {
+            for t in 0..observations {
                 input
-                    .send(item)
+                    .send(usize::from((7 * t + 3) % 5 < 2))
                     .await
-                    .context("the input of the echo is closed")?;
+                    .context("the observation stream is closed")?;
             }
             drop(input);
             anyhow::Ok(())
         };
         let receiver = async {
             let mut received = Vec::new();
-            while let Some(item) = output.recv().await {
+            while let Some(item) = posteriors.recv().await {
                 received.push(item);
             }
             received
         };
         let (sent, received) = tokio::join!(sender, receiver);
         sent?;
-        let in_order = received.iter().copied().eq(0..1000_u64);
+        let end = task.await.context("the task of the filter")?;
+        let first_wrong = received
+            .iter()
+            .enumerate()
+            .position(|(t, item)| !matches!(item, Ok(posterior) if posterior.index == t));
         println!(
-            "round trip: {} items, equal and in order: {in_order}",
+            "stream: {} items, first position whose item is not Ok with its index: {first_wrong:?}, end: {end:?}",
             received.len()
         );
-        println!("after round trip: {}", threads()?);
+        if let Some(Ok(last)) = received.last() {
+            println!("last posterior: index {} belief {:?}", last.index, last.belief);
+        }
+        println!("after stream: {}", threads()?);
+        let expected_end = FilterEnd::InputClosed {
+            steps: observations,
+        };
         anyhow::ensure!(
-            received.len() == 1000 && in_order,
-            "round trip: observed {} items, equal and in order: {in_order}; expected 1000 items, equal and in order: true",
+            received.len() == observations && first_wrong.is_none() && end == expected_end,
+            "stream: observed {} items, first position whose item is not Ok with its index {first_wrong:?}, end {end:?}; expected {observations} items, None, {expected_end:?}",
             received.len()
         );
         if signal {

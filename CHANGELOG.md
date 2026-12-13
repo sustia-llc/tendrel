@@ -4,6 +4,45 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-13
+
+### Added
+
+- `Host::spawn_filter`, the streaming run: the Bayes filter of a
+  `FilterModel`. An observation stream and a posterior stream, each a
+  bounded `mpsc` channel. Before the cancel, a sender and the task wait
+  for a free slot. After the cancel of the root token, the queued
+  observations and the items `Err(Run)` with the source `Cancelled` and
+  `Err(RunAborted)` are dropped. Any other item of a step that ended is
+  sent only to a free slot. Each
+  step is one
+  `run_normalized` of a graph of two variables, through
+  `Engine::spawn_run_normalized`.
+- `FilterModel`, `ModelError`, `Filter`, `Posterior`, `StepError` and
+  `FilterEnd`. An item is `Ok` with the posterior or `Err` with the error,
+  each with its index. The task ends after the first `Err`.
+- `Engine::executor`, the executor of the engine.
+- `crates/host/tests/filter.rs` and `filter_shutdown.rs`: each posterior
+  against `peluang::filter::step`, on `Exact` and on `f64`, the unrolled
+  chain, an observation of mass 0, a held step, a cancel after a step
+  ended with a free slot and with a full posterior stream, a step after
+  the engine wait, and a panic in a step. No row of `THEOREM_MAP.md` is
+  on them.
+
+### Changed
+
+- The pin of peluang moves to `v0.5.10`.
+- `Host` holds its engine as `Arc<Engine>`.
+- The docstring of `shutdown_within`: `remaining` counts tasks and runs,
+  not pool jobs.
+- Each wait of a host test is under `timeout`.
+- The example `host` streams `<observations>` observations through
+  `spawn_filter`. CI runs it with `-- 2 4 1000 signal`.
+
+### Removed
+
+- `Host::spawn_echo`.
+
 ## [0.6.0] - 2026-12-12
 
 ### Added

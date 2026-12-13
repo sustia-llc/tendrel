@@ -8,7 +8,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/host` (`tendrel-host`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.6.0` the Lean library holds 83 theorems, and
+above it. At `v0.6.1` the Lean library holds 83 theorems, and
 `THEOREM_MAP.md` has 30 rows.
 
 ## Build & Test
@@ -34,8 +34,8 @@ Run each command in its own shell call, with its output in a log file.
   exit 0),
   `cargo run --locked -p tendrel-bench --example scaling -- smoke` (must
   exit 0) and
-  `cargo run --locked -p tendrel-host --example host -- 2 4 signal` (must exit
-  0).
+  `cargo run --locked -p tendrel-host --example host -- 2 4 1000 signal`
+  (must exit 0).
 - Wasm gate:
   `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`
   and `cargo check --locked --lib -p tendrel-core --target wasm32-wasip1`.
@@ -101,9 +101,9 @@ Run each command in its own shell call, with its output in a log file.
   `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`. The header of
   `THEOREM_MAP.lock` holds the same pins (gate 6).
 - Pin of peluang: `lean/lakefile.lean` requires `Peluang` from
-  `sustia-llc/peluang` at the tag `v0.5.9`, subfolder `lean`. The root
+  `sustia-llc/peluang` at the tag `v0.5.10`, subfolder `lean`. The root
   `Cargo.toml` takes `peluang` at the same tag. The commit is
-  `e3cac18f26a93558d52e994268347cc2fe7f4999`. Two commands print it, and
+  `47a0196d455e852b5db2ad57c27a31c714c4159a`. Two commands print it, and
   the two outputs must hold the same commit:
   `jq -r '.packages[] | select(.name == "Peluang") | .rev' lean/lake-manifest.json`
   and `rg -o 'sustia-llc/peluang\?tag=.*' Cargo.lock`.
