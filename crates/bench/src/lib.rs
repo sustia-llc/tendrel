@@ -273,8 +273,8 @@ pub enum BenchError {
     /// The build of the tokio runtime returned the error `0`.
     #[error("the tokio runtime of the cell was not built")]
     Runtime(#[source] std::io::Error),
-    /// The handle of a spawned run resolved to the error `0`.
-    #[error("the task of a spawned run did not return its result")]
+    /// The handle of a spawned task, of a run or of the start of a session, resolved to the error `0`.
+    #[error("a spawned task did not return its result")]
     Join(#[source] JoinError),
     /// A run returned the error `0`.
     #[error("a run of the cell returned an error")]
