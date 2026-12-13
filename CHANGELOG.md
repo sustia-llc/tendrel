@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-13
+
 ### Added
 
 - `crates/bench/julia/`: a Julia project on RxInfer `6.2.0` with its
