@@ -8,7 +8,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/host` (`tendrel-host`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.6.1` the Lean library holds 83 theorems, and
+above it. At `v0.6.2` the Lean library holds 83 theorems, and
 `THEOREM_MAP.md` has 30 rows.
 
 ## Build & Test
@@ -103,7 +103,8 @@ Run each command in its own shell call, with its output in a log file.
 - Pin of peluang: `lean/lakefile.lean` requires `Peluang` from
   `sustia-llc/peluang` at the tag `v0.5.10`, subfolder `lean`. The root
   `Cargo.toml` takes `peluang` at the same tag. The commit is
-  `47a0196d455e852b5db2ad57c27a31c714c4159a`. Two commands print it, and
+  `47a0196d455e852b5db2ad57c27a31c714c4159a`. The `inputRev` of `Peluang`
+  in `lean/lake-manifest.json` is the tag. Two commands print the commit, and
   the two outputs must hold the same commit:
   `jq -r '.packages[] | select(.name == "Peluang") | .rev' lean/lake-manifest.json`
   and `rg -o 'sustia-llc/peluang\?tag=.*' Cargo.lock`.
@@ -172,8 +173,8 @@ Run each command in its own shell call, with its output in a log file.
   the commit of a bump also runs
   `python3 -I scripts/check_fingerprints.py --refresh`.
 - The pin of peluang is one commit of peluang. Four places hold it for
-  Lake and Cargo: the tag in `lean/lakefile.lean`, the rev in
-  `lean/lake-manifest.json`, the tag in the root `Cargo.toml` and the block
+  Lake and Cargo: the tag in `lean/lakefile.lean`, the rev and the
+  `inputRev` in `lean/lake-manifest.json`, the tag in the root `Cargo.toml` and the block
   in `Cargo.lock`. Three places name it in text: the two sentences of
   `README.md` with the tag, and the pin line of this file. The header line
   `# Peluang` of `THEOREM_MAP.lock` holds the tag and the commit. A move of

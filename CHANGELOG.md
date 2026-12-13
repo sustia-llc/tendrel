@@ -4,6 +4,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-13
+
+### Added
+
+- `ReactiveScheduler`, the second scheduler behind `Scheduler`. For a list
+  of changed factors, it schedules the messages that the change affects,
+  by the level rule of the affected inputs.
+- `Session` and `SessionError`: a graph with the outcome of its last run.
+  `set_table` records a new table, and `update` runs the reactive
+  schedule from the stored messages. It keeps the new outcome on `Ok`
+  only.
+- `FactorGraph::with_table`, `GraphError::UnknownFactor` and
+  `ScheduleError::UnknownFactor`.
+- `crates/engine/tests/reactive.rs` and `session.rs`: a reactive run and
+  an update against the static run, `==` on `Exact` and bit for bit on
+  `f64`. Pins of the levels, the message count and the job count of an
+  update. No row of `THEOREM_MAP.md` is on them.
+- The grid `update` of the example `scaling`, with the kinds
+  `RunChanged`, `RunNormalizedChanged`, `Update` and `UpdateNormalized`.
+  The grid `smoke` has one cell of each of the four kinds.
+- `crates/bench/results/2026-12-13.md`: the runs of the grids `size`,
+  `cores` and `update`.
+- `Measurement.warmups` and `GridStep`. `GridStep::LineFlush` names the
+  row of a flush that failed after the line of that row.
+- `BenchError::SessionStart`: an error of the start of a session before a
+  call of an update cell, of the check of its beliefs, or of the handle of
+  its task under `Drive::Spawned`.
+- Tests of `tendrel-bench`: the order of the checks of `measure`, a
+  panic of a rule, the order of the failures of `check_beliefs`, the
+  median, the text of a value, and the order of a write and a flush.
+- `crates/host/tests/filter_errors.rs`: `NoSuchObservation`,
+  `OutputClosed` and the `ModelError` of `FilterModel::new`.
+
+### Changed
+
+- `BenchError::Row` holds the columns of the row, and `BenchError::Write`
+  names the step of the grid that failed.
+- The docs of `Outcome`: the store of an outcome of `Session::update` also
+  holds each message that the update did not compute.
+- `Host::spawn_filter` is `#[must_use]`.
+- The example `host` prints the step error, the end and the panic of the
+  filter task. It computes each observation from `t % 5`.
+- In three shutdown tests of the host, a timeout of a later wait is
+  reported beside an earlier mismatch.
+
 ## [0.6.1] - 2026-12-13
 
 ### Added

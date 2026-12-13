@@ -1,12 +1,13 @@
-//! The three uniform models and `measure` against values written by hand: the counts of `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` with the widths of the levels of the tree, each message entry and each belief entry of `run` and of `run_normalized` on `f64` and on `Exact`, the results of `run_normalized` on `uniform_star(n, 2)` for `n` of 1075, 1076 and 1077, the measurement of one cell, and the error of `measure` for a cell with pool 0, with `c` of 3, with a worker count that its flavor rejects, and with 0 samples, and `write_grid` on the rows [a valid cell, a cell with pool 0, a valid cell], which returns the error of the second row after the header line and the line of the first row, and on no rows, which writes the header line only. An `f64` value is compared by its bits.
+//! The three uniform models and `measure` against values written by hand: the counts of `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` with the widths of the levels of the tree, each message entry and each belief entry of `run` and of `run_normalized` on `f64` and on `Exact`, the results of `run_normalized` on `uniform_star(n, 2)` for `n` of 1075, 1076 and 1077, the measurement of one cell, the counts of a measurement of `run_changed`, `run_normalized_changed`, `update` and `update_normalized` on the three models on `f64` with `spawned` and on `Exact` with `direct`, whose beliefs `measure` checks against the hand values, and the error of `measure` for a cell with pool 0, with `c` of 3, with a worker count that its flavor rejects, and with 0 samples, and `write_grid` on the rows [a valid cell, a cell with pool 0, a valid cell], which returns the error of the second row after the header line and the line of the first row, and on no rows, which writes the header line only. Further: the error of `measure` for each pair of the four checks, for `c` of 0, for `CurrentThread` with 0 workers, for `MultiThread` with 0 workers and 0 samples, and for a size, a depth and a cardinality that build no graph; the count of the warm-up calls; the order of the writes and the flushes of `write_grid`; and the error of `write_grid` for a writer that fails, with its text, and for a failing row, with its columns and its text. An `f64` value is compared by its bits.
 
 use std::fmt::Debug;
+use std::io::{self, Write};
 use std::sync::Arc;
 
 use anyhow::Context;
 use tendrel_bench::{
-    BenchError, COLUMNS, Carrier, Cell, Drive, Family, Flavor, Kind, Row, measure, uniform_chain,
-    uniform_star, uniform_tree, write_grid,
+    BenchError, COLUMNS, Carrier, Cell, Drive, Family, Flavor, GridStep, Kind, Row, measure,
+    uniform_chain, uniform_star, uniform_tree, write_grid,
 };
 use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{EngineError, Executor, Outcome, StaticScheduler, run, run_normalized};
@@ -74,34 +75,36 @@ fn exact_unit(c: usize) -> Exact {
     Exact::new(1.into(), c.into())
 }
 
-/// One call of `run` or of `run_normalized` on `graph` with the static scheduler, from `block_on` of a new current-thread runtime, on a new pool of `POOL` threads: the result of the call, and the growth of `Executor::submitted()` over it.
+/// One call of `run` or of `run_normalized` on `graph` with the static scheduler, for `Kind::Run` or `Kind::RunNormalized`, from `block_on` of a new current-thread runtime, on a new pool of `POOL` threads: the result of the call, and the growth of `Executor::submitted()` over it. It returns an error for each other kind.
 fn one_run<P: ProbCarrier + 'static>(
     kind: Kind,
     graph: &Arc<FactorGraph<P>>,
 ) -> anyhow::Result<(Result<Outcome<P>, EngineError>, usize)> {
+    let normalized = match kind {
+        Kind::Run => false,
+        Kind::RunNormalized => true,
+        other => anyhow::bail!("one_run runs `run` or `run_normalized`, observed the kind {other}"),
+    };
     let executor = Arc::new(Executor::with_num_threads(POOL)?);
     let runtime = Builder::new_current_thread().build()?;
     let before = executor.submitted();
     let result = runtime.block_on(async {
-        match kind {
-            Kind::Run => {
-                run(
-                    Arc::clone(&executor),
-                    Arc::clone(graph),
-                    StaticScheduler,
-                    CancellationToken::new(),
-                )
-                .await
-            }
-            Kind::RunNormalized => {
-                run_normalized(
-                    Arc::clone(&executor),
-                    Arc::clone(graph),
-                    StaticScheduler,
-                    CancellationToken::new(),
-                )
-                .await
-            }
+        if normalized {
+            run_normalized(
+                Arc::clone(&executor),
+                Arc::clone(graph),
+                StaticScheduler,
+                CancellationToken::new(),
+            )
+            .await
+        } else {
+            run(
+                Arc::clone(&executor),
+                Arc::clone(graph),
+                StaticScheduler,
+                CancellationToken::new(),
+            )
+            .await
         }
     });
     Ok((result, executor.submitted() - before))
@@ -475,6 +478,62 @@ fn a_cell_returns_its_samples() -> anyhow::Result<()> {
 }
 
 #[test]
+fn changed_and_update_cells_give_the_hand_values() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let models = [
+        // (family, size, the counts of a static run, the counts of an update)
+        (Family::Chain, 8, (8, 14, 28, 37), (8, 14, 28, 24)),
+        (Family::Tree, 3, (15, 12, 56, 72), (15, 12, 56, 44)),
+        (Family::Star, 9, (9, 4, 32, 42), (9, 4, 32, 27)),
+    ];
+    let lanes = [
+        (Carrier::F64, Drive::Spawned, Flavor::MultiThread, 2),
+        (Carrier::Exact, Drive::Direct, Flavor::CurrentThread, 1),
+    ];
+    for (family, size, static_counts, update_counts) in models {
+        for (carrier, drive, flavor, workers) in lanes {
+            for (kind, expected) in [
+                (Kind::RunChanged, static_counts),
+                (Kind::RunNormalizedChanged, static_counts),
+                (Kind::Update, update_counts),
+                (Kind::UpdateNormalized, update_counts),
+            ] {
+                let cell = Cell {
+                    family,
+                    size,
+                    c: 2,
+                    carrier,
+                    kind,
+                    drive,
+                    flavor,
+                    workers,
+                    pool: 2,
+                };
+                let what = format!(
+                    "{kind} of uniform_{family}({size}, 2) on {carrier}, {drive}, {flavor}, the counts (variables, levels, messages, pool_calls) of a measurement whose beliefs hold the hand values"
+                );
+                match measure(&cell, 1, 2) {
+                    Ok(measured) => failures.same(
+                        &what,
+                        &(
+                            measured.variables,
+                            measured.levels,
+                            measured.messages,
+                            measured.pool_calls,
+                        ),
+                        &expected,
+                    ),
+                    Err(error) => {
+                        failures.same(&what, &format!("Err({error:?})"), &format!("{expected:?}"));
+                    }
+                }
+            }
+        }
+    }
+    failures.finish()
+}
+
+#[test]
 fn measure_rejects_a_bad_cell() -> anyhow::Result<()> {
     let mut failures = Failures::default();
     let good = Cell {
@@ -587,7 +646,7 @@ fn a_grid_stops_at_its_first_failing_row() -> anyhow::Result<()> {
         &observed,
         matches!(
             &observed,
-            Err(BenchError::Row { row, source })
+            Err(BenchError::Row { row, source, .. })
                 if *row == zero_pool && matches!(**source, BenchError::ZeroPool)
         ),
         "Err(Row { row: the row at pool 0, source: ZeroPool })",
@@ -634,6 +693,451 @@ fn a_grid_stops_at_its_first_failing_row() -> anyhow::Result<()> {
         "no rows, text written",
         &String::from_utf8(empty)?,
         &format!("{header}\n"),
+    );
+    failures.finish()
+}
+
+/// The cell of `uniform_chain(4, 2)` on `f64` with `run`, `direct`, the current-thread runtime and pool 1.
+fn small() -> Cell {
+    Cell {
+        family: Family::Chain,
+        size: 4,
+        c: 2,
+        carrier: Carrier::F64,
+        kind: Kind::Run,
+        drive: Drive::Direct,
+        flavor: Flavor::CurrentThread,
+        workers: 1,
+        pool: 1,
+    }
+}
+
+/// The text of a result of `measure` that is an error, and `Ok` for a measurement.
+fn error_text<T>(observed: &Result<T, BenchError>) -> String {
+    match observed {
+        Ok(_) => "Ok".to_owned(),
+        Err(error) => format!("Err({error:?})"),
+    }
+}
+
+#[test]
+fn measure_checks_in_the_order_of_its_docstring() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let good = small();
+    let rows = [
+        (
+            "pool 0 and c 3",
+            Cell {
+                pool: 0,
+                c: 3,
+                ..good
+            },
+            1,
+            "Err(ZeroPool)",
+        ),
+        (
+            "pool 0 and CurrentThread with workers 2",
+            Cell {
+                pool: 0,
+                workers: 2,
+                ..good
+            },
+            1,
+            "Err(ZeroPool)",
+        ),
+        (
+            "pool 0 and 0 samples",
+            Cell { pool: 0, ..good },
+            0,
+            "Err(ZeroPool)",
+        ),
+        (
+            "c 3 and CurrentThread with workers 2",
+            Cell {
+                c: 3,
+                workers: 2,
+                ..good
+            },
+            1,
+            "Err(Cardinality { c: 3 })",
+        ),
+        (
+            "c 3 and 0 samples",
+            Cell { c: 3, ..good },
+            0,
+            "Err(Cardinality { c: 3 })",
+        ),
+        (
+            "CurrentThread with workers 2 and 0 samples",
+            Cell { workers: 2, ..good },
+            0,
+            "Err(Workers { flavor: CurrentThread, workers: 2 })",
+        ),
+    ];
+    for (what, cell, samples, expected) in rows {
+        failures.same(
+            what,
+            &error_text(&measure(&cell, 0, samples)),
+            &expected.to_owned(),
+        );
+    }
+    failures.finish()
+}
+
+#[test]
+fn measure_rejects_a_cardinality_of_zero() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    failures.same(
+        "c 0 on f64",
+        &error_text(&measure(&Cell { c: 0, ..small() }, 0, 1)),
+        &"Err(Cardinality { c: 0 })".to_owned(),
+    );
+    failures.finish()
+}
+
+#[test]
+fn measure_rejects_current_thread_with_no_worker() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    failures.same(
+        "CurrentThread with workers 0",
+        &error_text(&measure(
+            &Cell {
+                workers: 0,
+                ..small()
+            },
+            0,
+            1,
+        )),
+        &"Err(Workers { flavor: CurrentThread, workers: 0 })".to_owned(),
+    );
+    failures.finish()
+}
+
+#[test]
+fn measure_rejects_multi_thread_with_no_worker_before_the_samples() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let cell = Cell {
+        flavor: Flavor::MultiThread,
+        workers: 0,
+        ..small()
+    };
+    failures.same(
+        "MultiThread with workers 0 and 0 samples",
+        &error_text(&measure(&cell, 0, 0)),
+        &"Err(Workers { flavor: MultiThread, workers: 0 })".to_owned(),
+    );
+    failures.finish()
+}
+
+#[test]
+fn measure_returns_the_errors_of_the_models() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let good = small();
+    let deepest = usize::BITS as usize - 1;
+    let wide = 1_usize << (usize::BITS / 2);
+    let rows = [
+        (
+            "uniform_chain of size 1",
+            Cell { size: 1, ..good },
+            "Err(Size { family: Chain, size: 1, least: 2 })".to_owned(),
+        ),
+        (
+            "uniform_tree of depth 0",
+            Cell {
+                family: Family::Tree,
+                size: 0,
+                ..good
+            },
+            "Err(Size { family: Tree, size: 0, least: 1 })".to_owned(),
+        ),
+        (
+            "uniform_star of size 2",
+            Cell {
+                family: Family::Star,
+                size: 2,
+                ..good
+            },
+            "Err(Size { family: Star, size: 2, least: 3 })".to_owned(),
+        ),
+        (
+            "uniform_tree of depth usize::BITS - 1",
+            Cell {
+                family: Family::Tree,
+                size: deepest,
+                ..good
+            },
+            format!("Err(VariableCount {{ d: {deepest} }})"),
+        ),
+        (
+            "uniform_tree of depth usize::MAX",
+            Cell {
+                family: Family::Tree,
+                size: usize::MAX,
+                ..good
+            },
+            format!("Err(VariableCount {{ d: {} }})", usize::MAX),
+        ),
+        (
+            "uniform_chain(4, 2^(usize::BITS / 2))",
+            Cell { c: wide, ..good },
+            format!("Err(TableSize {{ c: {wide} }})"),
+        ),
+    ];
+    for (what, cell, expected) in rows {
+        failures.same(what, &error_text(&measure(&cell, 0, 1)), &expected);
+    }
+    failures.finish()
+}
+
+#[test]
+fn a_cell_counts_its_warm_up_calls() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    for warmups in [0, 2] {
+        failures.same(
+            &format!("uniform_chain(4, 2) with {warmups} warm-up call(s) and 1 sample, warmups"),
+            &measure(&small(), warmups, 1)?.warmups,
+            &warmups,
+        );
+    }
+    failures.finish()
+}
+
+/// One step that a `Recorder` saw: the text of the writes in a row, or a flush.
+#[derive(Debug, PartialEq)]
+enum Piece {
+    Text(String),
+    Flush,
+}
+
+/// A writer that keeps each write and each flush in order, and that returns no error.
+#[derive(Default)]
+struct Recorder(Vec<Piece>);
+
+impl Write for Recorder {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let text = String::from_utf8_lossy(buf);
+        if let Some(Piece::Text(last)) = self.0.last_mut() {
+            last.push_str(&text);
+        } else {
+            self.0.push(Piece::Text(text.into_owned()));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.push(Piece::Flush);
+        Ok(())
+    }
+}
+
+#[test]
+fn a_grid_flushes_each_line_before_the_next_row() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let good = Row {
+        cell: small(),
+        warmups: 0,
+        samples: 1,
+    };
+    let zero_pool = Row {
+        cell: Cell {
+            pool: 0,
+            ..good.cell
+        },
+        ..good
+    };
+    let mut recorder = Recorder::default();
+    let observed = write_grid(&[good, zero_pool], &mut recorder);
+    failures.holds(
+        "rows [chain(4, 2) at pool 1, the same at pool 0], result",
+        &observed,
+        matches!(&observed, Err(BenchError::Row { row, .. }) if *row == zero_pool),
+        "Err(Row { row: the row at pool 0, .. })",
+    );
+    let shape: Vec<String> = recorder
+        .0
+        .iter()
+        .map(|piece| match piece {
+            Piece::Text(text) => format!("text of {} line(s)", text.lines().count()),
+            Piece::Flush => "flush".to_owned(),
+        })
+        .collect();
+    failures.same(
+        "the writes and the flushes in order",
+        &shape,
+        &vec![
+            "text of 1 line(s)".to_owned(),
+            "flush".to_owned(),
+            "text of 1 line(s)".to_owned(),
+            "flush".to_owned(),
+        ],
+    );
+    failures.same(
+        "the first text",
+        &recorder.0.first(),
+        &Some(&Piece::Text(format!("{}\n", COLUMNS.join("\t")))),
+    );
+    failures.finish()
+}
+
+/// A writer whose writes fail once its text holds `lines_ok` newlines, and whose flushes fail once `flushes_ok` flushes returned `Ok`. The error of a write is `planted write error`, and that of a flush is `planted flush error`.
+struct Failing {
+    lines_ok: usize,
+    flushes_ok: usize,
+    written: Vec<u8>,
+    flushed: usize,
+}
+
+impl Failing {
+    /// The writer with `lines_ok` and `flushes_ok`, with no text and no flush.
+    fn new(lines_ok: usize, flushes_ok: usize) -> Self {
+        Self {
+            lines_ok,
+            flushes_ok,
+            written: Vec::new(),
+            flushed: 0,
+        }
+    }
+}
+
+impl Write for Failing {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.written.iter().filter(|&&byte| byte == b'\n').count() >= self.lines_ok {
+            return Err(io::Error::other("planted write error"));
+        }
+        self.written.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.flushed >= self.flushes_ok {
+            return Err(io::Error::other("planted flush error"));
+        }
+        self.flushed += 1;
+        Ok(())
+    }
+}
+
+/// The row of `small()` with 0 warm-up calls and 1 sample, and its columns as `GridStep::Line` holds them.
+fn small_row() -> (Row, String) {
+    (
+        Row {
+            cell: small(),
+            warmups: 0,
+            samples: 1,
+        },
+        "chain\t4\t2\tf64\trun\tdirect\tct\t1\t1\t0\t1".to_owned(),
+    )
+}
+
+/// The four failing writers of the tests of `BenchError::Write`, each with its rows and its name: a write of the header, a flush after the header, a write of the line of `small_row()`, and a flush after that line.
+fn failing_cases() -> [(&'static str, Vec<Row>, Failing); 4] {
+    let (row, _) = small_row();
+    [
+        (
+            "each write fails, no rows",
+            vec![],
+            Failing::new(0, usize::MAX),
+        ),
+        (
+            "each flush fails, no rows",
+            vec![],
+            Failing::new(usize::MAX, 0),
+        ),
+        (
+            "writes fail after 1 line, one row",
+            vec![row],
+            Failing::new(1, usize::MAX),
+        ),
+        (
+            "flushes fail after 1 flush, one row",
+            vec![row],
+            Failing::new(usize::MAX, 1),
+        ),
+    ]
+}
+
+#[test]
+fn a_failing_writer_returns_write_with_its_step() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let (row, columns) = small_row();
+    let expected = [
+        (GridStep::Header, "planted write error"),
+        (GridStep::Flush, "planted flush error"),
+        (
+            GridStep::Line {
+                row,
+                columns: columns.clone(),
+            },
+            "planted write error",
+        ),
+        (GridStep::LineFlush { row, columns }, "planted flush error"),
+    ];
+    for ((what, rows, mut writer), (step, source)) in failing_cases().into_iter().zip(expected) {
+        let observed = write_grid(&rows, &mut writer);
+        let seen = match &observed {
+            Err(BenchError::Write {
+                step: seen_step,
+                source: error,
+            }) => Some((seen_step.clone(), error.to_string())),
+            _ => None,
+        };
+        failures.holds(
+            what,
+            &observed,
+            seen == Some((step.clone(), source.to_owned())),
+            &format!("Err(Write {{ step: {step:?}, source: {source} }})"),
+        );
+    }
+    failures.finish()
+}
+
+#[test]
+fn a_write_error_names_its_step() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let expected = [
+        "the grid was not written: the write of the header line failed",
+        "the grid was not written: the flush after the header line failed",
+        "the grid was not written: the write of the line of the row chain\t4\t2\tf64\trun\tdirect\tct\t1\t1\t0\t1 failed",
+        "the grid was not written: the flush after the line of the row chain\t4\t2\tf64\trun\tdirect\tct\t1\t1\t0\t1 failed",
+    ];
+    for ((what, rows, mut writer), text) in failing_cases().into_iter().zip(expected) {
+        let observed = write_grid(&rows, &mut writer)
+            .err()
+            .map(|error| error.to_string());
+        failures.same(what, &observed, &Some(text.to_owned()));
+    }
+    failures.finish()
+}
+
+#[test]
+fn a_failing_row_holds_its_columns() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let (good, _) = small_row();
+    let zero_pool = Row {
+        cell: Cell {
+            pool: 0,
+            ..good.cell
+        },
+        ..good
+    };
+    let expected_columns = "chain\t4\t2\tf64\trun\tdirect\tct\t1\t0\t0\t1";
+    let mut out: Vec<u8> = Vec::new();
+    let observed = write_grid(&[zero_pool], &mut out);
+    let columns = match &observed {
+        Err(BenchError::Row { columns, .. }) => Some(columns.clone()),
+        _ => None,
+    };
+    failures.same(
+        "the columns of the row at pool 0",
+        &columns,
+        &Some(expected_columns.to_owned()),
+    );
+    failures.same(
+        "the text of the error",
+        &observed.err().map(|error| error.to_string()),
+        &Some(format!(
+            "the row {expected_columns} of the grid has no measurement"
+        )),
     );
     failures.finish()
 }

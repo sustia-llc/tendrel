@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.6.1` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.2` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -58,12 +58,12 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.1`, the Lean library holds 83 theorems in seven modules, and
+At `v0.6.2`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
-a Lean fixture, and thirty-eight are proof steps. The workspace has 229
-tests.
+a Lean fixture, and thirty-eight are proof steps. `cargo nextest run`
+runs 294 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -135,6 +135,24 @@ variable, and compares `normalize` of a belief with hand values.
 `THEOREM_MAP.md` has no row for a test of the engine:
 `rg 'crates/engine' THEOREM_MAP.md` prints nothing.
 
+`ReactiveScheduler` is the second scheduler. For a list of changed
+factors, it schedules the messages that the change affects. A message is
+affected when it goes from a changed factor, or when an input of it is
+affected. A message to a changed factor from a variable in no other factor
+is affected too. A message with no affected input is in level 0. Each
+other message is one level after its highest affected input.
+
+`Session` holds a graph and the outcome of its last run. `set_table` gives
+a factor a new table and adds it to the list of changed factors. `update`
+runs the reactive schedule from the stored messages, and computes each
+belief again. It keeps the new outcome on `Ok` only. After an error or a
+cancel, the graph, the outcome and the list are as before the call.
+
+The test targets `reactive` and `session` compare these runs with the
+static run, on generated trees. The comparison is `==` on `Exact` and bit
+for bit on `f64`. They also pin the levels and the job count of an update.
+No row of `THEOREM_MAP.md` is on these tests.
+
 ![The four crates and the steps of one engine run](docs/diagrams/engine-run.svg)
 
 ## Scaling measurements
@@ -153,6 +171,13 @@ grid. `crates/bench/results/` holds the lines of the runs, each with
 its command, its commit and its machine. A time in that folder is for
 that commit on that machine. No row of `THEOREM_MAP.md` is on a test
 of this crate.
+
+The grid `update` has two cells for each model of the grid `size`. The
+first is a static run of the model with a new table for factor 0. The
+second is a `Session` update from the outcome of the model before that
+change. Each cell checks its beliefs against hand values. An update cell
+with `Drive::Spawned` runs on `tokio::spawn`, not on the tracker of an
+engine.
 
 On `f64`, `run_normalized` returns `EngineError::Rule` with `ZeroSum`
 on `uniform_star(1076, 2)` and on `uniform_star(1077, 2)`. On `Exact`,
@@ -216,6 +241,7 @@ take the Cargo dependency.
   - `FactorGraph::inputs` and `FactorGraph::belief_inputs`, the messages that
     a message or a belief reads.
   - `Incidence`, an index of a graph from `FactorGraph::incidence`.
+  - `FactorGraph::with_table`, a copy of a graph with one new table.
 - `crates/rules`: the package `tendrel-rules`.
   - `brute_force_marginal` and `brute_force_joint`.
   - The two rules `variable_to_factor` and `factor_to_variable`, and
@@ -228,7 +254,10 @@ take the Cargo dependency.
   - The error types `RulesError` and `ReferenceError`.
 - `crates/engine`: the package `tendrel-engine`.
   - `Executor`: a rayon thread pool with a count of the submitted jobs.
-  - `Scheduler`: a sealed trait, with the implementation `StaticScheduler`.
+  - `Scheduler`: a sealed trait, with the implementations `StaticScheduler`
+    and `ReactiveScheduler`.
+  - `Session` and `SessionError`: a graph with the outcome of its last run,
+    and its update after a change of tables.
   - `run`, `run_schedule`, `run_normalized`, `Outcome`, `EngineError` and
     `Job`.
   - `Engine`: a cancellation token and a tracker of the spawned runs, with
@@ -237,10 +266,10 @@ take the Cargo dependency.
     the paper.
 - `crates/bench`: the package `tendrel-bench`.
   - The models `uniform_chain`, `uniform_tree` and `uniform_star`.
-  - `Cell`, `Measurement`, `measure`, `Row`, `write_grid` and
+  - `Cell`, `Measurement`, `measure`, `Row`, `write_grid`, `GridStep` and
     `BenchError`.
   - `examples/scaling.rs`: the grids `smoke`, `size`, `cores`, `workers`,
-    `kind` and `reference`.
+    `kind`, `reference` and `update`.
   - `results/`: the lines of the timing runs.
 - `crates/host`: the package `tendrel-host`.
   - `Host`: a root token, a tracker, an engine, `spawn_filter`, `shutdown`
