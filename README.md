@@ -172,9 +172,11 @@ out, each through a bounded `mpsc` channel. Before the cancel, a sender
 and the task wait for a free slot. Each step is one `run_normalized` of
 a graph of two variables, spawned on the engine. The stream ends after
 the first error item; an observation of mass 0 fails with `ZeroSum`.
-After the cancel, the queued observations are dropped, and so is the
-error of a run that the cancel stopped. Any other item of a step that
-ended is sent when a slot is free, and dropped otherwise.
+After the cancel of the root token, the queued observations are
+dropped, and so are the items `Err(Run)` with the source `Cancelled`
+and `Err(RunAborted)`. Any other item of a step that ended is sent when
+a slot is free, and dropped otherwise. When only the engine is shut
+down, a step gives `Err(Run)` with the source `Cancelled` as its item.
 `shutdown_within(bound)` cancels the root, closes both trackers, and
 then waits at most `bound`. Its report gives `drained` and
 `remaining`, the count of the live tasks of the host and of the runs of

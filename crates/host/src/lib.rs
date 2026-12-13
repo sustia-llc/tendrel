@@ -143,7 +143,7 @@ pub enum FilterEnd {
     Cancelled { steps: usize },
     /// The posterior receiver was dropped.
     OutputClosed { steps: usize },
-    /// A step gave an error, and the task sent it.
+    /// A step gave an error, and the task sent it before the cancel.
     StepFailed { steps: usize },
 }
 
@@ -189,7 +189,7 @@ impl Host {
         &self.engine
     }
 
-    /// Two bounded channels of `capacity` slots each, and one task of the tracker on the tokio runtime of the calling thread. For each observation that it reads, in order, the task runs one step, whose item is `Ok` with the posterior and its index, or `Err` with the error of the step. A step at index 0 starts from the prior of `model`, and a step at index `t` above 0 from the posterior `t - 1`. A step calls `Engine::spawn_run_normalized` of the engine of the host with `StaticScheduler` on the graph of `FilterModel::step_graph` and awaits the handle; its posterior is the belief of x. The task awaits a step that started to its end, also after the cancel. The loss rule of each stream: a sender of the observation stream waits for a free slot; before the cancel, the task reads each observation in order and waits for a free slot of the posterior stream to send the item of each observation that it read; after the cancel, the observations that the input holds are dropped, the item `Err(StepError::Run)` with the source `EngineError::Cancelled` is dropped, and each other item of a step that ended is sent when the posterior stream has a free slot and dropped otherwise. The task ends after it sent the first `Err`; when the root token is cancelled; when each observation sender is dropped and the input is empty; and when the posterior receiver is dropped. No item is sent for an observation after the first `Err`. The handle of the task resolves to the way in which it ended, and holds the panic of a step. It panics when `capacity` is 0 and when the calling thread has no tokio runtime.
+    /// Two bounded channels of `capacity` slots each, and one task of the tracker on the tokio runtime of the calling thread. For each observation that it reads, in order, the task runs one step, whose item is `Ok` with the posterior and its index, or `Err` with the error of the step. A step at index 0 starts from the prior of `model`, and a step at index `t` above 0 from the posterior `t - 1`. A step calls `Engine::spawn_run_normalized` of the engine of the host with `StaticScheduler` on the graph of `FilterModel::step_graph` and awaits the handle; its posterior is the belief of x. The task awaits a step that started to its end, also after the cancel. The loss rule of each stream: a sender of the observation stream waits for a free slot; before the cancel, the task reads each observation in order and waits for a free slot of the posterior stream to send the item of each observation that it read; after the cancel, the observations that the input holds are dropped, the items `Err(StepError::Run)` with the source `EngineError::Cancelled` and `Err(StepError::RunAborted)` are dropped, and each other item of a step that ended is sent when the posterior stream has a free slot and dropped otherwise. When the root token is not cancelled before the task sent it, as after `Engine::shutdown` of the engine alone, the item `Err(StepError::Run)` with the source `EngineError::Cancelled` is sent as each other `Err` is, and the task ends with `FilterEnd::StepFailed`. The task ends after it sent the first `Err`; when the root token is cancelled; when each observation sender is dropped and the input is empty; and when the posterior receiver is dropped. No item is sent for an observation after the first `Err`. The handle of the task resolves to the way in which it ended, and holds the panic of a step. It panics when `capacity` is 0 and when the calling thread has no tokio runtime.
     pub fn spawn_filter<P: ProbCarrier + 'static>(
         &self,
         model: Arc<FilterModel<P>>,
@@ -223,7 +223,11 @@ impl Host {
                 let permit = tokio::select! {
                     biased;
                     () = token.cancelled() => {
-                        if let Err(StepError::Run { source: EngineError::Cancelled, .. }) = item {
+                        if let Err(
+                            StepError::Run { source: EngineError::Cancelled, .. }
+                            | StepError::RunAborted { .. },
+                        ) = item
+                        {
                             return FilterEnd::Cancelled { steps };
                         }
                         let posterior = usize::from(!failed);
