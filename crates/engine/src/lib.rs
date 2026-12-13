@@ -300,7 +300,7 @@ impl Affected {
 /// The value that the store of a run holds for one message.
 type Slot<R> = Arc<[R]>;
 
-/// The result of one run: the entries of each message that the run computed, and one belief for each variable of the graph.
+/// The result of one run: a store with the entries of each message that the run computed, and one belief for each variable of the graph. The store of an outcome of `Session::update` also holds each message of the outcome before the update that the update did not compute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outcome<R> {
     store: BTreeMap<MessageId, Slot<R>>,
@@ -308,17 +308,17 @@ pub struct Outcome<R> {
 }
 
 impl<R> Outcome<R> {
-    /// One belief for each variable of the graph, in the order of the variable positions. In an outcome of `run` or of `run_schedule`, the belief of a variable is the value of `belief` on the stored messages that `FactorGraph::belief_inputs` names for it: entry `x` is the product of entry `x` of each of them. In an outcome of `run_normalized`, it is `normalize` of that value.
+    /// One belief for each variable of the graph, in the order of the variable positions. In an outcome of `run` or of `run_schedule`, the belief of a variable is the value of `belief` on the stored messages that `FactorGraph::belief_inputs` names for it: entry `x` is the product of entry `x` of each of them. In an outcome of `run_normalized`, it is `normalize` of that value. In an outcome of `Session::update`, it is that value, or `normalize` of it, as for the run that started the session.
     pub fn beliefs(&self) -> &[Vec<R>] {
         &self.beliefs
     }
 
-    /// The entries of the message `id`, or `None` when the run computed no message `id`.
+    /// The entries of the message `id` in the store, or `None` when the store holds no message `id`.
     pub fn message(&self, id: MessageId) -> Option<&[R]> {
         self.store.get(&id).map(|slot| &**slot)
     }
 
-    /// The count of the distinct messages that the run computed.
+    /// The count of the distinct messages in the store.
     pub fn message_count(&self) -> usize {
         self.store.len()
     }

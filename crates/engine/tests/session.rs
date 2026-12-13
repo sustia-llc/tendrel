@@ -1,12 +1,16 @@
-//! `Session`: an `update` with nothing pending; the outcome of `set_table` and `update` against `run` and `run_normalized` with `StaticScheduler` on the changed graph, over `Exact` by `==` and over `f64` by the bits, on the generated trees of the seeds 0 to 199 in two lanes of change; the errors of `set_table`; an `update` whose token is cancelled before it and during it; and the count of the jobs that an `update` submits.
+//! `Session`: an `update` with nothing pending; the outcome of `set_table` and `update` against `run` and `run_normalized` with `StaticScheduler` on the changed graph, over `Exact` by `==` and over `f64` by the bits, on the generated trees of the seeds 0 to 199 in two lanes of change; the errors of `set_table`; an `update` whose token is cancelled before it and during it; a drop of the future of an `update` while a job is held; and the count of the jobs that an `update` submits.
 
 #[macro_use]
 mod common;
 mod fast;
 
+use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::task::{Context, Waker};
+use std::time::{Duration, Instant};
 
-use common::{Failures, Model, chain, fac, ints, star, t3};
+use common::{Failures, Gate, LIMIT, Model, block_on, chain, fac, ints, star, t3};
 use fast::{generated_tree, lift};
 use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{
@@ -276,7 +280,7 @@ async fn pr3_update_with_nothing_pending() -> anyhow::Result<()> {
     failures.finish()
 }
 
-/// PR7 over `Exact` and PR8 over `f64`: on the seeds 0 to 199, each of `generated_tree(seed, false)` and `generated_tree(seed, true)`, the lanes "plus" and "zero", and `start` and `start_normalized`, the result of `set_table` of each change and `update` equals the static run on the changed graph. Two `Err` results compare by variant and source.
+/// PR7 over `Exact` and PR8 over `f64`: on the seeds 0 to 199, each of `generated_tree(seed, false)` and `generated_tree(seed, true)`, the lanes "plus" and "zero", and `start` and `start_normalized`, the result of `set_table` of each change and `update` equals the static run on the changed graph. Two `Err` results compare by variant and source. Over each carrier, the 800 `start` cases are equal, and of the 800 `start_normalized` cases 700 are equal, 40 have the same error and 60 have an error of the start.
 #[tokio::test(flavor = "current_thread")]
 async fn pr7_pr8_session_update_equals_static_run() -> anyhow::Result<()> {
     let executor = Arc::new(Executor::with_num_threads(4)?);
@@ -352,9 +356,9 @@ async fn pr7_pr8_session_update_equals_static_run() -> anyhow::Result<()> {
     );
     for (row, counts) in [("PR7", &exact[1]), ("PR8", &float[1])] {
         failures.same(
-            &format!("{row} count of the `run_normalized` cases: equal + same error + start error"),
-            &(counts.equal + counts.same_err + counts.start_err),
-            &800,
+            &format!("{row} counts of the `run_normalized` cases: equal, same error, start error"),
+            &(counts.equal, counts.same_err, counts.start_err),
+            &(700, 40, 60),
         );
     }
     failures.finish()
@@ -515,6 +519,78 @@ async fn pr15_cancel_during_update_changes_nothing() -> anyhow::Result<()> {
         "PR15 update with a new token after the cancel equals the static run",
         &observed.map(|outcome| outcome == expected),
         &Ok(true),
+    );
+    failures.finish()
+}
+
+/// PR15: a drop of the future of an `update` while a job of a level is held at a gate in `mul` leaves the graph, the outcome and `pending()` as before the call.
+#[test]
+fn pr15_drop_during_update_changes_nothing() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    carrier_with_mul_hook!(GateOnMul, {
+        if ARMED.load(Ordering::SeqCst) {
+            GATE.pass();
+        }
+    });
+    let executor = Arc::new(Executor::with_num_threads(2)?);
+    let lift_hook = |entry: &Exact| GateOnMul(entry.clone());
+    let graph = star().graph(lift_hook)?;
+    let mut session = block_on(Session::start(
+        Arc::clone(&executor),
+        (*graph).clone(),
+        CancellationToken::new(),
+    ))?;
+    let f0 = fac(&graph, 0)?;
+    session.set_table(f0, ints(&[5, 6, 7, 8]).iter().map(lift_hook).collect())?;
+    let before = (
+        session.graph().clone(),
+        session.outcome().clone(),
+        session.pending().to_vec(),
+    );
+    ARMED.store(true, Ordering::SeqCst);
+    let token = CancellationToken::new();
+    let held = {
+        let mut update = pin!(session.update(&token));
+        let mut context = Context::from_waker(Waker::noop());
+        let deadline = Instant::now() + LIMIT;
+        loop {
+            if update.as_mut().poll(&mut context).is_ready() {
+                break Err(anyhow::anyhow!(
+                    "the update returned before a job was held at the gate"
+                ));
+            }
+            if GATE
+                .highest_after_wait_within(1, Duration::from_millis(10))
+                .is_ok()
+            {
+                break Ok(());
+            }
+            if Instant::now() >= deadline {
+                break Err(anyhow::anyhow!(
+                    "no job was held at the gate after {LIMIT:?}"
+                ));
+            }
+        }
+    };
+    ARMED.store(false, Ordering::SeqCst);
+    GATE.open();
+    held?;
+    let mut failures = Failures::default();
+    failures.same(
+        "PR15 pending() after the drop of the update",
+        &session.pending().to_vec(),
+        &before.2,
+    );
+    failures.same(
+        "PR15 graph after the drop of the update is unchanged",
+        &(session.graph() == &before.0),
+        &true,
+    );
+    failures.same(
+        "PR15 outcome after the drop of the update is unchanged",
+        &(session.outcome() == &before.1),
+        &true,
     );
     failures.finish()
 }

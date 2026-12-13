@@ -63,7 +63,7 @@ At `v0.6.2`, the Lean library holds 83 theorems in seven modules, and
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and thirty-eight are proof steps. `cargo nextest run`
-runs 292 tests.
+runs 294 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 

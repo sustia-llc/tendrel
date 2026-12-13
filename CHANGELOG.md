@@ -26,20 +26,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The grid `smoke` has one cell of each of the four kinds.
 - `crates/bench/results/2026-12-13.md`: the runs of the grids `size`,
   `cores` and `update`.
-- `Measurement.warmups`, `GridStep`, and tests for items 1 to 8, 10, 11
-  and 13 to 16 of #52.
+- `Measurement.warmups` and `GridStep`. `GridStep::LineFlush` names the
+  row of a flush that failed after the line of that row.
+- `BenchError::SessionStart`: an error of the start of a session before a
+  call of an update cell, or of the check of its beliefs.
+- Tests of `tendrel-bench`: the order of the checks of `measure`, a
+  panic of a rule, the order of the failures of `check_beliefs`, the
+  median, the text of a value, and the order of a write and a flush.
 - `crates/host/tests/filter_errors.rs`: `NoSuchObservation`,
-  `OutputClosed` and the `ModelError` of `FilterModel::new` (#61).
+  `OutputClosed` and the `ModelError` of `FilterModel::new`.
 
 ### Changed
 
 - `BenchError::Row` holds the columns of the row, and `BenchError::Write`
   names the step of the grid that failed.
+- The docs of `Outcome`: the store of an outcome of `Session::update` also
+  holds each message that the update did not compute.
 - `Host::spawn_filter` is `#[must_use]`.
 - The example `host` prints the step error, the end and the panic of the
-  filter task. It computes each observation from `t % 5` (#61).
-- The shutdown tests of the host keep the payload of a panic, and route
-  their later waits through `finish_after` (#61).
+  filter task. It computes each observation from `t % 5`.
+- In three shutdown tests of the host, a timeout of a later wait is
+  reported beside an earlier mismatch.
 
 ## [0.6.1] - 2026-12-13
 

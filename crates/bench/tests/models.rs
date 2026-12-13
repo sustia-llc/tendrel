@@ -979,11 +979,24 @@ fn a_grid_flushes_each_line_before_the_next_row() -> anyhow::Result<()> {
     failures.finish()
 }
 
-/// A writer whose writes fail once its text holds `lines_ok` newlines, and whose flushes fail when `fail_flush` holds. The error of a write is `planted write error`, and that of a flush is `planted flush error`.
+/// A writer whose writes fail once its text holds `lines_ok` newlines, and whose flushes fail once `flushes_ok` flushes returned `Ok`. The error of a write is `planted write error`, and that of a flush is `planted flush error`.
 struct Failing {
     lines_ok: usize,
-    fail_flush: bool,
+    flushes_ok: usize,
     written: Vec<u8>,
+    flushed: usize,
+}
+
+impl Failing {
+    /// The writer with `lines_ok` and `flushes_ok`, with no text and no flush.
+    fn new(lines_ok: usize, flushes_ok: usize) -> Self {
+        Self {
+            lines_ok,
+            flushes_ok,
+            written: Vec::new(),
+            flushed: 0,
+        }
+    }
 }
 
 impl Write for Failing {
@@ -996,9 +1009,10 @@ impl Write for Failing {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if self.fail_flush {
+        if self.flushed >= self.flushes_ok {
             return Err(io::Error::other("planted flush error"));
         }
+        self.flushed += 1;
         Ok(())
     }
 }
@@ -1015,36 +1029,29 @@ fn small_row() -> (Row, String) {
     )
 }
 
-/// The three failing writers of the tests of `BenchError::Write`, each with its rows and its name: a write of the header, a flush after the header, and a write of the line of `small_row()`.
-fn failing_cases() -> [(&'static str, Vec<Row>, Failing); 3] {
+/// The four failing writers of the tests of `BenchError::Write`, each with its rows and its name: a write of the header, a flush after the header, a write of the line of `small_row()`, and a flush after that line.
+fn failing_cases() -> [(&'static str, Vec<Row>, Failing); 4] {
     let (row, _) = small_row();
     [
         (
             "each write fails, no rows",
             vec![],
-            Failing {
-                lines_ok: 0,
-                fail_flush: false,
-                written: Vec::new(),
-            },
+            Failing::new(0, usize::MAX),
         ),
         (
             "each flush fails, no rows",
             vec![],
-            Failing {
-                lines_ok: usize::MAX,
-                fail_flush: true,
-                written: Vec::new(),
-            },
+            Failing::new(usize::MAX, 0),
         ),
         (
             "writes fail after 1 line, one row",
             vec![row],
-            Failing {
-                lines_ok: 1,
-                fail_flush: false,
-                written: Vec::new(),
-            },
+            Failing::new(1, usize::MAX),
+        ),
+        (
+            "flushes fail after 1 flush, one row",
+            vec![row],
+            Failing::new(usize::MAX, 1),
         ),
     ]
 }
@@ -1056,7 +1063,14 @@ fn a_failing_writer_returns_write_with_its_step() -> anyhow::Result<()> {
     let expected = [
         (GridStep::Header, "planted write error"),
         (GridStep::Flush, "planted flush error"),
-        (GridStep::Line { row, columns }, "planted write error"),
+        (
+            GridStep::Line {
+                row,
+                columns: columns.clone(),
+            },
+            "planted write error",
+        ),
+        (GridStep::LineFlush { row, columns }, "planted flush error"),
     ];
     for ((what, rows, mut writer), (step, source)) in failing_cases().into_iter().zip(expected) {
         let observed = write_grid(&rows, &mut writer);
@@ -1084,6 +1098,7 @@ fn a_write_error_names_its_step() -> anyhow::Result<()> {
         "the grid was not written: the write of the header line failed",
         "the grid was not written: a flush failed",
         "the grid was not written: the write of the line of the row chain\t4\t2\tf64\trun\tdirect\tct\t1\t1\t0\t1 failed",
+        "the grid was not written: the flush after the line of the row chain\t4\t2\tf64\trun\tdirect\tct\t1\t1\t0\t1 failed",
     ];
     for ((what, rows, mut writer), text) in failing_cases().into_iter().zip(expected) {
         let observed = write_grid(&rows, &mut writer)

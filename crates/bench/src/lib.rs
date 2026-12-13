@@ -141,7 +141,7 @@ impl fmt::Display for Kind {
 /// The way in which a call of a cell polls the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drive {
-    /// Inside `block_on`, the call awaits the handle of `Engine::spawn_run` or of `Engine::spawn_run_normalized`. For `Kind::Update` and `Kind::UpdateNormalized` it awaits the handle of `tokio::spawn` of a future that owns the session and awaits `Session::update` with the token of the engine: that task is not on the tracker of the engine.
+    /// Inside `block_on`, the call awaits the handle of `Engine::spawn_run` or of `Engine::spawn_run_normalized`. For `Kind::Update` and `Kind::UpdateNormalized` it awaits the handle of `tokio::spawn` of a future that owns the session and awaits `Session::update` with the token of the engine: that task is not on the tracker of the engine. For those two kinds, the start of the session before each call runs in a task of `tokio::spawn` too.
     Spawned,
     /// `block_on` polls the future of the function of the kind, with a new `CancellationToken`.
     Direct,
@@ -279,6 +279,12 @@ pub enum BenchError {
     /// A run returned the error `0`.
     #[error("a run of the cell returned an error")]
     Engine(#[from] EngineError),
+    /// The start of the session before a call of `Kind::Update` or of `Kind::UpdateNormalized` failed with `source`: `Engine` with the error of `Session::start` or of `Session::start_normalized`, or `BeliefCount`, `BeliefLength` or `BeliefEntry` from the check of the beliefs of its outcome.
+    #[error("the session before a call of the cell did not start")]
+    SessionStart {
+        #[source]
+        source: Box<BenchError>,
+    },
     /// A run gave `observed` beliefs, and the graph has `expected` variables.
     #[error("a run gave {observed} belief(s), expected {expected}")]
     BeliefCount { observed: usize, expected: usize },
@@ -323,17 +329,22 @@ pub enum GridStep {
     Header,
     /// The write of the line of `row`. `columns` holds the family, the size, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, and the counts of the warm-up calls and of the samples, in that order, with a tab between two columns.
     Line { row: Row, columns: String },
-    /// A flush of the writer, after the header line or after the line of a row.
+    /// The flush of the writer after the header line.
     Flush,
+    /// The flush of the writer after the line of `row`. `columns` holds the columns of the row, as `Line` does.
+    LineFlush { row: Row, columns: String },
 }
 
 impl fmt::Display for GridStep {
-    /// Writes `the write of the header line`, `the write of the line of the row ` followed by the columns of the row, or `a flush`.
+    /// Writes `the write of the header line`, `the write of the line of the row ` followed by the columns of the row, `a flush`, or `the flush after the line of the row ` followed by the columns of the row.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Header => f.write_str("the write of the header line"),
             Self::Line { columns, .. } => write!(f, "the write of the line of the row {columns}"),
             Self::Flush => f.write_str("a flush"),
+            Self::LineFlush { columns, .. } => {
+                write!(f, "the flush after the line of the row {columns}")
+            }
         }
     }
 }
@@ -467,7 +478,7 @@ impl HandValue for Exact {
     }
 }
 
-/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. Then it builds, once, the graph of the model, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: an error returns as `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below. Then `Session::set_table` gives factor 0 the table of the changed model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. The hand value of each kind is the one that `Kind` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, and the counts `messages` and `pool_calls` of the last sample. A panic of a rule returns as `Join` with `Drive::Spawned`, and it resumes in `measure` with `Drive::Direct`.
+/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. Then it builds, once, the graph of the model, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: inside a task of `tokio::spawn` with `Drive::Spawned`, whose handle the `block_on` awaits, and polled by the `block_on` with `Drive::Direct`. An error of the handle returns as `Join`. An error of the start returns as `SessionStart` with the source `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below, where a failure returns as `SessionStart` with the source `BeliefCount`, `BeliefLength` or `BeliefEntry`. Then `Session::set_table` gives factor 0 the table of the changed model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. The hand value of each kind is the one that `Kind` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, and the counts `messages` and `pool_calls` of the last sample. A panic of a rule, in the start of a session or in a call, returns as `Join` with `Drive::Spawned`, and it resumes in `measure` with `Drive::Direct`.
 pub fn measure(cell: &Cell, warmups: usize, samples: usize) -> Result<Measurement, BenchError> {
     match cell.carrier {
         Carrier::F64 => measure_on::<f64>(cell, warmups, samples),
@@ -475,7 +486,7 @@ pub fn measure(cell: &Cell, warmups: usize, samples: usize) -> Result<Measuremen
     }
 }
 
-/// Writes to `out` the header line, the names of `COLUMNS`, and then, for each row of `rows` in order, the line of its measurement `measure(&row.cell, row.warmups, row.samples)`, for each list of rows and each writer. A line ends with `\n` and holds 18 columns with a tab between two columns: the family, the size, the variable count, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, the counts of the warm-up calls and of the samples, `min_ns`, `median_ns` and `max_ns`, and the counts of the levels, of the messages and of the pool calls. It flushes `out` after each line, and it measures a row after the line of the row before it is flushed. It returns at the first error: `Row` with the row, its columns and the error of `measure`, with no line for that row, or `Write` with the step, `Header`, `Line` with the row and its columns, or `Flush`, and the error of the writer.
+/// Writes to `out` the header line, the names of `COLUMNS`, and then, for each row of `rows` in order, the line of its measurement `measure(&row.cell, row.warmups, row.samples)`, for each list of rows and each writer. A line ends with `\n` and holds 18 columns with a tab between two columns: the family, the size, the variable count, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, the counts of the warm-up calls and of the samples, `min_ns`, `median_ns` and `max_ns`, and the counts of the levels, of the messages and of the pool calls. It flushes `out` after each line, and it measures a row after the line of the row before it is flushed. It returns at the first error: `Row` with the row, its columns and the error of `measure`, with no line for that row, or `Write` with the step, `Header`, `Line` with the row and its columns, `Flush` for the flush after the header line, or `LineFlush` with the row and its columns, and the error of the writer.
 pub fn write_grid<W: Write>(rows: &[Row], mut out: W) -> Result<(), BenchError> {
     writeln!(out, "{}", COLUMNS.join("\t")).map_err(|source| BenchError::Write {
         step: GridStep::Header,
@@ -524,7 +535,10 @@ pub fn write_grid<W: Write>(rows: &[Row], mut out: W) -> Result<(), BenchError> 
             source,
         })?;
         out.flush().map_err(|source| BenchError::Write {
-            step: GridStep::Flush,
+            step: GridStep::LineFlush {
+                row,
+                columns: row_columns(&row),
+            },
             source,
         })?;
     }
@@ -600,15 +614,24 @@ fn measure_on<P: HandValue>(
     let mut pool_calls = 0;
     for recorded in repeat_n(false, warmups).chain(repeat_n(true, samples)) {
         let start = if let Some((first, table)) = &change {
-            let token = CancellationToken::new();
-            let mut session = runtime.block_on(async {
-                if cell.kind.normalized() {
-                    Session::start_normalized(Arc::clone(&executor), base.clone(), token).await
-                } else {
-                    Session::start(Arc::clone(&executor), base.clone(), token).await
-                }
-            })?;
-            check_beliefs(variables, cell.c, session.outcome().beliefs(), &model_hand)?;
+            let started = session_start(
+                cell.kind.normalized(),
+                Arc::clone(&executor),
+                base.clone(),
+                CancellationToken::new(),
+            );
+            let started = match cell.drive {
+                Drive::Spawned => runtime
+                    .block_on(async { tokio::spawn(started).await })
+                    .map_err(BenchError::Join)?,
+                Drive::Direct => runtime.block_on(started),
+            };
+            let start_failed = |source| BenchError::SessionStart {
+                source: Box::new(source),
+            };
+            let mut session = started.map_err(|error| start_failed(BenchError::Engine(error)))?;
+            check_beliefs(variables, cell.c, session.outcome().beliefs(), &model_hand)
+                .map_err(start_failed)?;
             session.set_table(*first, table.clone()).expect(
                 "invariant: `first` is a factor of the model, and `table` has the length of its table",
             );
@@ -692,6 +715,20 @@ async fn static_run<P: ProbCarrier + 'static>(
         run_normalized(executor, graph, StaticScheduler, token).await
     } else {
         run(executor, graph, StaticScheduler, token).await
+    }
+}
+
+/// `Session::start_normalized` of `graph` on `executor` with `token` when `normalized` is `true`, and `Session::start` in other cases.
+async fn session_start<P: HandValue>(
+    normalized: bool,
+    executor: Arc<Executor>,
+    graph: FactorGraph<P>,
+    token: CancellationToken,
+) -> Result<Session<P>, EngineError> {
+    if normalized {
+        Session::start_normalized(executor, graph, token).await
+    } else {
+        Session::start(executor, graph, token).await
     }
 }
 
@@ -1089,9 +1126,15 @@ mod tests {
         }
     }
 
-    /// A carrier whose `mul` panics with the payload `"bomb"`. Each other method returns `Bomb`, and two values are one value.
-    #[derive(Debug, Clone, PartialEq)]
+    /// A carrier whose `mul` panics with the payload `"bomb"`. Each other method returns `Bomb`, and no two values are one value by `==`, so that `normalize` finds no sum that is `zero()` and a run reaches a `mul`.
+    #[derive(Debug, Clone)]
     struct Bomb;
+
+    impl PartialEq for Bomb {
+        fn eq(&self, _other: &Self) -> bool {
+            false
+        }
+    }
 
     impl Semiring for Bomb {
         fn zero() -> Self {
@@ -1140,54 +1183,129 @@ mod tests {
             .unwrap_or_else(|| "a payload that is no text".to_owned())
     }
 
-    #[test]
-    fn a_panic_of_a_rule_returns_as_join_or_resumes() {
-        use std::panic::{AssertUnwindSafe, catch_unwind};
-        let cell = Cell {
+    /// The cell of `uniform_chain(2, 2)` of `kind` and `drive` on a current-thread runtime and a pool of 1 thread.
+    fn small_cell(kind: Kind, drive: Drive) -> Cell {
+        Cell {
             family: Family::Chain,
             size: 2,
             c: 2,
             carrier: Carrier::F64,
-            kind: Kind::Run,
-            drive: Drive::Spawned,
+            kind,
+            drive,
             flavor: Flavor::CurrentThread,
             workers: 1,
             pool: 1,
-        };
-        let mut failures: Vec<String> = Vec::new();
-        let spawned = match measure_on::<Bomb>(&cell, 0, 1) {
-            Err(BenchError::Join(error)) if error.is_panic() => {
-                format!(
-                    "Join with the panic {:?}",
-                    payload_text(&*error.into_panic())
-                )
-            }
-            other => format!("{other:?}"),
-        };
-        let expected = "Join with the panic \"bomb\"";
-        if spawned != expected {
-            failures.push(format!(
-                "Drive::Spawned: observed {spawned}, expected {expected}"
-            ));
         }
-        let direct = match catch_unwind(AssertUnwindSafe(|| {
-            measure_on::<Bomb>(
-                &Cell {
-                    drive: Drive::Direct,
-                    ..cell
-                },
-                0,
-                1,
-            )
-        })) {
-            Err(payload) => format!("the panic {:?}", payload_text(&*payload)),
-            Ok(result) => format!("no panic, the result {result:?}"),
-        };
-        let expected = "the panic \"bomb\"";
-        if direct != expected {
-            failures.push(format!(
-                "Drive::Direct: observed {direct}, expected {expected}"
-            ));
+    }
+
+    #[test]
+    fn a_panic_of_a_rule_returns_as_join_or_resumes() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mut failures: Vec<String> = Vec::new();
+        for kind in [Kind::Run, Kind::Update, Kind::UpdateNormalized] {
+            for (drive, expected) in [
+                (Drive::Spawned, "Join with the panic \"bomb\""),
+                (Drive::Direct, "the panic \"bomb\""),
+            ] {
+                let observed = match catch_unwind(AssertUnwindSafe(|| {
+                    measure_on::<Bomb>(&small_cell(kind, drive), 0, 1)
+                })) {
+                    Err(payload) => format!("the panic {:?}", payload_text(&*payload)),
+                    Ok(Err(BenchError::Join(error))) if error.is_panic() => format!(
+                        "Join with the panic {:?}",
+                        payload_text(&*error.into_panic())
+                    ),
+                    Ok(other) => format!("{other:?}"),
+                };
+                if observed != expected {
+                    failures.push(format!(
+                        "Kind::{kind:?}, Drive::{drive:?}: observed {observed}, expected {expected}"
+                    ));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    /// A carrier whose methods each return `Flat`, whose `div_checked` returns `None`, and whose `same_bits` is `false` for each pair. Two values are one value by `==`, so a sum is `zero()`.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Flat;
+
+    impl Semiring for Flat {
+        fn zero() -> Self {
+            Self
+        }
+
+        fn one() -> Self {
+            Self
+        }
+
+        fn add(&self, _other: &Self) -> Self {
+            Self
+        }
+
+        fn mul(&self, _other: &Self) -> Self {
+            Self
+        }
+    }
+
+    impl ProbCarrier for Flat {
+        fn div_checked(&self, _other: &Self) -> Option<Self> {
+            None
+        }
+    }
+
+    impl HandValue for Flat {
+        fn unit_fraction(_c: usize) -> Self {
+            Self
+        }
+
+        fn same_bits(&self, _other: &Self) -> bool {
+            false
+        }
+
+        fn text(&self) -> String {
+            "flat".to_owned()
+        }
+    }
+
+    /// A short text of `error`: `Engine(Rule)`, `BeliefEntry(variable, entry)`, `SessionStart(` with the text of its source and `)`, and the `Debug` text of each other error.
+    fn error_text(error: &BenchError) -> String {
+        match error {
+            BenchError::SessionStart { source } => format!("SessionStart({})", error_text(source)),
+            BenchError::Engine(EngineError::Rule { .. }) => "Engine(Rule)".to_owned(),
+            BenchError::BeliefEntry {
+                variable, entry, ..
+            } => format!("BeliefEntry({variable}, {entry})"),
+            other => format!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_session_start_returns_as_session_start() {
+        let mut failures: Vec<String> = Vec::new();
+        for drive in [Drive::Spawned, Drive::Direct] {
+            for (kind, expected) in [
+                (Kind::Run, "BeliefEntry(0, 0)"),
+                (Kind::RunNormalized, "Engine(Rule)"),
+                (Kind::Update, "SessionStart(BeliefEntry(0, 0))"),
+                (Kind::UpdateNormalized, "SessionStart(Engine(Rule))"),
+            ] {
+                let observed = match measure_on::<Flat>(&small_cell(kind, drive), 0, 1) {
+                    Ok(measurement) => format!("Ok({measurement:?})"),
+                    Err(error) => error_text(&error),
+                };
+                if observed != expected {
+                    failures.push(format!(
+                        "Kind::{kind:?}, Drive::{drive:?}: observed {observed}, expected {expected}"
+                    ));
+                }
+            }
         }
         assert!(
             failures.is_empty(),
