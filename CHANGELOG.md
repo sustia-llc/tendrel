@@ -17,7 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   1024, 4096 and 16384, and of `K = 4`, `T = 8`, at seed 1.
 - `Family::Hmm` of `tendrel-bench`: the model of those files, with `size`
   as `T` and `c` as `K`. `measure` checks each belief entry against the
-  forward-backward file within `HMM_BOUND` (`1e-14`).
+  forward-backward file within `HMM_BOUND` (`1e-14`). `HMM_DATA` is the
+  folder of the files, and `HMM_SEED` the seed in their names.
 - `Kind::BuildRunNormalized`: `run_normalized` with the build of the
   graph inside the clock.
 - `BenchError::HmmCell`, `HmmRead`, `HmmParse` and `BeliefBound`, and

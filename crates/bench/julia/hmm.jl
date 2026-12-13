@@ -14,7 +14,8 @@
 #
 # Each RxInfer run uses `session = nothing` and `limit_stack_depth = 500`, and its posteriors are checked
 # against the forward-backward file within 1e-14 on each entry, outside the clock. The script stops with an
-# error when LOG_USING_RXINFER is not `false`, when Julia runs more than one thread, and when a check fails.
+# error when LOG_USING_RXINFER is not `false`, when the default thread pool of Julia holds more than one
+# thread, when the two inference callbacks do not both fire inside the call, and when a check fails.
 
 get(ENV, "LOG_USING_RXINFER", "") == "false" ||
     error("set LOG_USING_RXINFER=false: `using RxInfer` sends a usage event by default")
@@ -127,6 +128,8 @@ function rxinfer_call(p0, tr, em, ys)
         session = nothing,
     )
     stop = time_ns()
+    start <= before[] <= after[] <= stop ||
+        error("the inference callbacks did not bound a span inside the call: start $start, before $(before[]), after $(after[]), stop $stop")
     posteriors = [collect(probvec(q)) for q in result.posteriors[:x]]
     return stop - start, after[] - before[], posteriors
 end
@@ -202,7 +205,8 @@ end
 
 function main(args)
     length(args) == 4 || error("usage: hmm.jl data|time K T seed, observed $(length(args)) argument(s)")
-    Threads.nthreads() == 1 || error("run with `julia -t 1`, observed $(Threads.nthreads()) threads")
+    Threads.nthreads(:default) == 1 ||
+        error("run with `julia -t 1`, observed $(Threads.nthreads(:default)) threads in the default pool")
     mode = args[1]
     k, steps, seed = parse.(Int, args[2:4])
     if mode == "data"

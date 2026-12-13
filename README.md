@@ -63,7 +63,7 @@ At `v0.6.2`, the Lean library holds 83 theorems in seven modules, and
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and thirty-eight are proof steps. `cargo nextest run`
-runs 294 tests.
+runs 305 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -158,7 +158,7 @@ No row of `THEOREM_MAP.md` is on these tests.
 ## Scaling measurements
 
 `crates/bench` holds the package `tendrel-bench`. Its library has
-three models: `uniform_chain`, `uniform_tree` and `uniform_star`. Each
+three uniform models: `uniform_chain`, `uniform_tree` and `uniform_star`. Each
 table entry of a model is `1 / c`, where the cardinality `c` is a power
 of two. On each model, each belief entry of `run` is 1. On the chain
 and on the tree, each belief entry of `run_normalized` is `1 / c`.
@@ -166,7 +166,19 @@ and on the tree, each belief entry of `run_normalized` is `1 / c`.
 model, a carrier, `run` or `run_normalized`, the flavor and the worker
 count of a tokio runtime, and the thread count of the pool. After each
 call, `measure` compares each belief entry with its value above, by
-bits on `f64`. The example `scaling` prints one line for each cell of a
+bits on `f64`. The kind `build_run_normalized` is `run_normalized` with
+the build of the graph inside the clock.
+
+The fourth model, `Family::Hmm`, is a hidden Markov model with known
+parameters. The script `crates/bench/julia/hmm.jl` draws it, writes it to
+`crates/bench/julia/data/`, and writes the forward-backward posteriors
+beside it. `measure` reads those files and checks each belief entry
+within `HMM_BOUND` (`1e-14`) of its posterior. The same script times
+RxInfer `6.2.0` on those files; it needs Julia and the manifest of
+`crates/bench/julia/`. The grid `rxinfer` measures the model at `K` in 4
+and 16 and `T` in 1024, 4096 and 16384.
+
+The example `scaling` prints one line for each cell of a
 grid. `crates/bench/results/` holds the lines of the runs, each with
 its command, its commit and its machine. A time in that folder is for
 that commit on that machine. No row of `THEOREM_MAP.md` is on a test
@@ -265,11 +277,13 @@ take the Cargo dependency.
   - `examples/factor_tree.rs`: one run on the factor graph of Example 1 of
     the paper.
 - `crates/bench`: the package `tendrel-bench`.
-  - The models `uniform_chain`, `uniform_tree` and `uniform_star`.
+  - The models `uniform_chain`, `uniform_tree` and `uniform_star`, and
+    the hidden Markov model `Family::Hmm`.
   - `Cell`, `Measurement`, `measure`, `Row`, `write_grid`, `GridStep` and
     `BenchError`.
   - `examples/scaling.rs`: the grids `smoke`, `size`, `cores`, `workers`,
-    `kind`, `reference` and `update`.
+    `kind`, `reference`, `update` and `rxinfer`.
+  - `julia/`: the script `hmm.jl`, its Julia project, and the model files.
   - `results/`: the lines of the timing runs.
 - `crates/host`: the package `tendrel-host`.
   - `Host`: a root token, a tracker, an engine, `spawn_filter`, `shutdown`
