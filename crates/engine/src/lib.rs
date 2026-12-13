@@ -1,7 +1,7 @@
-//! The async engine of the inference engine: an executor on a rayon thread pool, the trait `Scheduler` with the static scheduler, the run of a factor graph by a schedule with the index `Incidence` of the graph from a job of the pool, the run `run_normalized`, where each job returns `normalize` of the result of its rule, and an engine that spawns runs on a tokio runtime and shuts them down.
+//! The async engine of the inference engine: an executor on a rayon thread pool, the trait `Scheduler` with the static scheduler and the reactive scheduler, the run of a factor graph by a schedule with the index `Incidence` of the graph from a job of the pool, the run `run_normalized`, where each job returns `normalize` of the result of its rule, a session that holds a graph with the outcome of its last run and recomputes the messages that a change of tables affects, and an engine that spawns runs on a tokio runtime and shuts them down.
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tendrel_core::{ProbCarrier, Semiring};
 use tendrel_graph::{
-    FactorGraph, FactorId, Incidence, MessageId, Schedule, ScheduleError, VarId, levels,
+    FactorGraph, FactorId, GraphError, Incidence, MessageId, Schedule, ScheduleError, VarId, levels,
 };
 use tendrel_rules::{RulesError, belief, factor_to_variable, normalize, variable_to_factor};
 use thiserror::Error;
@@ -98,10 +98,10 @@ impl fmt::Display for Job {
     }
 }
 
-/// The reason for which `run`, `run_normalized` or `run_schedule` returns no outcome.
+/// The reason for which `run`, `run_normalized`, `run_schedule`, `Session::start`, `Session::start_normalized` or `Session::update` returns no outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum EngineError {
-    /// The scheduler of `run` or of `run_normalized` returned this error, or `is_tree()` of the index of the graph of `run_schedule` is `false`.
+    /// The scheduler of `run`, of `run_normalized` or of `Session::update` returned this error, or `is_tree()` of the index of the graph of `run_schedule` is `false`.
     #[error("the run has no schedule for the graph")]
     Schedule(#[from] ScheduleError),
     /// `Incidence::inputs` of the index of the graph returns `None` for `message`, a message of the schedule.
@@ -155,6 +155,145 @@ impl Scheduler for StaticScheduler {
         _changed: &[FactorId],
     ) -> Result<Schedule, ScheduleError> {
         levels(graph)
+    }
+}
+
+/// The scheduler that returns the levels of the messages that `changed` affects, by the level rule of the affected inputs. A message is affected when it goes from a factor of `changed`, when it goes from a variable to a factor of `changed` and has no input (`Incidence::inputs`), or when an input of it is affected. An affected message with no affected input has the level 0, and each other affected message has 1 plus the highest level of its affected inputs. The levels are in order from level 0, and the messages of one level are in the order of `MessageId`. A factor that `changed` names more than once counts once. It returns `NotATree` when `is_tree()` of the graph is `false`, and else `UnknownFactor` for the first factor of `changed` in list order at a position with no factor of the graph. A schedule for a `changed` with no factor has no level.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReactiveScheduler;
+
+impl sealed::Sealed for ReactiveScheduler {}
+
+impl Scheduler for ReactiveScheduler {
+    fn schedule<R>(
+        &self,
+        graph: &FactorGraph<R>,
+        changed: &[FactorId],
+    ) -> Result<Schedule, ScheduleError> {
+        Ok(Affected::of(graph, changed)?.reactive_levels())
+    }
+}
+
+/// The messages of a tree by number, with the messages that read each one and the messages that a list of changed factors affects. An edge is a pair of a factor and a place of its scope, numbered in the order of the factors and of the places. Message `2 * e` goes from the variable of edge `e` to its factor, and message `2 * e + 1` goes the other way.
+struct Affected {
+    ids: Vec<MessageId>,
+    readers: Vec<Vec<usize>>,
+    affected: Vec<bool>,
+}
+
+impl Affected {
+    /// The messages of `graph` and those that `changed` affects, found with an explicit queue. The queue starts with each message from a factor of `changed`, and each message to a factor of `changed` from a variable that is in the scope of no other factor. It returns `NotATree` when `is_tree()` of the graph is `false`, and else `UnknownFactor` for the first factor of `changed` in list order at a position with no factor of the graph.
+    fn of<R>(graph: &FactorGraph<R>, changed: &[FactorId]) -> Result<Self, ScheduleError> {
+        if !graph.is_tree() {
+            return Err(ScheduleError::NotATree);
+        }
+        let factor_count = graph.factor_count();
+        if let Some(unknown) = changed.iter().find(|factor| factor.index() >= factor_count) {
+            return Err(ScheduleError::UnknownFactor {
+                factor: unknown.index(),
+            });
+        }
+        let variables: Vec<VarId> = graph.variables().collect();
+        let mut first_edge = Vec::with_capacity(factor_count);
+        let mut edges_at: Vec<Vec<usize>> = vec![Vec::new(); variables.len()];
+        let mut ids = Vec::new();
+        for (factor, scope) in graph.scopes() {
+            first_edge.push(ids.len() / 2);
+            for &at in scope {
+                let variable = variables[at];
+                edges_at[at].push(ids.len() / 2);
+                ids.push(MessageId::VariableToFactor { variable, factor });
+                ids.push(MessageId::FactorToVariable { factor, variable });
+            }
+        }
+        let mut readers: Vec<Vec<usize>> = vec![Vec::new(); ids.len()];
+        for ((_, scope), &first) in graph.scopes().zip(&first_edge) {
+            for (place, &at) in scope.iter().enumerate() {
+                let edge = first + place;
+                for &other in edges_at[at].iter().filter(|&&other| other != edge) {
+                    readers[2 * other + 1].push(2 * edge);
+                }
+                for other in (first..first + scope.len()).filter(|&other| other != edge) {
+                    readers[2 * other].push(2 * edge + 1);
+                }
+            }
+        }
+        let mut affected = vec![false; ids.len()];
+        let mut queue: VecDeque<usize> = VecDeque::new();
+        for factor in changed {
+            let first = first_edge[factor.index()];
+            let scope = graph
+                .scope(*factor)
+                .expect("invariant: each factor of `changed` is below the factor count");
+            for (place, &at) in scope.iter().enumerate() {
+                let edge = first + place;
+                let mut seeds = vec![2 * edge + 1];
+                if edges_at[at].len() == 1 {
+                    seeds.push(2 * edge);
+                }
+                for message in seeds {
+                    if !affected[message] {
+                        affected[message] = true;
+                        queue.push_back(message);
+                    }
+                }
+            }
+        }
+        while let Some(message) = queue.pop_front() {
+            for &reader in &readers[message] {
+                if !affected[reader] {
+                    affected[reader] = true;
+                    queue.push_back(reader);
+                }
+            }
+        }
+        Ok(Self {
+            ids,
+            readers,
+            affected,
+        })
+    }
+
+    /// The schedule of the affected messages by the level rule of `ReactiveScheduler`, found with an explicit queue.
+    fn reactive_levels(&self) -> Schedule {
+        let mut unread = vec![0usize; self.ids.len()];
+        for (message, readers) in self.readers.iter().enumerate() {
+            if self.affected[message] {
+                for &reader in readers {
+                    unread[reader] += 1;
+                }
+            }
+        }
+        let mut level_of = vec![0usize; self.ids.len()];
+        let mut ready: VecDeque<usize> = (0..self.ids.len())
+            .filter(|&message| self.affected[message] && unread[message] == 0)
+            .collect();
+        let mut placed: Vec<(usize, MessageId)> = Vec::new();
+        while let Some(message) = ready.pop_front() {
+            placed.push((level_of[message], self.ids[message]));
+            for &reader in &self.readers[message] {
+                level_of[reader] = level_of[reader].max(level_of[message] + 1);
+                unread[reader] -= 1;
+                if unread[reader] == 0 {
+                    ready.push_back(reader);
+                }
+            }
+        }
+        assert_eq!(
+            placed.len(),
+            self.affected.iter().filter(|&&affected| affected).count(),
+            "invariant: each affected message of a tree gets a level"
+        );
+        placed.sort_unstable();
+        let mut out: Vec<Vec<MessageId>> = Vec::new();
+        for (level, id) in placed {
+            if level == out.len() {
+                out.push(Vec::new());
+            }
+            // In bounds: the list is in the order of the level, and each level from 0 to the highest one holds a message.
+            out[level].push(id);
+        }
+        Schedule::from_levels(out)
     }
 }
 
@@ -243,7 +382,16 @@ where
                 .map(|schedule| (schedule, job_graph.incidence()))
         })
         .await?;
-    run_levels(&executor, &graph, incidence, &schedule, &token, finish).await
+    run_levels(
+        &executor,
+        &graph,
+        incidence,
+        &schedule,
+        BTreeMap::new(),
+        &token,
+        finish,
+    )
+    .await
 }
 
 /// One run of `graph` with `schedule`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job that calls `graph.incidence()`, and awaits it. When `is_tree()` of that index is `false`, it returns `Schedule(NotATree)`. The store starts with no value. For each level in order: when `token` is cancelled, it returns `Cancelled`. For each message of the level in list order, it reads from the store the value of each message that `Incidence::inputs` of the index gives, where `None` from `inputs` returns `UnknownMessage` and the first input with no value returns `MissingInput`. It submits one job for each message of the level in list order. A job reads a clone of `token` at its start: when the token is cancelled, the job calls no rule, and in other cases it calls `variable_to_factor` with the index or `factor_to_variable`. It awaits each job of the level in list order, and it goes on only after each one ended. Then, when a rule panicked, it resumes the panic of the first such job in list order. Else, when a rule returned an `Err`, it returns `Rule` with the first such job in list order. Else, when a job called no rule, it returns `Cancelled`. Else it writes the value of each message of the level to the store. After the last level: when `token` is cancelled, it returns `Cancelled`. For each variable in the order of the positions, it reads from the store the value of each message that `Incidence::belief_inputs` of the index gives, and the first input with no value returns `MissingBeliefInput`. It submits one job for each variable in the order of the positions, which reads the token as the job of a message does and calls `belief` with the index. It awaits each of these jobs, and then it resumes a panic, returns `Rule` or returns `Cancelled` as a level does. Each read of a level is before the first submit of that level, and each read of a belief is before the first submit of a belief. A drop of the future before its end leaves the jobs that it submitted on the pool.
@@ -264,7 +412,16 @@ where
     if !incidence.is_tree() {
         return Err(EngineError::Schedule(ScheduleError::NotATree));
     }
-    run_levels(&executor, &graph, incidence, &schedule, &token, Ok).await
+    run_levels(
+        &executor,
+        &graph,
+        incidence,
+        &schedule,
+        BTreeMap::new(),
+        &token,
+        Ok,
+    )
+    .await
 }
 
 /// How one job of a level or of the beliefs ended: `Err` with the payload when its rule panicked, `Ok(None)` when it found the token cancelled and called no rule, and `Ok(Some(_))` with the result of its rule in other cases.
@@ -329,12 +486,13 @@ where
     Ok(values)
 }
 
-/// The steps of `run_schedule` after its first three, where `incidence` is the value of `graph.incidence()`, and where each job of a message and of a belief returns `finish` of the `Ok` entries of its rule.
+/// The steps of `run_schedule` after its first three, where `incidence` is the value of `graph.incidence()`, where the store starts as `store` in place of no value, and where each job of a message and of a belief returns `finish` of the `Ok` entries of its rule.
 async fn run_levels<R>(
     executor: &Executor,
     graph: &Arc<FactorGraph<R>>,
     incidence: Incidence,
     schedule: &Schedule,
+    mut store: BTreeMap<MessageId, Slot<R>>,
     token: &CancellationToken,
     finish: Finish<R>,
 ) -> Result<Outcome<R>, EngineError>
@@ -342,7 +500,6 @@ where
     R: Semiring + 'static,
 {
     let incidence = Arc::new(incidence);
-    let mut store: BTreeMap<MessageId, Slot<R>> = BTreeMap::new();
     for level in schedule.levels() {
         if token.is_cancelled() {
             return Err(EngineError::Cancelled);
@@ -414,6 +571,161 @@ where
     }
     let beliefs = drain(jobs).await?;
     Ok(Outcome { store, beliefs })
+}
+
+/// The reason for which `Session::set_table` changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum SessionError {
+    /// The graph of the session has no factor at position `factor`.
+    #[error("the graph has no factor {factor}")]
+    UnknownFactor { factor: usize },
+    /// The new table of the factor at position `factor` holds `found` entries, and its table size is `expected`.
+    #[error("factor {factor} has a table of {found} entries, expected {expected}")]
+    TableLength {
+        factor: usize,
+        expected: usize,
+        found: usize,
+    },
+}
+
+/// A factor graph with the outcome of its last run, on the pool of an executor, and the list of the factors whose table changed after that run, in the order of `FactorId` with no repeat. A session that `start_normalized` built makes each job return `normalize` of the result of its rule, as `run_normalized` does.
+#[derive(Debug)]
+pub struct Session<R> {
+    executor: Arc<Executor>,
+    graph: Arc<FactorGraph<R>>,
+    outcome: Outcome<R>,
+    finish: Finish<R>,
+    pending: Vec<FactorId>,
+}
+
+impl<R> Session<R>
+where
+    R: Semiring + 'static,
+{
+    /// The session of `graph` on `executor`, with the outcome of `run` of `graph` with `StaticScheduler` and `token`, and with no changed factor. It returns the error of that run.
+    pub async fn start(
+        executor: Arc<Executor>,
+        graph: FactorGraph<R>,
+        token: CancellationToken,
+    ) -> Result<Self, EngineError> {
+        let graph = Arc::new(graph);
+        let outcome = run(
+            Arc::clone(&executor),
+            Arc::clone(&graph),
+            StaticScheduler,
+            token,
+        )
+        .await?;
+        Ok(Self {
+            executor,
+            graph,
+            outcome,
+            finish: Ok,
+            pending: Vec::new(),
+        })
+    }
+
+    /// Gives `factor` the table `table` and adds `factor` to the list of changed factors. It returns `UnknownFactor` when the graph has no factor at the position of `factor`, and `TableLength` when the length of `table` is not the length of the table of `factor`, in that order. On an error the session does not change.
+    pub fn set_table(&mut self, factor: FactorId, table: Vec<R>) -> Result<(), SessionError> {
+        let graph = self
+            .graph
+            .with_table(factor, table)
+            .map_err(|error| match error {
+                GraphError::UnknownFactor { factor } => SessionError::UnknownFactor { factor },
+                GraphError::TableLength {
+                    factor,
+                    expected,
+                    found,
+                } => SessionError::TableLength {
+                    factor,
+                    expected,
+                    found,
+                },
+                GraphError::UnknownVariable { .. }
+                | GraphError::RepeatedVariable { .. }
+                | GraphError::TableSizeOverflow { .. } => unreachable!(
+                    "invariant: `with_table` returns only `UnknownFactor` and `TableLength`"
+                ),
+            })?;
+        self.graph = Arc::new(graph);
+        if let Err(at) = self.pending.binary_search(&factor) {
+            self.pending.insert(at, factor);
+        }
+        Ok(())
+    }
+
+    /// Recomputes the messages that the changed factors affect, and each belief. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job and awaits it. The job calls `ReactiveScheduler.schedule` with the graph and the list of changed factors, and after an `Ok` it calls `graph.incidence()`. An `Err` of the scheduler returns as `Schedule`. Then it does the steps of `run_schedule` after the first three, with that schedule and index, where the store starts with each message of the last outcome, and where each job returns `normalize` of the result of its rule for a session of `start_normalized`. On `Ok` the session holds the new outcome, and the list of changed factors is empty. On an `Err`, and on a drop of the future before its end, the outcome and the list stay as before the call. A drop of the future before its end leaves the jobs that it submitted on the pool.
+    pub async fn update(&mut self, token: &CancellationToken) -> Result<&Outcome<R>, EngineError> {
+        if token.is_cancelled() {
+            return Err(EngineError::Cancelled);
+        }
+        let job_graph = Arc::clone(&self.graph);
+        let changed = self.pending.clone();
+        let (schedule, incidence) = self
+            .executor
+            .submit(move || {
+                ReactiveScheduler
+                    .schedule(&job_graph, &changed)
+                    .map(|schedule| (schedule, job_graph.incidence()))
+            })
+            .await?;
+        let outcome = run_levels(
+            &self.executor,
+            &self.graph,
+            incidence,
+            &schedule,
+            self.outcome.store.clone(),
+            token,
+            self.finish,
+        )
+        .await?;
+        self.outcome = outcome;
+        self.pending.clear();
+        Ok(&self.outcome)
+    }
+
+    /// The outcome of the last run of the session.
+    pub fn outcome(&self) -> &Outcome<R> {
+        &self.outcome
+    }
+
+    /// The graph of the session, with each table that `set_table` gave.
+    pub fn graph(&self) -> &FactorGraph<R> {
+        &self.graph
+    }
+
+    /// The factors whose table `set_table` changed after the last run, in the order of `FactorId` with no repeat.
+    pub fn pending(&self) -> &[FactorId] {
+        &self.pending
+    }
+}
+
+impl<P> Session<P>
+where
+    P: ProbCarrier + 'static,
+{
+    /// The session of `graph` on `executor`, with the outcome of `run_normalized` of `graph` with `StaticScheduler` and `token`, and with no changed factor. Each `update` of it makes each job return `normalize` of the result of its rule. It returns the error of that run.
+    pub async fn start_normalized(
+        executor: Arc<Executor>,
+        graph: FactorGraph<P>,
+        token: CancellationToken,
+    ) -> Result<Self, EngineError> {
+        let graph = Arc::new(graph);
+        let outcome = run_normalized(
+            Arc::clone(&executor),
+            Arc::clone(&graph),
+            StaticScheduler,
+            token,
+        )
+        .await?;
+        Ok(Self {
+            executor,
+            graph,
+            outcome,
+            finish: |entries| normalize(&entries),
+            pending: Vec::new(),
+        })
+    }
 }
 
 /// An executor, a cancellation token, and a tracker of the tasks that `spawn_run` and `spawn_run_normalized` spawned. A drop of an engine does not cancel its token and does not end its runs.
