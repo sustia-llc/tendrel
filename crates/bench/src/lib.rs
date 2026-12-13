@@ -1705,6 +1705,56 @@ mod tests {
     }
 
     #[test]
+    fn hmm_plan_checks_the_posteriors_with_the_bound() {
+        let cell = Cell {
+            family: Family::Hmm,
+            size: 8,
+            c: 4,
+            carrier: Carrier::F64,
+            kind: Kind::RunNormalized,
+            drive: Drive::Direct,
+            flavor: Flavor::CurrentThread,
+            workers: 1,
+            pool: 1,
+        };
+        let plan = f64::hmm_plan(&cell).unwrap();
+        let [_, _, fb_path] = hmm_paths(4, 8);
+        let fb = parse_hmm_posteriors(&hmm_read(&fb_path).unwrap(), &fb_path, 4, 8).unwrap();
+        let moved = |by: f64| {
+            let mut rows = fb.clone();
+            rows[3][1] += by;
+            rows
+        };
+        let rows: Vec<(&str, Result<(), BenchError>, &str)> = vec![
+            ("the fb rows unchanged", (plan.check)(&fb), "Ok"),
+            (
+                "entry (3, 1) at fb + 2e-14",
+                (plan.check)(&moved(2e-14)),
+                "BeliefBound(3, 1, bound 1e-14)",
+            ),
+            (
+                "entry (3, 1) at fb + 0.5e-14",
+                (plan.check)(&moved(0.5e-14)),
+                "Ok",
+            ),
+        ];
+        let failures: Vec<String> = rows
+            .iter()
+            .filter_map(|(what, observed, expected)| {
+                let observed = bound_text(observed);
+                (observed != *expected)
+                    .then(|| format!("{what}: observed {observed}, expected {expected}"))
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
     fn check_beliefs_rejects_each_wrong_list() {
         let half = f64::unit_fraction(2);
         let exact_half = Exact::unit_fraction(2);
