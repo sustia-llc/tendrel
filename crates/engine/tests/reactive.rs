@@ -1,4 +1,4 @@
-//! `ReactiveScheduler` on the star, on the trees of the seeds 0 to 199 with no zero entry and with zero entries, and on a chain of 100 000 variables: the levels of the star with factor 0 changed, each factor changed against `levels`, no factor changed, the message count with one factor changed, an affected belief input of each variable, the level count of the deep chain on the test thread, the error `UnknownFactor`, and `run` and `run_normalized` with `ReactiveScheduler` against `StaticScheduler` over `Exact` by `==` and over `f64` by the bits.
+//! `ReactiveScheduler` on the star, on the trees of the seeds 0 to 199 with no zero entry and with zero entries, and on a chain of 100 000 variables: the levels of the star with factor 0 changed, each factor changed against `levels`, no factor changed, the message count with one factor changed, an affected belief input of each variable, the level count and the message count of the deep chain on the test thread, the error `UnknownFactor`, and `run` and `run_normalized` with `ReactiveScheduler` against `StaticScheduler` over `Exact` by `==` and over `f64` by the bits.
 
 mod common;
 mod fast;
@@ -243,7 +243,7 @@ fn pr5_each_belief_reads_an_affected_message() -> anyhow::Result<()> {
     failures.finish()
 }
 
-/// PR11: on a chain of 100 000 variables of cardinality 2 with factor 0 changed, the level count, on the default test thread.
+/// PR11: on a chain of 100 000 variables of cardinality 2 with factor 0 changed, the level count and the message count, on the default test thread.
 #[test]
 fn pr11_deep_chain_on_the_test_thread() -> anyhow::Result<()> {
     let n = 100_000usize;
@@ -251,14 +251,17 @@ fn pr11_deep_chain_on_the_test_thread() -> anyhow::Result<()> {
         .map(|i| (vec![i, i + 1], vec![<f64 as Semiring>::one(); 4]))
         .collect();
     let graph = FactorGraph::new(vec![2; n], factors)?;
-    let observed = ReactiveScheduler
-        .schedule(&graph, &[fac(&graph, 0)?])
-        .map(|schedule| schedule.levels().len());
+    let schedule = ReactiveScheduler.schedule(&graph, &[fac(&graph, 0)?]);
     let mut failures = Failures::default();
     failures.same(
         "PR11 deep chain of 100000 variables, factor 0 changed: level count of ReactiveScheduler",
-        &observed,
+        &schedule.as_ref().map(|schedule| schedule.levels().len()),
         &Ok(199_998),
+    );
+    failures.same(
+        "PR11 deep chain of 100000 variables, factor 0 changed: message count of ReactiveScheduler",
+        &schedule.as_ref().map(Schedule::message_count),
+        &Ok(2 * n - 1),
     );
     failures.finish()
 }
