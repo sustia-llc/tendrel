@@ -1,10 +1,10 @@
-//! The shutdown of a host while a step of the filter waits at a gate in a rule; a step that starts after the wait for the engine ended, with a count of the calls of the carrier of its rules; and a panic in a rule of a step, seen through the handle of the task of the filter. Each wait is under `tokio::time::timeout`.
+//! The shutdown of a host while a step of the filter waits at a gate in a rule, with a free slot and with a full posterior stream; a cancel after a step ended, with a slot freed before the task of the filter runs; a step that starts after the wait for the engine ended, with a count of the calls of the carrier of its rules; and a panic in a rule of a step, seen through the handle of the task of the filter. Each wait is under `tokio::time::timeout`.
 
 #[macro_use]
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -67,11 +67,22 @@ async fn held_step<P: ProbCarrier + 'static>(
         &end.wait_within(LIMIT),
         &true,
     );
+    let first = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS1: the posterior receiver has no first item and no end")?;
+    failures.same(
+        &format!("PS1 {config} first item of the posterior receiver after the gate opened"),
+        &first.map(|item| item.map(|posterior| posterior.index)),
+        &Some(Err(StepError::Run {
+            index: 0,
+            source: EngineError::Cancelled,
+        })),
+    );
     let next = timeout(LIMIT, posteriors.recv())
         .await
-        .context("PS1: the posterior receiver has no item and no end")?;
+        .context("PS1: the posterior receiver has no second item and no end")?;
     failures.same(
-        &format!("PS1 {config} posterior receiver after the gate opened"),
+        &format!("PS1 {config} second item of the posterior receiver after the gate opened"),
         &next.map(|item| item.map(|posterior| posterior.index)),
         &None,
     );
@@ -119,6 +130,175 @@ async fn held_step_mt2() -> anyhow::Result<()> {
     });
     let model = filter_model(|x| GateOnMul(x.clone()), 2, &emission())?;
     held_step("mt2", model, &GATE, &END).await
+}
+
+/// PS2: capacity 1. The posterior 0 fills the posterior stream and is not read; a job of the step at index 1 is held at a gate, `shutdown_within(SHORT)` runs under `timeout(LIMIT)`, then the gate opens. The task of the filter is joined before the posterior stream is read.
+#[tokio::test(flavor = "current_thread")]
+async fn held_step_with_a_full_output() -> anyhow::Result<()> {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static GATE: Gate = Gate::new();
+    prob_carrier_with_mul_hook!(GateOnMulWhenArmed, {
+        if ARMED.load(Ordering::SeqCst) {
+            GATE.pass();
+        }
+    });
+    let model = filter_model(|x| GateOnMulWhenArmed(x.clone()), 2, &emission())?;
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, 1);
+    timeout(LIMIT, observations.send(0))
+        .await
+        .context("PS2: the send of the observation 0 has no end")??;
+    timeout(LIMIT, async {
+        while posteriors.is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS2: the posterior stream holds no item")?;
+    ARMED.store(true, Ordering::SeqCst);
+    timeout(LIMIT, observations.send(1))
+        .await
+        .context("PS2: the send of the observation 1 has no end")??;
+    let at_gate = timeout(
+        LIMIT + LIMIT,
+        spawn_blocking(|| GATE.highest_after_wait_for(1)),
+    )
+    .await
+    .context("PS2: the wait at the gate has no end")???;
+    let mut failures = Failures::default();
+    failures.record("PS2 jobs at the gate together", &at_gate);
+    let report = timeout(LIMIT, host.shutdown_within(SHORT)).await;
+    GATE.open();
+    let Ok(report) = report else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS2: shutdown_within(SHORT) has no end within {LIMIT:?}"
+        )));
+    };
+    failures.record("PS2 shutdown_within(SHORT) with a held step", &report);
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("PS2: the task of the filter has no end")?;
+    failures.same(
+        "PS2 end of the task of the filter",
+        &joined.ok(),
+        &Some(FilterEnd::Cancelled { steps: 1 }),
+    );
+    let first = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS2: the posterior receiver has no first item and no end")?;
+    failures.same(
+        "PS2 first item of the posterior receiver after the end of the task",
+        &first.map(|item| item.map(|posterior| posterior.index)),
+        &Some(Ok(0)),
+    );
+    let next = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS2: the posterior receiver has no second item and no end")?;
+    failures.same(
+        "PS2 second item of the posterior receiver after the end of the task",
+        &next.map(|item| item.map(|posterior| posterior.index)),
+        &None,
+    );
+    let second = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .context("PS2: the second shutdown_within has no end")?;
+    failures.same(
+        "PS2 second shutdown_within(LIMIT)",
+        &second,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.finish()
+}
+
+/// PS3: capacity 1 on the current-thread runtime. The posterior 0 fills the posterior stream and is not read. The run of the step at index 1 ends before the cancel: a rule of it set a flag, and then `Engine::running` is 0. With no await between them, the root token is cancelled and `try_recv` takes the posterior 0, so the slot is free when the task of the filter runs next.
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_after_a_step_ended_with_a_freed_slot() -> anyhow::Result<()> {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static STEP_ONE: Flag = Flag::new();
+    prob_carrier_with_mul_hook!(FlagOnMulWhenArmed, {
+        if ARMED.load(Ordering::SeqCst) {
+            STEP_ONE.set();
+        }
+    });
+    let model = filter_model(|x| FlagOnMulWhenArmed(x.clone()), 2, &emission())?;
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, 1);
+    timeout(LIMIT, observations.send(0))
+        .await
+        .context("PS3: the send of the observation 0 has no end")??;
+    timeout(LIMIT, async {
+        while posteriors.is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS3: the posterior stream holds no item")?;
+    ARMED.store(true, Ordering::SeqCst);
+    timeout(LIMIT, observations.send(1))
+        .await
+        .context("PS3: the send of the observation 1 has no end")??;
+    timeout(LIMIT, async {
+        while !(STEP_ONE.is_set() && host.engine().running() == 0) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS3: the run of the step at index 1 has no end")?;
+    host.cancellation_token().cancel();
+    let taken = posteriors.try_recv();
+    let mut failures = Failures::default();
+    failures.same(
+        "PS3 try_recv right after the cancel",
+        &taken.map(|item| item.map(|posterior| posterior.index)),
+        &Ok(Ok(0)),
+    );
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("PS3: the task of the filter has no end")?;
+    failures.same(
+        "PS3 end of the task of the filter",
+        &joined.ok(),
+        &Some(FilterEnd::Cancelled { steps: 2 }),
+    );
+    let first = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS3: the posterior receiver has no item and no end")?;
+    failures.same(
+        "PS3 item of the posterior receiver after the end of the task",
+        &first.map(|item| item.map(|posterior| posterior.index)),
+        &Some(Ok(1)),
+    );
+    let next = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS3: the posterior receiver has no end")?;
+    failures.same(
+        "PS3 next item of the posterior receiver after the end of the task",
+        &next.map(|item| item.map(|posterior| posterior.index)),
+        &None,
+    );
+    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .context("PS3: shutdown_within has no end")?;
+    failures.same(
+        "PS3 shutdown_within(LIMIT)",
+        &report,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.finish()
 }
 
 /// Issue #59 item 4: `Engine::shutdown` of the engine of the host ends first, with the root token not cancelled. Then one observation: the step starts after the wait for the engine ended. A carrier counts each call of its `zero`, `one`, `add`, `mul` and `div_checked`, so a rule of the step that runs moves the count.

@@ -168,11 +168,14 @@ tokio runtime of its caller, and it builds no runtime and no pool. It
 holds a root token, a tracker of its own tasks, and an `Engine` whose
 token is a child of the root. `spawn_filter` is the streaming run, the
 Bayes filter of a `FilterModel`. Observations come in and posteriors go
-out, each through a bounded `mpsc` channel that loses nothing. Each step
-is one `run_normalized` of a graph of two variables, spawned on the engine.
-A step that fails sends its error and ends the stream; an observation of
-mass 0 fails with `ZeroSum`. `shutdown_within(bound)` cancels the root, closes both
-trackers, and then waits at most `bound`. Its report gives `drained` and
+out, each through a bounded `mpsc` channel. Before the cancel, a sender
+and the task wait for a free slot. Each step is one `run_normalized` of
+a graph of two variables, spawned on the engine. The stream ends after
+the first error item; an observation of mass 0 fails with `ZeroSum`.
+After the cancel, the queued observations are dropped. The item of a
+step that ended is sent when a slot is free, and dropped otherwise.
+`shutdown_within(bound)` cancels the root, closes both trackers, and
+then waits at most `bound`. Its report gives `drained` and
 `remaining`, the count of the live tasks of the host and of the runs of
 the engine. It counts no pool job. When the bound elapses, a pool job
 inside a rule has not returned. Its result goes nowhere. The tests of the

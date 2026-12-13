@@ -10,7 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `Host::spawn_filter`, the streaming run: the Bayes filter of a
   `FilterModel`. An observation stream and a posterior stream, each a
-  bounded `mpsc` channel that loses nothing. Each step is one
+  bounded `mpsc` channel. Before the cancel, a sender and the task wait
+  for a free slot. After the cancel, the queued observations are dropped,
+  and the item of a step that ended is sent only to a free slot. Each
+  step is one
   `run_normalized` of a graph of two variables, through
   `Engine::spawn_run_normalized`.
 - `FilterModel`, `ModelError`, `Filter`, `Posterior`, `StepError` and

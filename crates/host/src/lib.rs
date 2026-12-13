@@ -9,6 +9,7 @@ use tendrel_engine::{Engine, EngineError, Executor, StaticScheduler};
 use tendrel_graph::FactorGraph;
 use thiserror::Error;
 use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -151,7 +152,7 @@ pub enum FilterEnd {
 pub struct Filter<P> {
     /// The sender of the observations.
     pub observations: mpsc::Sender<usize>,
-    /// The receiver of one item for each observation, in order.
+    /// The receiver of the items of the task, in the order of the observations. The task sends at most one item for each observation that it read, and no item for an observation after the first `Err`.
     pub posteriors: mpsc::Receiver<Result<Posterior<P>, StepError>>,
     /// The handle of the task. A panic of a step is a panic of the task.
     pub task: JoinHandle<FilterEnd>,
@@ -188,7 +189,7 @@ impl Host {
         &self.engine
     }
 
-    /// Two bounded channels of `capacity` slots each, and one task of the tracker on the tokio runtime of the calling thread. For each observation in order, the task runs one step and sends one item: `Ok` with the posterior and its index, or `Err` with the error of the step. A step at index 0 starts from the prior of `model`, and a step at index `t` above 0 from the posterior `t - 1`. A step calls `Engine::spawn_run_normalized` of the engine of the host with `StaticScheduler` on the graph of `FilterModel::step_graph` and awaits the handle; its posterior is the belief of x. The task awaits a step that started to its end, also after the cancel. The loss rule of each stream is none: a sender of the observation stream waits for a free slot, the task reads each observation in order, and it waits for a free slot of the posterior stream to send the item of each observation that it read. The task ends at the first `Err`, after it sent it; when the root token is cancelled; when each observation sender is dropped and the input is empty; and when the posterior receiver is dropped. After the cancel, the observations that the input holds and an item that waits for a slot of the output are dropped. The handle of the task resolves to the way in which it ended, and holds the panic of a step. It panics when `capacity` is 0 and when the calling thread has no tokio runtime.
+    /// Two bounded channels of `capacity` slots each, and one task of the tracker on the tokio runtime of the calling thread. For each observation that it reads, in order, the task runs one step, whose item is `Ok` with the posterior and its index, or `Err` with the error of the step. A step at index 0 starts from the prior of `model`, and a step at index `t` above 0 from the posterior `t - 1`. A step calls `Engine::spawn_run_normalized` of the engine of the host with `StaticScheduler` on the graph of `FilterModel::step_graph` and awaits the handle; its posterior is the belief of x. The task awaits a step that started to its end, also after the cancel. The loss rule of each stream: a sender of the observation stream waits for a free slot; before the cancel, the task reads each observation in order and waits for a free slot of the posterior stream to send the item of each observation that it read; after the cancel, the observations that the input holds are dropped, and the item of a step that ended is sent when the posterior stream has a free slot and dropped otherwise. The task ends after it sent the first `Err`; when the root token is cancelled; when each observation sender is dropped and the input is empty; and when the posterior receiver is dropped. No item is sent for an observation after the first `Err`. The handle of the task resolves to the way in which it ended, and holds the panic of a step. It panics when `capacity` is 0 and when the calling thread has no tokio runtime.
     pub fn spawn_filter<P: ProbCarrier + 'static>(
         &self,
         model: Arc<FilterModel<P>>,
@@ -219,15 +220,23 @@ impl Host {
                     }
                     Err(_) => true,
                 };
-                tokio::select! {
+                let permit = tokio::select! {
                     biased;
-                    () = token.cancelled() => return FilterEnd::Cancelled { steps },
-                    sent = to_output.send(item) => {
-                        if sent.is_err() {
-                            return FilterEnd::OutputClosed { steps };
-                        }
+                    () = token.cancelled() => {
+                        let posterior = usize::from(!failed);
+                        return match to_output.try_send(item) {
+                            Ok(()) => FilterEnd::Cancelled { steps: steps + posterior },
+                            Err(TrySendError::Full(_) | TrySendError::Closed(_)) => {
+                                FilterEnd::Cancelled { steps }
+                            }
+                        };
                     }
-                }
+                    permit = to_output.reserve() => permit,
+                };
+                let Ok(permit) = permit else {
+                    return FilterEnd::OutputClosed { steps };
+                };
+                permit.send(item);
                 if failed {
                     return FilterEnd::StepFailed { steps };
                 }
