@@ -27,9 +27,12 @@ impl FactorId {
     }
 }
 
-/// The reason for which `FactorGraph::new` rejects its input.
+/// The reason for which `FactorGraph::new` or `FactorGraph::with_table` rejects its input.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum GraphError {
+    /// The graph of `FactorGraph::with_table` has no factor at position `factor`.
+    #[error("the graph has no factor {factor}")]
+    UnknownFactor { factor: usize },
     /// The scope of the factor at position `factor` names `variable`, and the graph has no variable at that position.
     #[error("factor {factor} names the unknown variable {variable}")]
     UnknownVariable { factor: usize, variable: usize },
@@ -95,6 +98,31 @@ impl<R> FactorGraph<R> {
         Ok(Self {
             cardinalities,
             scopes,
+            tables,
+        })
+    }
+
+    /// A copy of the graph in which `factor` has the table `table`, with each other cardinality, scope and table of the graph. It returns `UnknownFactor` when the graph has no factor at the position of `factor`, and `TableLength` when the length of `table` is not the length of the table of `factor`, in that order.
+    pub fn with_table(&self, factor: FactorId, table: Vec<R>) -> Result<Self, GraphError>
+    where
+        R: Clone,
+    {
+        let old = self
+            .tables
+            .get(factor.0)
+            .ok_or(GraphError::UnknownFactor { factor: factor.0 })?;
+        if table.len() != old.len() {
+            return Err(GraphError::TableLength {
+                factor: factor.0,
+                expected: old.len(),
+                found: table.len(),
+            });
+        }
+        let mut tables = self.tables.clone();
+        tables[factor.0] = table;
+        Ok(Self {
+            cardinalities: self.cardinalities.clone(),
+            scopes: self.scopes.clone(),
             tables,
         })
     }
@@ -327,12 +355,15 @@ impl Schedule {
     }
 }
 
-/// The reason for which a graph has no schedule by levels.
+/// The reason for which a graph, or a graph with a list of changed factors, has no schedule by levels.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ScheduleError {
     /// `is_tree()` of the graph is `false`.
     #[error("the incidence graph is not a tree")]
     NotATree,
+    /// The list of changed factors of a scheduler names the position `factor`, and the graph has no factor at that position.
+    #[error("the graph has no factor {factor}")]
+    UnknownFactor { factor: usize },
 }
 
 /// The schedule of `graph` by levels, or `NotATree` when `is_tree()` of the graph is `false`. The schedule holds two messages for each pair of a factor and a variable of its scope: one from the variable to the factor, and one from the factor to the variable. The level of a message is 0 when `FactorGraph::inputs` gives it no message, and 1 plus the highest level of its inputs in other cases. The levels are in order from level 0, and the messages of one level are in the order of `MessageId`.
