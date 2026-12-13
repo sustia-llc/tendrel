@@ -30,6 +30,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `crates/bench/tests/hmm.rs`: the cells at `T = 8` against the
   forward-backward file, with the counts of the levels, the messages and
   the pool calls.
+- `crates/bench/results/2026-12-13-rxinfer.md` and its folder: five runs
+  of the grid `rxinfer` and of `hmm.jl time` at each cell, and the
+  decision rule of P12 on them.
 
 ### Changed
 
