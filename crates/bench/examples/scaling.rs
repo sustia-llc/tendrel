@@ -1,4 +1,4 @@
-//! The example `scaling` of `tendrel-bench`. Its one argument is the name of a grid: `smoke`, `size`, `cores`, `workers`, `kind`, `reference` or `update`. It builds the rows of the grid and passes them, with stdout, to `tendrel_bench::write_grid`, which writes the header line and one line for each row in the order of the grid. It returns an error for no argument, for more than one argument, for an argument that is not UTF-8, for a name that is no grid, and for an error of `write_grid`, with the name of the grid.
+//! The example `scaling` of `tendrel-bench`. Its one argument is the name of a grid: `smoke`, `size`, `cores`, `workers`, `kind`, `reference`, `update` or `rxinfer`. It builds the rows of the grid and passes them, with stdout, to `tendrel_bench::write_grid`, which writes the header line and one line for each row in the order of the grid. It returns an error for no argument, for more than one argument, for an argument that is not UTF-8, for a name that is no grid, and for an error of `write_grid`, with the name of the grid.
 
 use anyhow::{Context, bail};
 use tendrel_bench::{
@@ -6,7 +6,7 @@ use tendrel_bench::{
 };
 
 /// The names of the grids.
-const GRIDS: [&str; 7] = [
+const GRIDS: [&str; 8] = [
     "smoke",
     "size",
     "cores",
@@ -14,6 +14,7 @@ const GRIDS: [&str; 7] = [
     "kind",
     "reference",
     "update",
+    "rxinfer",
 ];
 
 /// The cell of the model of `family` with `size` and `c` at the pool size `pool`, with the carrier `f64`, `run_normalized`, `spawned`, and a multi-thread runtime of 2 workers.
@@ -48,9 +49,10 @@ fn update_kinds(kind: Kind) -> [Kind; 2] {
     }
 }
 
-/// The grid `smoke`: `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` at pool 2, and then `uniform_tree(3, 2)` at pool 2 with `run_normalized_changed`, `update_normalized`, `run_changed` and `update`, in that order, each with 1 warm-up call and 3 samples.
+/// The grid `smoke`: `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` at pool 2, then `uniform_tree(3, 2)` at pool 2 with `run_normalized_changed`, `update_normalized`, `run_changed` and `update`, and then the hidden Markov model with `T` of 8 and `c` of 4 at pool 2 with `run_normalized` and `build_run_normalized`, in that order, each with 1 warm-up call and 3 samples.
 fn smoke() -> Vec<Row> {
     let tree = cell(Family::Tree, 3, 2, 2);
+    let hmm = cell(Family::Hmm, 8, 4, 2);
     [
         cell(Family::Chain, 8, 2, 2),
         tree,
@@ -63,6 +65,7 @@ fn smoke() -> Vec<Row> {
             .flat_map(update_kinds)
             .map(|kind| Cell { kind, ..tree }),
     )
+    .chain([Kind::RunNormalized, Kind::BuildRunNormalized].map(|kind| Cell { kind, ..hmm }))
     .map(|cell| Row {
         cell,
         warmups: 1,
@@ -179,6 +182,24 @@ fn reference() -> Vec<Row> {
     ]
 }
 
+/// The grid `rxinfer`: the hidden Markov model with `c` of 4 and of 16, and for each `c` with `T` of 1024, 4096 and 16384, for each `T` at pool 1 and at pool 22, and for each pool with `run_normalized` and `build_run_normalized`, in that nesting order.
+fn rxinfer() -> Vec<Row> {
+    let mut rows = Vec::new();
+    for c in [4, 16] {
+        for t in [1024, 4096, 16384] {
+            for pool in [1, 22] {
+                for kind in [Kind::RunNormalized, Kind::BuildRunNormalized] {
+                    rows.push(row(Cell {
+                        kind,
+                        ..cell(Family::Hmm, t, c, pool)
+                    }));
+                }
+            }
+        }
+    }
+    rows
+}
+
 /// The rows of the grid `name`, or an error for a name that is not in `GRIDS`.
 fn grid(name: &str) -> anyhow::Result<Vec<Row>> {
     match name {
@@ -189,6 +210,7 @@ fn grid(name: &str) -> anyhow::Result<Vec<Row>> {
         "kind" => Ok(kind()),
         "reference" => Ok(reference()),
         "update" => Ok(update()),
+        "rxinfer" => Ok(rxinfer()),
         other => bail!(
             "no grid has the name {other}: the grids are {}",
             GRIDS.join(", ")

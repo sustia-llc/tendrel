@@ -1,0 +1,3 @@
+engine	K	T	seed	span	warmups	samples	min_ns	median_ns	max_ns
+rxinfer-6.2.0	4	1024	1	infer	2	15	82246367	87320824	162150984
+rxinfer-6.2.0	4	1024	1	inference	2	15	15392515	16371727	18344962

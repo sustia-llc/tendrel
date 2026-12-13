@@ -4,6 +4,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-13
+
+### Added
+
+- `crates/bench/julia/`: a Julia project on RxInfer `6.2.0` with its
+  manifest, and the script `hmm.jl`. `hmm.jl data K T seed` draws a hidden
+  Markov model with `StableRNG(seed)` and writes the model, the symbols
+  and the forward-backward posteriors to `data/`. `hmm.jl time K T seed`
+  times `infer` on those files, as the whole call and as the span from
+  `BeforeInferenceEvent` to `AfterInferenceEvent`. Each RxInfer result is
+  checked against the forward-backward file within `1e-14`.
+- `crates/bench/julia/data/`: the files of `K` in 4 and 16 and `T` in
+  1024, 4096 and 16384, and of `K = 4`, `T = 8`, at seed 1.
+- `Family::Hmm` of `tendrel-bench`: the model of those files, with `size`
+  as `T` and `c` as `K`. `measure` checks each belief entry against the
+  forward-backward file within `HMM_BOUND` (`1e-14`). `HMM_DATA` is the
+  folder of the files, and `HMM_SEED` the seed in their names.
+- `Kind::BuildRunNormalized`: `run_normalized` with the build of the
+  graph inside the clock.
+- `BenchError::HmmCell`, `HmmRead`, `HmmParse` and `BeliefBound`, and
+  `HmmParseFailure`.
+- The grid `rxinfer` of the example `scaling`: `Family::Hmm` at `K` in 4
+  and 16, `T` in 1024, 4096 and 16384, pool 1 and 22, with
+  `run_normalized` and `build_run_normalized`. The grid `smoke` has the
+  two kinds at `K = 4`, `T = 8`.
+- `crates/bench/tests/hmm.rs`: the cells at `T = 8` against the
+  forward-backward file, with the counts of the levels, the messages and
+  the pool calls.
+- `crates/bench/results/2026-12-13-rxinfer.md` and its folder: five runs
+  of the grid `rxinfer` and of `hmm.jl time` at each cell, and the
+  decision rule of P12 on them.
+
+### Changed
+
+- The text of `BenchError::Size` names the family without `uniform_`.
+
 ## [0.6.2] - 2026-12-13
 
 ### Added
