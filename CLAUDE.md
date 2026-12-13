@@ -8,7 +8,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/host` (`tendrel-host`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.6.0` the Lean library holds 83 theorems, and
+above it. At `v0.6.1` the Lean library holds 83 theorems, and
 `THEOREM_MAP.md` has 30 rows.
 
 ## Build & Test
@@ -34,8 +34,8 @@ Run each command in its own shell call, with its output in a log file.
   exit 0),
   `cargo run --locked -p tendrel-bench --example scaling -- smoke` (must
   exit 0) and
-  `cargo run --locked -p tendrel-host --example host -- 2 4 signal` (must exit
-  0).
+  `cargo run --locked -p tendrel-host --example host -- 2 4 1000 signal`
+  (must exit 0).
 - Wasm gate:
   `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`
   and `cargo check --locked --lib -p tendrel-core --target wasm32-wasip1`.

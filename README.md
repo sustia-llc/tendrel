@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.6.0` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.1` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -58,7 +58,7 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.0`, the Lean library holds 83 theorems in seven modules, and
+At `v0.6.1`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
@@ -166,13 +166,18 @@ is 0 on `f64`.
 `crates/host` holds the package `tendrel-host`. Its `Host` runs on the
 tokio runtime of its caller, and it builds no runtime and no pool. It
 holds a root token, a tracker of its own tasks, and an `Engine` whose
-token is a child of the root. `spawn_echo` is a round trip through two
-bounded channels. `shutdown_within(bound)` cancels the root, closes both
+token is a child of the root. `spawn_filter` is the streaming run, the
+Bayes filter of a `FilterModel`. Observations come in and posteriors go
+out, each through a bounded `mpsc` channel that loses nothing. Each step
+is one `run_normalized` of a graph of two variables, spawned on the engine.
+A step that fails sends its error and ends the stream; an observation of
+mass 0 fails with `ZeroSum`. `shutdown_within(bound)` cancels the root, closes both
 trackers, and then waits at most `bound`. Its report gives `drained` and
-`remaining`, the count of the live tasks of the host and of the engine.
-When the bound elapses, a pool job inside a rule has not returned. Its
-result goes nowhere. No row of `THEOREM_MAP.md` is on a test of this
-crate.
+`remaining`, the count of the live tasks of the host and of the runs of
+the engine. It counts no pool job. When the bound elapses, a pool job
+inside a rule has not returned. Its result goes nowhere. The tests of the
+filter compare each posterior with `peluang::filter::step`. No row of
+`THEOREM_MAP.md` is on a test of this crate.
 
 The caller sets both counts. After the build of a multi-thread runtime of
 `w` workers and a pool of `p` threads, the example `host` asserts that the
@@ -233,12 +238,14 @@ take the Cargo dependency.
     `kind` and `reference`.
   - `results/`: the lines of the timing runs.
 - `crates/host`: the package `tendrel-host`.
-  - `Host`: a root token, a tracker, an engine, `spawn_echo`, `shutdown`
+  - `Host`: a root token, a tracker, an engine, `spawn_filter`, `shutdown`
     and `shutdown_within`.
+  - `FilterModel`, `Filter`, `Posterior`, `StepError` and `FilterEnd`: the
+    model, the channel ends, the items and the end of the filter.
   - `ShutdownReport`: `drained` and `remaining`.
   - `examples/host.rs`: a runtime of `<workers>` workers, a pool of
-    `<pool>` threads, a round trip of 1000 items, the report of the
-    shutdown, and `ctrl_c` with the argument `signal`.
+    `<pool>` threads, a filter stream of `<observations>` observations,
+    the report of the shutdown, and `ctrl_c` with the argument `signal`.
 - `crates/rules/tests/formalization_lean/`: the witness tests, each with the
   line `/// THEOREM_MAP: <id>`.
 - `lean/`: the Lake project, pinned by `lean/lean-toolchain`,
@@ -313,7 +320,7 @@ cargo clippy --all-targets -- -D warnings
 cargo nextest run
 cargo run --locked -p tendrel-engine --example factor_tree
 cargo run --locked -p tendrel-bench --example scaling -- smoke
-cargo run --locked -p tendrel-host --example host -- 2 4 signal
+cargo run --locked -p tendrel-host --example host -- 2 4 1000 signal
 cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
 cargo check --locked --lib -p tendrel-core --target wasm32-wasip1
 # scripts and bridge (no Lean needed)
