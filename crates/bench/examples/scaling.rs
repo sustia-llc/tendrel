@@ -1,4 +1,4 @@
-//! The example `scaling` of `tendrel-bench`. Its one argument is the name of a grid: `smoke`, `size`, `cores`, `workers`, `kind` or `reference`. It builds the rows of the grid and passes them, with stdout, to `tendrel_bench::write_grid`, which writes the header line and one line for each row in the order of the grid. It returns an error for no argument, for more than one argument, for an argument that is not UTF-8, for a name that is no grid, and for an error of `write_grid`, with the name of the grid.
+//! The example `scaling` of `tendrel-bench`. Its one argument is the name of a grid: `smoke`, `size`, `cores`, `workers`, `kind`, `reference` or `update`. It builds the rows of the grid and passes them, with stdout, to `tendrel_bench::write_grid`, which writes the header line and one line for each row in the order of the grid. It returns an error for no argument, for more than one argument, for an argument that is not UTF-8, for a name that is no grid, and for an error of `write_grid`, with the name of the grid.
 
 use anyhow::{Context, bail};
 use tendrel_bench::{
@@ -6,7 +6,15 @@ use tendrel_bench::{
 };
 
 /// The names of the grids.
-const GRIDS: [&str; 6] = ["smoke", "size", "cores", "workers", "kind", "reference"];
+const GRIDS: [&str; 7] = [
+    "smoke",
+    "size",
+    "cores",
+    "workers",
+    "kind",
+    "reference",
+    "update",
+];
 
 /// The cell of the model of `family` with `size` and `c` at the pool size `pool`, with the carrier `f64`, `run_normalized`, `spawned`, and a multi-thread runtime of 2 workers.
 fn cell(family: Family, size: usize, c: usize, pool: usize) -> Cell {
@@ -32,20 +40,39 @@ fn row(cell: Cell) -> Row {
     }
 }
 
-/// The grid `smoke`: `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` at pool 2, each with 1 warm-up call and 3 samples.
-fn smoke() -> Vec<Row> {
-    [(Family::Chain, 8), (Family::Tree, 3), (Family::Star, 9)]
-        .into_iter()
-        .map(|(family, size)| Row {
-            cell: cell(family, size, 2, 2),
-            warmups: 1,
-            samples: 3,
-        })
-        .collect()
+/// The kind of the static run on the changed model and the kind of the update of a cell of `kind`: `run_changed` and `update` for `run`, and `run_normalized_changed` and `update_normalized` for each other kind.
+fn update_kinds(kind: Kind) -> [Kind; 2] {
+    match kind {
+        Kind::Run => [Kind::RunChanged, Kind::Update],
+        _ => [Kind::RunNormalizedChanged, Kind::UpdateNormalized],
+    }
 }
 
-/// The grid `size`: each model at pool 1 and then at pool 22. The models, in order: `uniform_chain(n, 2)` for `n` in 1024, 4096, 16384 and 65536, `uniform_tree(d, 2)` for `d` in 9, 11, 13 and 15, `uniform_tree(d, 16)` for `d` in 9, 11 and 13, `uniform_tree(d, 64)` for `d` in 7, 9 and 11, and `uniform_star(n, 2)` with `run` for `n` in 257, 513, 1025, 2049 and 4097.
-fn size() -> Vec<Row> {
+/// The grid `smoke`: `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` at pool 2, and then `uniform_tree(3, 2)` at pool 2 with `run_normalized_changed`, `update_normalized`, `run_changed` and `update`, in that order, each with 1 warm-up call and 3 samples.
+fn smoke() -> Vec<Row> {
+    let tree = cell(Family::Tree, 3, 2, 2);
+    [
+        cell(Family::Chain, 8, 2, 2),
+        tree,
+        cell(Family::Star, 9, 2, 2),
+    ]
+    .into_iter()
+    .chain(
+        [tree.kind, Kind::Run]
+            .into_iter()
+            .flat_map(update_kinds)
+            .map(|kind| Cell { kind, ..tree }),
+    )
+    .map(|cell| Row {
+        cell,
+        warmups: 1,
+        samples: 3,
+    })
+    .collect()
+}
+
+/// The models of the grid `size`, at pool 1, in order: `uniform_chain(n, 2)` for `n` in 1024, 4096, 16384 and 65536, `uniform_tree(d, 2)` for `d` in 9, 11, 13 and 15, `uniform_tree(d, 16)` for `d` in 9, 11 and 13, `uniform_tree(d, 64)` for `d` in 7, 9 and 11, and `uniform_star(n, 2)` with `run` for `n` in 257, 513, 1025, 2049 and 4097.
+fn size_models() -> Vec<Cell> {
     let mut models: Vec<Cell> = Vec::new();
     for n in [1024, 4096, 16384, 65536] {
         models.push(cell(Family::Chain, n, 2, 1));
@@ -66,8 +93,29 @@ fn size() -> Vec<Row> {
         });
     }
     models
+}
+
+/// The grid `size`: each model of `size_models` at pool 1 and then at pool 22.
+fn size() -> Vec<Row> {
+    size_models()
         .into_iter()
         .flat_map(|model| [1, 22].map(|pool| row(Cell { pool, ..model })))
+        .collect()
+}
+
+/// The grid `update`: each model of `size_models` at pool 22, first with the static run on the changed model and then with the update, by `update_kinds` of the kind of the model.
+fn update() -> Vec<Row> {
+    size_models()
+        .into_iter()
+        .flat_map(|model| {
+            update_kinds(model.kind).map(|kind| {
+                row(Cell {
+                    kind,
+                    pool: 22,
+                    ..model
+                })
+            })
+        })
         .collect()
 }
 
@@ -140,6 +188,7 @@ fn grid(name: &str) -> anyhow::Result<Vec<Row>> {
         "workers" => Ok(workers()),
         "kind" => Ok(kind()),
         "reference" => Ok(reference()),
+        "update" => Ok(update()),
         other => bail!(
             "no grid has the name {other}: the grids are {}",
             GRIDS.join(", ")

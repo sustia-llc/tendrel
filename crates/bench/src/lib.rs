@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 
 use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{
-    Engine, EngineError, Executor, ExecutorError, Outcome, StaticScheduler, run, run_normalized,
+    Engine, EngineError, Executor, ExecutorError, Outcome, Session, StaticScheduler, run,
+    run_normalized,
 };
-use tendrel_graph::{FactorGraph, GraphError, ScheduleError, levels};
+use tendrel_graph::{FactorGraph, FactorId, GraphError, ScheduleError, levels};
 use thiserror::Error;
 use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinError;
@@ -86,21 +87,53 @@ impl fmt::Display for Carrier {
     }
 }
 
-/// The function of the engine that a call of a cell runs, with `StaticScheduler`.
+/// The function of the engine that a call of a cell runs, and the graph that it runs on. The model is the graph of the family and the size of the cell, and the changed model is that graph with each entry of factor 0 set to `u + u` (`Semiring::add`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// `run`. The hand value of each belief entry is the one of the carrier.
+    /// `run` with `StaticScheduler` on the model. The hand value of each belief entry is the one of the carrier.
     Run,
-    /// `run_normalized`. The hand value of each belief entry is `u`.
+    /// `run_normalized` with `StaticScheduler` on the model. The hand value of each belief entry is `u`.
     RunNormalized,
+    /// `run` with `StaticScheduler` on the changed model. The hand value of each belief entry is `one + one`.
+    RunChanged,
+    /// `run_normalized` with `StaticScheduler` on the changed model. The hand value of each belief entry is `u`.
+    RunNormalizedChanged,
+    /// `Session::update` of a session that `Session::start` built on the model, after `Session::set_table` gave factor 0 the table of the changed model. The hand value of each belief entry is `one + one`.
+    Update,
+    /// `Session::update` of a session that `Session::start_normalized` built on the model, after `Session::set_table` gave factor 0 the table of the changed model. The hand value of each belief entry is `u`.
+    UpdateNormalized,
+}
+
+impl Kind {
+    /// Whether the jobs of the kind return `normalize` of the result of their rule.
+    fn normalized(self) -> bool {
+        matches!(
+            self,
+            Self::RunNormalized | Self::RunNormalizedChanged | Self::UpdateNormalized
+        )
+    }
+
+    /// Whether the kind runs on the changed model.
+    fn changed(self) -> bool {
+        !matches!(self, Self::Run | Self::RunNormalized)
+    }
+
+    /// Whether the kind runs `Session::update`.
+    fn update(self) -> bool {
+        matches!(self, Self::Update | Self::UpdateNormalized)
+    }
 }
 
 impl fmt::Display for Kind {
-    /// Writes `run` or `run_normalized`.
+    /// Writes `run`, `run_normalized`, `run_changed`, `run_normalized_changed`, `update` or `update_normalized`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Run => "run",
             Self::RunNormalized => "run_normalized",
+            Self::RunChanged => "run_changed",
+            Self::RunNormalizedChanged => "run_normalized_changed",
+            Self::Update => "update",
+            Self::UpdateNormalized => "update_normalized",
         })
     }
 }
@@ -108,9 +141,9 @@ impl fmt::Display for Kind {
 /// The way in which a call of a cell polls the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drive {
-    /// Inside `block_on`, the call awaits the handle of `Engine::spawn_run` or of `Engine::spawn_run_normalized`.
+    /// Inside `block_on`, the call awaits the handle of `Engine::spawn_run` or of `Engine::spawn_run_normalized`. For `Kind::Update` and `Kind::UpdateNormalized` it awaits the handle of `tokio::spawn` of a future that owns the session and awaits `Session::update` with the token of the engine: that task is not on the tracker of the engine.
     Spawned,
-    /// `block_on` polls the future of `run` or of `run_normalized`, with a new `CancellationToken`.
+    /// `block_on` polls the future of the function of the kind, with a new `CancellationToken`.
     Direct,
 }
 
@@ -177,9 +210,11 @@ pub struct Row {
     pub samples: usize,
 }
 
-/// What `measure` returns for one cell: four counts and the time of each sample.
+/// What `measure` returns for one cell: five counts and the time of each sample.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Measurement {
+    /// The count of the warm-up calls that ran, each with its result checked and with no record of its time.
+    pub warmups: usize,
     /// The count of the variables of the graph.
     pub variables: usize,
     /// The count of the levels of `levels(graph)`.
@@ -264,72 +299,134 @@ pub enum BenchError {
         observed: String,
         expected: String,
     },
-    /// `measure` returned the error `source` for the row `row` of a grid in `write_grid`.
-    #[error("the row {row:?} of the grid has no measurement")]
+    /// `measure` returned the error `source` for the row `row` of a grid in `write_grid`. `columns` holds the columns of the row, as `GridStep::Line` does.
+    #[error("the row {columns} of the grid has no measurement")]
     Row {
         row: Row,
+        columns: String,
         #[source]
         source: Box<BenchError>,
     },
-    /// A write or a flush of `write_grid` returned the error `0`.
-    #[error("a line of the grid was not written")]
-    Write(#[source] io::Error),
+    /// The write or the flush `step` of `write_grid` returned the error `source`.
+    #[error("the grid was not written: {step} failed")]
+    Write {
+        step: GridStep,
+        #[source]
+        source: io::Error,
+    },
 }
 
-/// The graph of `variables` variables of cardinality `c` where, for `i` from 1 to `variables - 1`, the factor at the position `i - 1` has the scope `[parent(i), i]` and a table of `c * c` entries `u`. It returns `TableSize` when `c * c` overflows `usize`.
+/// The step of `write_grid` that returned an error of the writer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GridStep {
+    /// The write of the header line.
+    Header,
+    /// The write of the line of `row`. `columns` holds the family, the size, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, and the counts of the warm-up calls and of the samples, in that order, with a tab between two columns.
+    Line { row: Row, columns: String },
+    /// A flush of the writer, after the header line or after the line of a row.
+    Flush,
+}
+
+impl fmt::Display for GridStep {
+    /// Writes `the write of the header line`, `the write of the line of the row ` followed by the columns of the row, or `a flush`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Header => f.write_str("the write of the header line"),
+            Self::Line { columns, .. } => write!(f, "the write of the line of the row {columns}"),
+            Self::Flush => f.write_str("a flush"),
+        }
+    }
+}
+
+/// The columns of `row` that the row sets, in the order of `COLUMNS`, with a tab between two columns: the family, the size, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, and the counts of the warm-up calls and of the samples.
+fn row_columns(row: &Row) -> String {
+    let Row {
+        cell,
+        warmups,
+        samples,
+    } = row;
+    [
+        cell.family.to_string(),
+        cell.size.to_string(),
+        cell.c.to_string(),
+        cell.carrier.to_string(),
+        cell.kind.to_string(),
+        cell.drive.to_string(),
+        cell.flavor.to_string(),
+        cell.workers.to_string(),
+        cell.pool.to_string(),
+        warmups.to_string(),
+        samples.to_string(),
+    ]
+    .join("\t")
+}
+
+/// The graph of `variables` variables of cardinality `c` where, for `i` from 1 to `variables - 1`, the factor at the position `i - 1` has the scope `[parent(i), i]` and a table of `c * c` entries, each `first` for the factor at the position 0 and `u` for each other factor. It returns `TableSize` when `c * c` overflows `usize`.
 fn pairwise<R: Semiring>(
     variables: usize,
     c: usize,
     u: &R,
+    first: &R,
     parent: impl Fn(usize) -> usize,
 ) -> Result<FactorGraph<R>, BenchError> {
     let entries = c.checked_mul(c).ok_or(BenchError::TableSize { c })?;
     let factors = (1..variables)
-        .map(|i| (vec![parent(i), i], vec![u.clone(); entries]))
+        .map(|i| {
+            let entry = if i == 1 { first } else { u };
+            (vec![parent(i), i], vec![entry.clone(); entries])
+        })
         .collect();
     Ok(FactorGraph::new(vec![c; variables], factors)?)
 }
 
-/// The chain of `n` variables of cardinality `c`, for `n` of 2 or more: for `i` from 1 to `n - 1`, one factor on `[i - 1, i]` with `c * c` entries `u`. It returns `Size` for `n` below 2, and `TableSize` when `c * c` overflows `usize`.
-pub fn uniform_chain<R: Semiring>(n: usize, c: usize, u: &R) -> Result<FactorGraph<R>, BenchError> {
-    if n < 2 {
+/// The graph of `uniform_chain`, `uniform_tree` or `uniform_star` for `family`, with `size`, `c` and `u`, where each entry of the factor at the position 0 is `first`. It returns the errors of that function.
+fn model<R: Semiring>(
+    family: Family,
+    size: usize,
+    c: usize,
+    u: &R,
+    first: &R,
+) -> Result<FactorGraph<R>, BenchError> {
+    let least = match family {
+        Family::Chain => 2,
+        Family::Tree => 1,
+        Family::Star => 3,
+    };
+    if size < least {
         return Err(BenchError::Size {
-            family: Family::Chain,
-            size: n,
-            least: 2,
+            family,
+            size,
+            least,
         });
     }
-    pairwise(n, c, u, |i| i - 1)
+    match family {
+        Family::Chain => pairwise(size, c, u, first, |i| i - 1),
+        Family::Tree => {
+            let variables = size
+                .checked_add(1)
+                .and_then(|shift| u32::try_from(shift).ok())
+                .and_then(|shift| 1usize.checked_shl(shift))
+                .map(|power| power - 1)
+                .ok_or(BenchError::VariableCount { d: size })?;
+            pairwise(variables, c, u, first, |i| (i - 1) / 2)
+        }
+        Family::Star => pairwise(size, c, u, first, |_| 0),
+    }
+}
+
+/// The chain of `n` variables of cardinality `c`, for `n` of 2 or more: for `i` from 1 to `n - 1`, one factor on `[i - 1, i]` with `c * c` entries `u`. It returns `Size` for `n` below 2, and `TableSize` when `c * c` overflows `usize`.
+pub fn uniform_chain<R: Semiring>(n: usize, c: usize, u: &R) -> Result<FactorGraph<R>, BenchError> {
+    model(Family::Chain, n, c, u, u)
 }
 
 /// The binary tree of depth `d` with `V = 2^(d+1) - 1` variables of cardinality `c`, for `d` of 1 or more: for `i` from 1 to `V - 1`, one factor on `[(i - 1) / 2, i]` with `c * c` entries `u`, where the division is that of integers. It returns `Size` for `d` of 0, `VariableCount` when `2^(d+1)` overflows `usize`, and `TableSize` when `c * c` overflows `usize`.
 pub fn uniform_tree<R: Semiring>(d: usize, c: usize, u: &R) -> Result<FactorGraph<R>, BenchError> {
-    if d < 1 {
-        return Err(BenchError::Size {
-            family: Family::Tree,
-            size: d,
-            least: 1,
-        });
-    }
-    let variables = d
-        .checked_add(1)
-        .and_then(|shift| u32::try_from(shift).ok())
-        .and_then(|shift| 1usize.checked_shl(shift))
-        .map(|power| power - 1)
-        .ok_or(BenchError::VariableCount { d })?;
-    pairwise(variables, c, u, |i| (i - 1) / 2)
+    model(Family::Tree, d, c, u, u)
 }
 
 /// The star of `n` variables of cardinality `c`, for `n` of 3 or more: for `i` from 1 to `n - 1`, one factor on `[0, i]` with `c * c` entries `u`. It returns `Size` for `n` below 3, and `TableSize` when `c * c` overflows `usize`.
 pub fn uniform_star<R: Semiring>(n: usize, c: usize, u: &R) -> Result<FactorGraph<R>, BenchError> {
-    if n < 3 {
-        return Err(BenchError::Size {
-            family: Family::Star,
-            size: n,
-            least: 3,
-        });
-    }
-    pairwise(n, c, u, |_| 0)
+    model(Family::Star, n, c, u, u)
 }
 
 /// What `measure` needs of a carrier: the value of `1 / c`, the test of two values by bits, and the text of a value.
@@ -370,7 +467,7 @@ impl HandValue for Exact {
     }
 }
 
-/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. Then it builds, once, the graph of the model in an `Arc`, the schedule `levels(graph)`, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. The hand value is the one of the carrier for `Kind::Run` and `1 / c` for `Kind::RunNormalized`. The measurement holds the time of each sample, and the counts `messages` and `pool_calls` of the last sample. A panic of a rule returns as `Join` with `Drive::Spawned`, and it resumes in `measure` with `Drive::Direct`.
+/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. Then it builds, once, the graph of the model, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: an error returns as `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below. Then `Session::set_table` gives factor 0 the table of the changed model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. The hand value of each kind is the one that `Kind` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, and the counts `messages` and `pool_calls` of the last sample. A panic of a rule returns as `Join` with `Drive::Spawned`, and it resumes in `measure` with `Drive::Direct`.
 pub fn measure(cell: &Cell, warmups: usize, samples: usize) -> Result<Measurement, BenchError> {
     match cell.carrier {
         Carrier::F64 => measure_on::<f64>(cell, warmups, samples),
@@ -378,10 +475,16 @@ pub fn measure(cell: &Cell, warmups: usize, samples: usize) -> Result<Measuremen
     }
 }
 
-/// Writes to `out` the header line, the names of `COLUMNS`, and then, for each row of `rows` in order, the line of its measurement `measure(&row.cell, row.warmups, row.samples)`, for each list of rows and each writer. A line ends with `\n` and holds 18 columns with a tab between two columns: the family, the size, the variable count, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, the counts of the warm-up calls and of the samples, `min_ns`, `median_ns` and `max_ns`, and the counts of the levels, of the messages and of the pool calls. It flushes `out` after each line, and it measures a row after the line of the row before it is flushed. It returns at the first error: `Row` with the row and the error of `measure`, with no line for that row, or `Write` with the error of a write or a flush.
+/// Writes to `out` the header line, the names of `COLUMNS`, and then, for each row of `rows` in order, the line of its measurement `measure(&row.cell, row.warmups, row.samples)`, for each list of rows and each writer. A line ends with `\n` and holds 18 columns with a tab between two columns: the family, the size, the variable count, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, the counts of the warm-up calls and of the samples, `min_ns`, `median_ns` and `max_ns`, and the counts of the levels, of the messages and of the pool calls. It flushes `out` after each line, and it measures a row after the line of the row before it is flushed. It returns at the first error: `Row` with the row, its columns and the error of `measure`, with no line for that row, or `Write` with the step, `Header`, `Line` with the row and its columns, or `Flush`, and the error of the writer.
 pub fn write_grid<W: Write>(rows: &[Row], mut out: W) -> Result<(), BenchError> {
-    writeln!(out, "{}", COLUMNS.join("\t")).map_err(BenchError::Write)?;
-    out.flush().map_err(BenchError::Write)?;
+    writeln!(out, "{}", COLUMNS.join("\t")).map_err(|source| BenchError::Write {
+        step: GridStep::Header,
+        source,
+    })?;
+    out.flush().map_err(|source| BenchError::Write {
+        step: GridStep::Flush,
+        source,
+    })?;
     for &row in rows {
         let Row {
             cell,
@@ -390,6 +493,7 @@ pub fn write_grid<W: Write>(rows: &[Row], mut out: W) -> Result<(), BenchError> 
         } = row;
         let measured = measure(&cell, warmups, samples).map_err(|source| BenchError::Row {
             row,
+            columns: row_columns(&row),
             source: Box::new(source),
         })?;
         let columns = [
@@ -412,8 +516,17 @@ pub fn write_grid<W: Write>(rows: &[Row], mut out: W) -> Result<(), BenchError> 
             measured.messages.to_string(),
             measured.pool_calls.to_string(),
         ];
-        writeln!(out, "{}", columns.join("\t")).map_err(BenchError::Write)?;
-        out.flush().map_err(BenchError::Write)?;
+        writeln!(out, "{}", columns.join("\t")).map_err(|source| BenchError::Write {
+            step: GridStep::Line {
+                row,
+                columns: row_columns(&row),
+            },
+            source,
+        })?;
+        out.flush().map_err(|source| BenchError::Write {
+            step: GridStep::Flush,
+            source,
+        })?;
     }
     Ok(())
 }
@@ -444,16 +557,33 @@ fn measure_on<P: HandValue>(
         return Err(BenchError::NoSamples);
     }
     let u = P::unit_fraction(cell.c);
-    let graph = Arc::new(match cell.family {
-        Family::Chain => uniform_chain(cell.size, cell.c, &u),
-        Family::Tree => uniform_tree(cell.size, cell.c, &u),
-        Family::Star => uniform_star(cell.size, cell.c, &u),
-    }?);
+    let base = model(cell.family, cell.size, cell.c, &u, &u)?;
+    let changed_entry = u.add(&u);
+    let graph = Arc::new(if cell.kind.changed() {
+        model(cell.family, cell.size, cell.c, &u, &changed_entry)?
+    } else {
+        base.clone()
+    });
     let variables = graph.cardinalities().len();
     let level_count = levels(&graph)?.levels().len();
-    let hand = match cell.kind {
-        Kind::Run => P::one(),
-        Kind::RunNormalized => u,
+    let model_hand = if cell.kind.normalized() { u } else { P::one() };
+    let hand = if cell.kind.changed() && !cell.kind.normalized() {
+        model_hand.add(&model_hand)
+    } else {
+        model_hand.clone()
+    };
+    let change: Option<(FactorId, Vec<P>)> = if cell.kind.update() {
+        let first = graph
+            .factors()
+            .next()
+            .expect("invariant: each model of a size that `model` accepts has a factor 0");
+        let table = graph
+            .table(first)
+            .expect("invariant: `first` is a factor of `graph`")
+            .to_vec();
+        Some((first, table))
+    } else {
+        None
     };
     let executor = Arc::new(Executor::with_num_threads(cell.pool)?);
     let runtime = match cell.flavor {
@@ -465,28 +595,44 @@ fn measure_on<P: HandValue>(
     .map_err(BenchError::Runtime)?;
     let engine = Engine::new(Arc::clone(&executor));
     let mut times_ns: Vec<u128> = Vec::new();
+    let mut warmup_calls = 0;
     let mut messages = 0;
     let mut pool_calls = 0;
     for recorded in repeat_n(false, warmups).chain(repeat_n(true, samples)) {
+        let start = if let Some((first, table)) = &change {
+            let token = CancellationToken::new();
+            let mut session = runtime.block_on(async {
+                if cell.kind.normalized() {
+                    Session::start_normalized(Arc::clone(&executor), base.clone(), token).await
+                } else {
+                    Session::start(Arc::clone(&executor), base.clone(), token).await
+                }
+            })?;
+            check_beliefs(variables, cell.c, session.outcome().beliefs(), &model_hand)?;
+            session.set_table(*first, table.clone()).expect(
+                "invariant: `first` is a factor of the model, and `table` has the length of its table",
+            );
+            Start::Session(session)
+        } else {
+            Start::Graph(Arc::clone(&graph))
+        };
         let before = executor.submitted();
-        let (elapsed, outcome) = one_call(cell, &runtime, &engine, &executor, &graph)?;
+        let (elapsed, ran) = one_call(cell, &runtime, &engine, start)?;
         pool_calls = executor.submitted() - before;
+        let outcome = ran.outcome();
         check_beliefs(variables, cell.c, outcome.beliefs(), &hand)?;
         messages = outcome.message_count();
         if recorded {
             times_ns.push(elapsed.as_nanos());
+        } else {
+            warmup_calls += 1;
         }
     }
-    let mut ordered = times_ns.clone();
-    ordered.sort_unstable();
-    let (Some(&min_ns), Some(&median_ns), Some(&max_ns)) = (
-        ordered.first(),
-        ordered.get(ordered.len().saturating_sub(1) / 2),
-        ordered.last(),
-    ) else {
+    let Some((min_ns, median_ns, max_ns)) = order_statistics(&times_ns) else {
         return Err(BenchError::NoSamples);
     };
     Ok(Measurement {
+        warmups: warmup_calls,
         variables,
         levels: level_count,
         messages,
@@ -498,41 +644,111 @@ fn measure_on<P: HandValue>(
     })
 }
 
-/// One call of `cell` in one `block_on` of `runtime`: the time on the clock and the outcome of the run. The clock starts inside `block_on`, before the call of `engine` for `Drive::Spawned` and before the call of `run` or of `run_normalized` on `executor` for `Drive::Direct`. It stops after the await and after the result went through `std::hint::black_box`. An error of the handle returns as `Join`, and an error of the run as `Engine`. A panic of a rule returns as `Join` with `Drive::Spawned`, and it resumes in this function with `Drive::Direct`.
+/// The least value of `times`, the value at the position `(k - 1) / 2` of `times` in increasing order, where `k` is the length of `times` and the division is that of integers, and the greatest value of `times`, for each list that is not empty. It returns `None` for an empty list.
+fn order_statistics(times: &[u128]) -> Option<(u128, u128, u128)> {
+    let mut ordered = times.to_vec();
+    ordered.sort_unstable();
+    Some((
+        *ordered.first()?,
+        *ordered.get(ordered.len().saturating_sub(1) / 2)?,
+        *ordered.last()?,
+    ))
+}
+
+/// What one call of a cell runs on: the graph of a static run, or a session whose `update` the call awaits.
+enum Start<P> {
+    /// The graph of `run` or of `run_normalized`.
+    Graph(Arc<FactorGraph<P>>),
+    /// The session of `Kind::Update` or of `Kind::UpdateNormalized`, with factor 0 changed.
+    Session(Session<P>),
+}
+
+/// What one call of a cell gives: the outcome of a static run, or the session after its `update` returned `Ok`.
+enum Ran<P> {
+    /// The outcome of `run` or of `run_normalized`.
+    Run(Outcome<P>),
+    /// The session after its `update`.
+    Update(Session<P>),
+}
+
+impl<P: HandValue> Ran<P> {
+    /// The outcome of the static run, or the outcome that the session holds.
+    fn outcome(&self) -> &Outcome<P> {
+        match self {
+            Self::Run(outcome) => outcome,
+            Self::Update(session) => session.outcome(),
+        }
+    }
+}
+
+/// `run_normalized` of `graph` with `StaticScheduler` when `normalized` is `true`, and `run` in other cases.
+async fn static_run<P: ProbCarrier + 'static>(
+    normalized: bool,
+    executor: Arc<Executor>,
+    graph: Arc<FactorGraph<P>>,
+    token: CancellationToken,
+) -> Result<Outcome<P>, EngineError> {
+    if normalized {
+        run_normalized(executor, graph, StaticScheduler, token).await
+    } else {
+        run(executor, graph, StaticScheduler, token).await
+    }
+}
+
+/// `Session::update` of `session` with `token`, and then the session.
+async fn session_update<P: HandValue>(
+    mut session: Session<P>,
+    token: CancellationToken,
+) -> Result<Session<P>, EngineError> {
+    session.update(&token).await?;
+    Ok(session)
+}
+
+/// One call of `cell` in one `block_on` of `runtime`: the time on the clock and what the call gave. With `Start::Graph` the call runs `run` or `run_normalized` on the graph, and with `Start::Session` it runs `Session::update` of the session. The clock starts inside `block_on`, before the call of `engine` or of `tokio::spawn` for `Drive::Spawned` and before the call of the function of the kind for `Drive::Direct`. With `Drive::Spawned` an update runs in a task of `tokio::spawn` with the token of `engine`, outside the tracker of `engine`. The clock stops after the await and after the result went through `std::hint::black_box`. An error of the handle returns as `Join`, and an error of the run as `Engine`. A panic of a rule returns as `Join` with `Drive::Spawned`, and it resumes in this function with `Drive::Direct`.
 fn one_call<P: HandValue>(
     cell: &Cell,
     runtime: &Runtime,
     engine: &Engine,
-    executor: &Arc<Executor>,
-    graph: &Arc<FactorGraph<P>>,
-) -> Result<(Duration, Outcome<P>), BenchError> {
-    let graph = Arc::clone(graph);
+    start: Start<P>,
+) -> Result<(Duration, Ran<P>), BenchError> {
+    let normalized = cell.kind.normalized();
     match cell.drive {
         Drive::Spawned => {
             let (elapsed, joined) = runtime.block_on(async {
-                let start = Instant::now();
-                let joined = black_box(match cell.kind {
-                    Kind::Run => engine.spawn_run(graph, StaticScheduler).await,
-                    Kind::RunNormalized => {
-                        engine.spawn_run_normalized(graph, StaticScheduler).await
+                let clock = Instant::now();
+                let joined = black_box(match start {
+                    Start::Graph(graph) if normalized => engine
+                        .spawn_run_normalized(graph, StaticScheduler)
+                        .await
+                        .map(|result| result.map(Ran::Run)),
+                    Start::Graph(graph) => engine
+                        .spawn_run(graph, StaticScheduler)
+                        .await
+                        .map(|result| result.map(Ran::Run)),
+                    Start::Session(session) => {
+                        tokio::spawn(session_update(session, engine.cancellation_token().clone()))
+                            .await
+                            .map(|result| result.map(Ran::Update))
                     }
                 });
-                (start.elapsed(), joined)
+                (clock.elapsed(), joined)
             });
             Ok((elapsed, joined.map_err(BenchError::Join)??))
         }
         Drive::Direct => {
-            let executor = Arc::clone(executor);
+            let executor = Arc::clone(engine.executor());
             let token = CancellationToken::new();
             let (elapsed, result) = runtime.block_on(async {
-                let start = Instant::now();
-                let result = black_box(match cell.kind {
-                    Kind::Run => run(executor, graph, StaticScheduler, token).await,
-                    Kind::RunNormalized => {
-                        run_normalized(executor, graph, StaticScheduler, token).await
+                let clock = Instant::now();
+                let result = black_box(match start {
+                    Start::Graph(graph) => static_run(normalized, executor, graph, token)
+                        .await
+                        .map(Ran::Run),
+                    Start::Session(session) => {
+                        session_update(session, token).await.map(Ran::Update)
                     }
                 });
-                (start.elapsed(), result)
+                (clock.elapsed(), result)
             });
             Ok((elapsed, result?))
         }
@@ -685,6 +901,294 @@ mod tests {
             .filter(|(_, observed, holds)| !holds(observed))
             .map(|(what, observed, _)| format!("{what}: observed {observed:?}"))
             .collect();
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn check_beliefs_returns_the_first_failure_in_order() {
+        let half = 0.5_f64;
+        let rows: Vec<(&str, Result<(), BenchError>, Expected)> = vec![
+            (
+                "belief 0 [0.5, 0.25] and belief 1 of 1 entry, expected BeliefEntry { variable: 0, entry: 1 }",
+                check_beliefs(2, 2, &[vec![0.5, 0.25], vec![0.5]], &half),
+                |r| {
+                    matches!(
+                        r,
+                        Err(BenchError::BeliefEntry {
+                            variable: 0,
+                            entry: 1,
+                            ..
+                        })
+                    )
+                },
+            ),
+            (
+                "belief 0 of 1 entry and belief 1 [0.25, 0.5], expected BeliefLength { variable: 0, observed: 1, expected: 2 }",
+                check_beliefs(2, 2, &[vec![0.5], vec![0.25, 0.5]], &half),
+                |r| {
+                    matches!(
+                        r,
+                        Err(BenchError::BeliefLength {
+                            variable: 0,
+                            observed: 1,
+                            expected: 2
+                        })
+                    )
+                },
+            ),
+            (
+                "belief 1 [0.25, 0.25], expected BeliefEntry { variable: 1, entry: 0 }",
+                check_beliefs(2, 2, &[vec![0.5, 0.5], vec![0.25, 0.25]], &half),
+                |r| {
+                    matches!(
+                        r,
+                        Err(BenchError::BeliefEntry {
+                            variable: 1,
+                            entry: 0,
+                            ..
+                        })
+                    )
+                },
+            ),
+            (
+                "belief 0 [0.25, 0.5, 0.5] for c 2, expected BeliefLength { variable: 0, observed: 3, expected: 2 }",
+                check_beliefs(1, 2, &[vec![0.25, 0.5, 0.5]], &half),
+                |r| {
+                    matches!(
+                        r,
+                        Err(BenchError::BeliefLength {
+                            variable: 0,
+                            observed: 3,
+                            expected: 2
+                        })
+                    )
+                },
+            ),
+            (
+                "2 beliefs for 3 variables, belief 0 [0.25, 0.5], expected BeliefCount { observed: 2, expected: 3 }",
+                check_beliefs(3, 2, &[vec![0.25, 0.5], vec![0.5, 0.5]], &half),
+                |r| {
+                    matches!(
+                        r,
+                        Err(BenchError::BeliefCount {
+                            observed: 2,
+                            expected: 3
+                        })
+                    )
+                },
+            ),
+        ];
+        let failures: Vec<String> = rows
+            .iter()
+            .filter(|(_, observed, holds)| !holds(observed))
+            .map(|(what, observed, _)| format!("{what}: observed {observed:?}"))
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    /// What `order_statistics` returns: the least value, the value at the index of the median and the greatest value.
+    type Statistics = Option<(u128, u128, u128)>;
+
+    #[test]
+    fn order_statistics_takes_the_index_of_each_count() {
+        let rows: Vec<(Vec<u128>, Statistics)> = vec![
+            (vec![], None),
+            (vec![10], Some((10, 10, 10))),
+            (vec![10, 20], Some((10, 10, 20))),
+            (vec![10, 20, 30], Some((10, 20, 30))),
+            (vec![10, 20, 30, 40], Some((10, 20, 40))),
+            (vec![10, 20, 30, 40, 50], Some((10, 30, 50))),
+            (vec![10, 20, 30, 40, 50, 60], Some((10, 30, 60))),
+            ((1..=15).map(|i| i * 10).collect(), Some((10, 80, 150))),
+        ];
+        let failures: Vec<String> = rows
+            .iter()
+            .filter_map(|(times, expected)| {
+                let observed = order_statistics(times);
+                (observed != *expected).then(|| {
+                    format!(
+                        "{} time(s) {times:?}: observed {observed:?}, expected {expected:?}",
+                        times.len()
+                    )
+                })
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn text_names_the_bits_of_a_value() {
+        let f64_rows: Vec<(f64, &str)> = vec![
+            (0.5, "5e-1 (bits 0x3fe0000000000000)"),
+            (1.0, "1e0 (bits 0x3ff0000000000000)"),
+            (0.1, "1e-1 (bits 0x3fb999999999999a)"),
+            (0.0, "0e0 (bits 0x0)"),
+            (-0.0, "-0e0 (bits 0x8000000000000000)"),
+            (
+                f64::from_bits(0x7ff8_0000_0000_0000),
+                "NaN (bits 0x7ff8000000000000)",
+            ),
+            (
+                f64::from_bits(0x7ff8_0000_0000_0001),
+                "NaN (bits 0x7ff8000000000001)",
+            ),
+        ];
+        let exact_rows: Vec<(Exact, &str)> = vec![
+            (Exact::new(1.into(), 3.into()), "1/3"),
+            (Exact::new(2.into(), 4.into()), "1/2"),
+            (Exact::new((-1).into(), 2.into()), "-1/2"),
+            (<Exact as Semiring>::one(), "1"),
+            (<Exact as Semiring>::zero(), "0"),
+        ];
+        let mut failures: Vec<String> = Vec::new();
+        texts_against(&mut failures, "f64", &f64_rows);
+        texts_against(&mut failures, "Exact", &exact_rows);
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    /// Adds a mismatch for each row of `rows` whose text is not the text of the row, and for each pair of rows where the equality of the two texts is not `same_bits`.
+    fn texts_against<P: HandValue>(failures: &mut Vec<String>, carrier: &str, rows: &[(P, &str)]) {
+        for (value, expected) in rows {
+            let observed = value.text();
+            if observed != *expected {
+                failures.push(format!(
+                    "{carrier} {value:?}: observed {observed:?}, expected {expected:?}"
+                ));
+            }
+        }
+        for (a, _) in rows {
+            for (b, _) in rows {
+                let same_text = a.text() == b.text();
+                if same_text != a.same_bits(b) {
+                    failures.push(format!(
+                        "{carrier} {a:?} and {b:?}: one text {same_text}, same_bits {}",
+                        a.same_bits(b)
+                    ));
+                }
+            }
+        }
+    }
+
+    /// A carrier whose `mul` panics with the payload `"bomb"`. Each other method returns `Bomb`, and two values are one value.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Bomb;
+
+    impl Semiring for Bomb {
+        fn zero() -> Self {
+            Self
+        }
+
+        fn one() -> Self {
+            Self
+        }
+
+        fn add(&self, _other: &Self) -> Self {
+            Self
+        }
+
+        fn mul(&self, _other: &Self) -> Self {
+            panic!("bomb")
+        }
+    }
+
+    impl ProbCarrier for Bomb {
+        fn div_checked(&self, _other: &Self) -> Option<Self> {
+            Some(Self)
+        }
+    }
+
+    impl HandValue for Bomb {
+        fn unit_fraction(_c: usize) -> Self {
+            Self
+        }
+
+        fn same_bits(&self, _other: &Self) -> bool {
+            true
+        }
+
+        fn text(&self) -> String {
+            "bomb".to_owned()
+        }
+    }
+
+    /// The text of a panic payload when it is a `&str` or a `String`, and a fixed note in other cases.
+    fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
+        payload
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| payload.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a payload that is no text".to_owned())
+    }
+
+    #[test]
+    fn a_panic_of_a_rule_returns_as_join_or_resumes() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let cell = Cell {
+            family: Family::Chain,
+            size: 2,
+            c: 2,
+            carrier: Carrier::F64,
+            kind: Kind::Run,
+            drive: Drive::Spawned,
+            flavor: Flavor::CurrentThread,
+            workers: 1,
+            pool: 1,
+        };
+        let mut failures: Vec<String> = Vec::new();
+        let spawned = match measure_on::<Bomb>(&cell, 0, 1) {
+            Err(BenchError::Join(error)) if error.is_panic() => {
+                format!(
+                    "Join with the panic {:?}",
+                    payload_text(&*error.into_panic())
+                )
+            }
+            other => format!("{other:?}"),
+        };
+        let expected = "Join with the panic \"bomb\"";
+        if spawned != expected {
+            failures.push(format!(
+                "Drive::Spawned: observed {spawned}, expected {expected}"
+            ));
+        }
+        let direct = match catch_unwind(AssertUnwindSafe(|| {
+            measure_on::<Bomb>(
+                &Cell {
+                    drive: Drive::Direct,
+                    ..cell
+                },
+                0,
+                1,
+            )
+        })) {
+            Err(payload) => format!("the panic {:?}", payload_text(&*payload)),
+            Ok(result) => format!("no panic, the result {result:?}"),
+        };
+        let expected = "the panic \"bomb\"";
+        if direct != expected {
+            failures.push(format!(
+                "Drive::Direct: observed {direct}, expected {expected}"
+            ));
+        }
         assert!(
             failures.is_empty(),
             "{} mismatch(es):\n{}",
