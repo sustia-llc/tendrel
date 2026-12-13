@@ -1096,7 +1096,7 @@ fn a_write_error_names_its_step() -> anyhow::Result<()> {
     let mut failures = Failures::default();
     let expected = [
         "the grid was not written: the write of the header line failed",
-        "the grid was not written: a flush failed",
+        "the grid was not written: the flush after the header line failed",
         "the grid was not written: the write of the line of the row chain\t4\t2\tf64\trun\tdirect\tct\t1\t1\t0\t1 failed",
         "the grid was not written: the flush after the line of the row chain\t4\t2\tf64\trun\tdirect\tct\t1\t1\t0\t1 failed",
     ];

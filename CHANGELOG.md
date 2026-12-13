@@ -29,7 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Measurement.warmups` and `GridStep`. `GridStep::LineFlush` names the
   row of a flush that failed after the line of that row.
 - `BenchError::SessionStart`: an error of the start of a session before a
-  call of an update cell, or of the check of its beliefs.
+  call of an update cell, of the check of its beliefs, or of the handle of
+  its task under `Drive::Spawned`.
 - Tests of `tendrel-bench`: the order of the checks of `measure`, a
   panic of a rule, the order of the failures of `check_beliefs`, the
   median, the text of a value, and the order of a write and a flush.

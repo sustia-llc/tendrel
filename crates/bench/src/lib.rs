@@ -279,8 +279,8 @@ pub enum BenchError {
     /// A run returned the error `0`.
     #[error("a run of the cell returned an error")]
     Engine(#[from] EngineError),
-    /// The start of the session before a call of `Kind::Update` or of `Kind::UpdateNormalized` failed with `source`: `Engine` with the error of `Session::start` or of `Session::start_normalized`, or `BeliefCount`, `BeliefLength` or `BeliefEntry` from the check of the beliefs of its outcome.
-    #[error("the session before a call of the cell did not start")]
+    /// The start of the session before a call of `Kind::Update` or of `Kind::UpdateNormalized` failed with `source`: `Join` with the error of the handle of the task of the start with `Drive::Spawned`, `Engine` with the error of `Session::start` or of `Session::start_normalized`, or `BeliefCount`, `BeliefLength` or `BeliefEntry` from the check of the beliefs of its outcome.
+    #[error("the start of the session before a call of the cell failed")]
     SessionStart {
         #[source]
         source: Box<BenchError>,
@@ -336,12 +336,12 @@ pub enum GridStep {
 }
 
 impl fmt::Display for GridStep {
-    /// Writes `the write of the header line`, `the write of the line of the row ` followed by the columns of the row, `a flush`, or `the flush after the line of the row ` followed by the columns of the row.
+    /// Writes `the write of the header line`, `the write of the line of the row ` followed by the columns of the row, `the flush after the header line`, or `the flush after the line of the row ` followed by the columns of the row.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Header => f.write_str("the write of the header line"),
             Self::Line { columns, .. } => write!(f, "the write of the line of the row {columns}"),
-            Self::Flush => f.write_str("a flush"),
+            Self::Flush => f.write_str("the flush after the header line"),
             Self::LineFlush { columns, .. } => {
                 write!(f, "the flush after the line of the row {columns}")
             }
@@ -478,7 +478,7 @@ impl HandValue for Exact {
     }
 }
 
-/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. Then it builds, once, the graph of the model, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: inside a task of `tokio::spawn` with `Drive::Spawned`, whose handle the `block_on` awaits, and polled by the `block_on` with `Drive::Direct`. An error of the handle returns as `Join`. An error of the start returns as `SessionStart` with the source `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below, where a failure returns as `SessionStart` with the source `BeliefCount`, `BeliefLength` or `BeliefEntry`. Then `Session::set_table` gives factor 0 the table of the changed model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. The hand value of each kind is the one that `Kind` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, and the counts `messages` and `pool_calls` of the last sample. A panic of a rule, in the start of a session or in a call, returns as `Join` with `Drive::Spawned`, and it resumes in `measure` with `Drive::Direct`.
+/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. Then it builds, once, the graph of the model, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: inside a task of `tokio::spawn` with `Drive::Spawned`, whose handle the `block_on` awaits, and polled by the `block_on` with `Drive::Direct`. An error of the handle returns as `SessionStart` with the source `Join`. An error of the start returns as `SessionStart` with the source `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below, where a failure returns as `SessionStart` with the source `BeliefCount`, `BeliefLength` or `BeliefEntry`. Then `Session::set_table` gives factor 0 the table of the changed model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. The hand value of each kind is the one that `Kind` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, and the counts `messages` and `pool_calls` of the last sample. With `Drive::Spawned`, a panic of a rule in the start of a session returns as `SessionStart` with the source `Join`, and a panic of a rule in a call returns as `Join`. With `Drive::Direct`, a panic of a rule in the start of a session or in a call resumes in `measure`.
 pub fn measure(cell: &Cell, warmups: usize, samples: usize) -> Result<Measurement, BenchError> {
     match cell.carrier {
         Carrier::F64 => measure_on::<f64>(cell, warmups, samples),
@@ -620,14 +620,14 @@ fn measure_on<P: HandValue>(
                 base.clone(),
                 CancellationToken::new(),
             );
+            let start_failed = |source| BenchError::SessionStart {
+                source: Box::new(source),
+            };
             let started = match cell.drive {
                 Drive::Spawned => runtime
                     .block_on(async { tokio::spawn(started).await })
-                    .map_err(BenchError::Join)?,
+                    .map_err(|error| start_failed(BenchError::Join(error)))?,
                 Drive::Direct => runtime.block_on(started),
-            };
-            let start_failed = |source| BenchError::SessionStart {
-                source: Box::new(source),
             };
             let mut session = started.map_err(|error| start_failed(BenchError::Engine(error)))?;
             check_beliefs(variables, cell.c, session.outcome().beliefs(), &model_hand)
@@ -830,6 +830,8 @@ fn check_beliefs<P: HandValue>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     /// Whether a result of `check_beliefs` is the expected one.
     type Expected = fn(&Result<(), BenchError>) -> bool;
@@ -1126,7 +1128,7 @@ mod tests {
         }
     }
 
-    /// A carrier whose `mul` panics with the payload `"bomb"`. Each other method returns `Bomb`, and no two values are one value by `==`, so that `normalize` finds no sum that is `zero()` and a run reaches a `mul`.
+    /// A carrier whose `mul` panics with the payload `"bomb"`. Each other method returns `Bomb`, and no two values are one value by `==`.
     #[derive(Debug, Clone)]
     struct Bomb;
 
@@ -1174,6 +1176,61 @@ mod tests {
         }
     }
 
+    /// Whether the `mul` of `Armed` panics.
+    static ARMED: AtomicBool = AtomicBool::new(false);
+
+    /// A carrier whose `mul` panics with the payload `"armed"` when `ARMED` is set, and returns `Armed` when it is not, and whose `same_bits` sets `ARMED` and returns `true`. Each other method returns `Armed`, and no two values are one value by `==`.
+    #[derive(Debug, Clone)]
+    struct Armed;
+
+    impl PartialEq for Armed {
+        fn eq(&self, _other: &Self) -> bool {
+            false
+        }
+    }
+
+    impl Semiring for Armed {
+        fn zero() -> Self {
+            Self
+        }
+
+        fn one() -> Self {
+            Self
+        }
+
+        fn add(&self, _other: &Self) -> Self {
+            Self
+        }
+
+        fn mul(&self, _other: &Self) -> Self {
+            if ARMED.load(Ordering::SeqCst) {
+                panic!("armed")
+            }
+            Self
+        }
+    }
+
+    impl ProbCarrier for Armed {
+        fn div_checked(&self, _other: &Self) -> Option<Self> {
+            Some(Self)
+        }
+    }
+
+    impl HandValue for Armed {
+        fn unit_fraction(_c: usize) -> Self {
+            Self
+        }
+
+        fn same_bits(&self, _other: &Self) -> bool {
+            ARMED.store(true, Ordering::SeqCst);
+            true
+        }
+
+        fn text(&self) -> String {
+            "armed".to_owned()
+        }
+    }
+
     /// The text of a panic payload when it is a `&str` or a `String`, and a fixed note in other cases.
     fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
         payload
@@ -1198,30 +1255,80 @@ mod tests {
         }
     }
 
+    /// A short text of `error`: `Join with the panic ` and the text of the payload for a `Join` of a panic, `SessionStart with the source ` and the text of its source, and the `Debug` text of each other error.
+    fn join_text(error: BenchError) -> String {
+        match error {
+            BenchError::Join(error) if error.is_panic() => format!(
+                "Join with the panic {:?}",
+                payload_text(&*error.into_panic())
+            ),
+            BenchError::SessionStart { source } => {
+                format!("SessionStart with the source {}", join_text(*source))
+            }
+            other => format!("{other:?}"),
+        }
+    }
+
+    /// A short text of what `measure_on::<P>` of `cell` with no warm-up call and 1 sample gives: `the panic ` and the text of the payload for a panic that resumes, the `join_text` of an error, and the `Debug` text of a measurement.
+    fn panic_text<P: HandValue>(cell: &Cell) -> String {
+        match catch_unwind(AssertUnwindSafe(|| measure_on::<P>(cell, 0, 1))) {
+            Err(payload) => format!("the panic {:?}", payload_text(&*payload)),
+            Ok(Err(error)) => join_text(error),
+            Ok(Ok(measurement)) => format!("Ok({measurement:?})"),
+        }
+    }
+
     #[test]
     fn a_panic_of_a_rule_returns_as_join_or_resumes() {
-        use std::panic::{AssertUnwindSafe, catch_unwind};
         let mut failures: Vec<String> = Vec::new();
-        for kind in [Kind::Run, Kind::Update, Kind::UpdateNormalized] {
+        let mut rows: Vec<(&str, Kind, Drive, String, &str)> = Vec::new();
+        for (drive, expected) in [
+            (Drive::Spawned, "Join with the panic \"bomb\""),
+            (Drive::Direct, "the panic \"bomb\""),
+        ] {
+            rows.push((
+                "Bomb",
+                Kind::Run,
+                drive,
+                panic_text::<Bomb>(&small_cell(Kind::Run, drive)),
+                expected,
+            ));
+        }
+        for kind in [Kind::Update, Kind::UpdateNormalized] {
             for (drive, expected) in [
-                (Drive::Spawned, "Join with the panic \"bomb\""),
+                (
+                    Drive::Spawned,
+                    "SessionStart with the source Join with the panic \"bomb\"",
+                ),
                 (Drive::Direct, "the panic \"bomb\""),
             ] {
-                let observed = match catch_unwind(AssertUnwindSafe(|| {
-                    measure_on::<Bomb>(&small_cell(kind, drive), 0, 1)
-                })) {
-                    Err(payload) => format!("the panic {:?}", payload_text(&*payload)),
-                    Ok(Err(BenchError::Join(error))) if error.is_panic() => format!(
-                        "Join with the panic {:?}",
-                        payload_text(&*error.into_panic())
-                    ),
-                    Ok(other) => format!("{other:?}"),
-                };
-                if observed != expected {
-                    failures.push(format!(
-                        "Kind::{kind:?}, Drive::{drive:?}: observed {observed}, expected {expected}"
-                    ));
-                }
+                rows.push((
+                    "Bomb",
+                    kind,
+                    drive,
+                    panic_text::<Bomb>(&small_cell(kind, drive)),
+                    expected,
+                ));
+            }
+            for (drive, expected) in [
+                (Drive::Spawned, "Join with the panic \"armed\""),
+                (Drive::Direct, "the panic \"armed\""),
+            ] {
+                ARMED.store(false, Ordering::SeqCst);
+                rows.push((
+                    "Armed",
+                    kind,
+                    drive,
+                    panic_text::<Armed>(&small_cell(kind, drive)),
+                    expected,
+                ));
+            }
+        }
+        for (carrier, kind, drive, observed, expected) in rows {
+            if observed != expected {
+                failures.push(format!(
+                    "{carrier}, Kind::{kind:?}, Drive::{drive:?}: observed {observed}, expected {expected}"
+                ));
             }
         }
         assert!(
@@ -1232,7 +1339,7 @@ mod tests {
         );
     }
 
-    /// A carrier whose methods each return `Flat`, whose `div_checked` returns `None`, and whose `same_bits` is `false` for each pair. Two values are one value by `==`, so a sum is `zero()`.
+    /// A carrier whose methods each return `Flat`, whose `div_checked` returns `None`, and whose `same_bits` is `false` for each pair. Two values are one value by `==`.
     #[derive(Debug, Clone, PartialEq)]
     struct Flat;
 
