@@ -1,4 +1,4 @@
-//! A host on a multi-thread runtime of `<workers>` workers and a pool of `<pool>` threads. It prints the `Threads:` line of `/proc/self/status` after the build of the runtime, after the build of the executor, after a stream of `<observations>` observations through `spawn_filter` on `f64`, and, with the argument `signal`, after the first poll of `tokio::signal::ctrl_c()`. The model has 3 hidden values and 2 observations, and observation `t` is 1 when `(7 t + 3) mod 5 < 2` and 0 in other cases. It prints the last posterior and the report of `shutdown_within(BOUND)`. It exits with an error when `<workers>`, `<pool>` or `<observations>` is 0, when the count of the `Threads:` line after the build of the executor is not `1 + <workers> + <pool>`, when the stream does not give one `Ok` posterior for each observation with its index in order, when the task of the filter does not end with `InputClosed` after `<observations>` steps, with the argument `signal` when the first poll of `ctrl_c()` returns an error or the count of the `Threads:` line after it differs from the count before it, and when the report is not `drained: true, remaining: 0`.
+//! A host on a multi-thread runtime of `<workers>` workers and a pool of `<pool>` threads. It prints the `Threads:` line of `/proc/self/status` after the build of the runtime, after the build of the executor, after a stream of `<observations>` observations through `spawn_filter` on `f64`, and, with the argument `signal`, after the first poll of `tokio::signal::ctrl_c()`. The model has 3 hidden values and 2 observations, and observation `t` is 1 when `(7 t + 3) mod 5 < 2` and 0 in other cases. It prints each `Err` item of the stream, the end of the task of the filter or the panic of its handle, the last posterior and the report of `shutdown_within(BOUND)`. It exits with an error when `<workers>`, `<pool>` or `<observations>` is 0, when the count of the `Threads:` line after the build of the executor is not `1 + <workers> + <pool>`, when the send of an observation fails or the handle of the task of the filter holds no end, each after the prints of the `Err` items and of the end or the panic, when the stream does not give one `Ok` posterior for each observation with its index in order, when the task of the filter does not end with `InputClosed` after `<observations>` steps, with the argument `signal` when the first poll of `ctrl_c()` returns an error or the count of the `Threads:` line after it differs from the count before it, and when the report is not `drained: true, remaining: 0`.
 //!
 //! Usage: `host <workers> <pool> <observations> [signal]`.
 
@@ -41,6 +41,22 @@ fn model() -> anyhow::Result<FilterModel<f64>> {
             4.0 / 5.0,
         ],
     )?)
+}
+
+/// The observation at index `t`: 1 when `(7 t + 3) mod 5 < 2` and 0 in other cases, computed from `t mod 5`.
+fn observation(t: usize) -> usize {
+    usize::from((7 * (t % 5) + 3) % 5 < 2)
+}
+
+/// The text of the payload of a panic: a `&str` or a `String`, and a fixed note in other cases.
+fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_owned()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "a payload that is not a text".to_owned()
+    }
 }
 
 /// The count of an argument.
@@ -113,7 +129,7 @@ fn main() -> anyhow::Result<()> {
         let sender = async move {
             for t in 0..observations {
                 input
-                    .send(usize::from((7 * t + 3) % 5 < 2))
+                    .send(observation(t))
                     .await
                     .context("the observation stream is closed")?;
             }
@@ -128,8 +144,31 @@ fn main() -> anyhow::Result<()> {
             received
         };
         let (sent, received) = tokio::join!(sender, receiver);
+        let joined = task.await;
+        for (t, item) in received.iter().enumerate() {
+            if let Err(error) = item {
+                println!("step error at position {t}: {error}: {error:?}");
+            }
+        }
+        let end = match joined {
+            Ok(end) => {
+                println!("filter end: {end:?}");
+                Some(end)
+            }
+            Err(error) if error.is_panic() => {
+                println!(
+                    "filter task panic: {}",
+                    payload_text(&*error.into_panic())
+                );
+                None
+            }
+            Err(error) => {
+                println!("filter task: {error}");
+                None
+            }
+        };
         sent?;
-        let end = task.await.context("the task of the filter")?;
+        let end = end.context("the handle of the task of the filter holds no end")?;
         let first_wrong = received
             .iter()
             .enumerate()
@@ -180,4 +219,30 @@ fn main() -> anyhow::Result<()> {
         anyhow::Ok(())
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! `observation` against `(7 t + 3) mod 5 < 2` in `u128`, at the indices `0..1000` and at the 1000 indices up to `usize::MAX`.
+
+    use super::observation;
+
+    #[test]
+    fn observation_matches_the_formula() -> anyhow::Result<()> {
+        let mut differing = Vec::new();
+        for t in (0..1000).chain(usize::MAX - 999..=usize::MAX) {
+            let wide = u128::try_from(t)?;
+            let expected = usize::from((7 * wide + 3) % 5 < 2);
+            let observed = observation(t);
+            if observed != expected {
+                differing.push((t, observed, expected));
+            }
+        }
+        println!("OBS (t, observed, expected) of each differing index: {differing:?}");
+        anyhow::ensure!(
+            differing.is_empty(),
+            "(t, observed, expected) of each index where observation differs from (7 t + 3) mod 5 < 2 in u128: {differing:?}, expected none"
+        );
+        Ok(())
+    }
 }

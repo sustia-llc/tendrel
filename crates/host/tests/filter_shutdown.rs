@@ -13,7 +13,7 @@ use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{EngineError, Executor};
 use tendrel_host::{Filter, FilterEnd, Host, ShutdownReport, StepError};
 use tendrel_rules::RulesError;
-use tokio::task::spawn_blocking;
+use tokio::task::{JoinError, spawn_blocking};
 use tokio::time::timeout;
 
 /// The bound of a wait that a held job makes elapse.
@@ -81,8 +81,8 @@ async fn held_step<P: ProbCarrier + 'static>(
         .context("PS1: the task of the filter has no end")?;
     failures.same(
         &format!("PS1 {config} end of the task of the filter"),
-        &joined.ok(),
-        &Some(FilterEnd::Cancelled { steps: 0 }),
+        &joined_text(joined),
+        &format!("Ok({:?})", FilterEnd::Cancelled { steps: 0 }),
     );
     let second = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
         .await
@@ -174,8 +174,8 @@ async fn held_step_with_a_full_output() -> anyhow::Result<()> {
         .context("PS2: the task of the filter has no end")?;
     failures.same(
         "PS2 end of the task of the filter",
-        &joined.ok(),
-        &Some(FilterEnd::Cancelled { steps: 1 }),
+        &joined_text(joined),
+        &format!("Ok({:?})", FilterEnd::Cancelled { steps: 1 }),
     );
     let first = timeout(LIMIT, posteriors.recv())
         .await
@@ -253,33 +253,42 @@ async fn cancel_after_a_step_ended_with_a_freed_slot() -> anyhow::Result<()> {
         &taken.map(|item| item.map(|posterior| posterior.index)),
         &Ok(Ok(0)),
     );
-    let joined = timeout(LIMIT, task)
-        .await
-        .context("PS3: the task of the filter has no end")?;
+    let Ok(joined) = timeout(LIMIT, task).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS3: the task of the filter has no end within {LIMIT:?}"
+        )));
+    };
     failures.same(
         "PS3 end of the task of the filter",
         &joined.ok(),
         &Some(FilterEnd::Cancelled { steps: 2 }),
     );
-    let first = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PS3: the posterior receiver has no item and no end")?;
+    let Ok(first) = timeout(LIMIT, posteriors.recv()).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS3: the posterior receiver has no item and no end within {LIMIT:?}"
+        )));
+    };
     failures.same(
         "PS3 item of the posterior receiver after the end of the task",
         &first.map(|item| item.map(|posterior| posterior.index)),
         &Some(Ok(1)),
     );
-    let next = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PS3: the posterior receiver has no end")?;
+    let Ok(next) = timeout(LIMIT, posteriors.recv()).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS3: the posterior receiver has no end within {LIMIT:?}"
+        )));
+    };
     failures.same(
         "PS3 next item of the posterior receiver after the end of the task",
         &next.map(|item| item.map(|posterior| posterior.index)),
         &None,
     );
-    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
-        .await
-        .context("PS3: shutdown_within has no end")?;
+    let Ok(report) = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT)).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS3: shutdown_within(LIMIT) has no end within {:?}",
+            LIMIT + LIMIT
+        )));
+    };
     failures.same(
         "PS3 shutdown_within(LIMIT)",
         &report,
@@ -331,9 +340,11 @@ async fn cancel_after_a_step_ended_with_a_full_output() -> anyhow::Result<()> {
     .context("PS5: the run of the step at index 1 has no end")?;
     host.cancellation_token().cancel();
     let mut failures = Failures::default();
-    let joined = timeout(LIMIT, task)
-        .await
-        .context("PS5: the task of the filter has no end")?;
+    let Ok(joined) = timeout(LIMIT, task).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS5: the task of the filter has no end within {LIMIT:?}"
+        )));
+    };
     let observed = match joined {
         Ok(end) => format!("Ok({end:?})"),
         Err(error) if error.is_panic() => {
@@ -346,25 +357,32 @@ async fn cancel_after_a_step_ended_with_a_full_output() -> anyhow::Result<()> {
         &observed,
         &format!("Ok({:?})", FilterEnd::Cancelled { steps: 1 }),
     );
-    let first = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PS5: the posterior receiver has no item and no end")?;
+    let Ok(first) = timeout(LIMIT, posteriors.recv()).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS5: the posterior receiver has no item and no end within {LIMIT:?}"
+        )));
+    };
     failures.same(
         "PS5 item of the posterior receiver after the end of the task",
         &first.map(|item| item.map(|posterior| posterior.index)),
         &Some(Ok(0)),
     );
-    let next = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PS5: the posterior receiver has no end")?;
+    let Ok(next) = timeout(LIMIT, posteriors.recv()).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS5: the posterior receiver has no end within {LIMIT:?}"
+        )));
+    };
     failures.same(
         "PS5 next item of the posterior receiver after the end of the task",
         &next.map(|item| item.map(|posterior| posterior.index)),
         &None,
     );
-    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
-        .await
-        .context("PS5: shutdown_within has no end")?;
+    let Ok(report) = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT)).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS5: shutdown_within(LIMIT) has no end within {:?}",
+            LIMIT + LIMIT
+        )));
+    };
     failures.same(
         "PS5 shutdown_within(LIMIT)",
         &report,
@@ -458,17 +476,21 @@ async fn cancel_after_a_step_failed_with_a_freed_slot() -> anyhow::Result<()> {
         &taken.map(|item| item.map(|posterior| posterior.index)),
         &Ok(Ok(0)),
     );
-    let joined = timeout(LIMIT, task)
-        .await
-        .context("PS4: the task of the filter has no end")?;
+    let Ok(joined) = timeout(LIMIT, task).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS4: the task of the filter has no end within {LIMIT:?}"
+        )));
+    };
     failures.same(
         "PS4 end of the task of the filter",
         &joined.ok(),
         &Some(FilterEnd::Cancelled { steps: 1 }),
     );
-    let first = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PS4: the posterior receiver has no item and no end")?;
+    let Ok(first) = timeout(LIMIT, posteriors.recv()).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS4: the posterior receiver has no item and no end within {LIMIT:?}"
+        )));
+    };
     failures.record(
         "PS4 item of the posterior receiver after the end of the task",
         &first
@@ -489,17 +511,22 @@ async fn cancel_after_a_step_failed_with_a_freed_slot() -> anyhow::Result<()> {
         ),
         &true,
     );
-    let next = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PS4: the posterior receiver has no end")?;
+    let Ok(next) = timeout(LIMIT, posteriors.recv()).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS4: the posterior receiver has no end within {LIMIT:?}"
+        )));
+    };
     failures.same(
         "PS4 next item of the posterior receiver after the end of the task",
         &next.map(|item| item.map(|posterior| posterior.index)),
         &None,
     );
-    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
-        .await
-        .context("PS4: shutdown_within has no end")?;
+    let Ok(report) = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT)).await else {
+        return failures.finish_after(Err(anyhow::anyhow!(
+            "PS4: shutdown_within(LIMIT) has no end within {:?}",
+            LIMIT + LIMIT
+        )));
+    };
     failures.same(
         "PS4 shutdown_within(LIMIT)",
         &report,
@@ -597,8 +624,8 @@ async fn step_after_engine_wait() -> anyhow::Result<()> {
         .context("item 4: the task of the filter has no end")?;
     failures.same(
         "item 4 end of the task of the filter",
-        &joined.ok(),
-        &Some(FilterEnd::StepFailed { steps: 0 }),
+        &joined_text(joined),
+        &format!("Ok({:?})", FilterEnd::StepFailed { steps: 0 }),
     );
     failures.same(
         "item 4 engine running() after the task ended",
@@ -633,6 +660,17 @@ fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
         text.clone()
     } else {
         "a payload that is not a text".to_owned()
+    }
+}
+
+/// The text of the result of a join of the task of the filter: `Ok(<end>)`, `panic: <payload>` for a panic, and `Err(<error>)` in other cases.
+fn joined_text(joined: Result<FilterEnd, JoinError>) -> String {
+    match joined {
+        Ok(end) => format!("Ok({end:?})"),
+        Err(error) if error.is_panic() => {
+            format!("panic: {}", payload_text(&*error.into_panic()))
+        }
+        Err(error) => format!("Err({error})"),
     }
 }
 
