@@ -292,9 +292,13 @@ name = "tendrel-host"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "num-traits",
+ "peluang",
  "tendrel-core",
  "tendrel-engine",
  "tendrel-graph",
+ "tendrel-rules",
+ "thiserror",
  "tokio",
  "tokio-util",
 ]
