@@ -1,4 +1,4 @@
-//! The shutdown of a host while a step of the filter waits at a gate in a rule, with a free slot and with a full posterior stream; a cancel after a step ended, with a slot freed before the task of the filter runs; a step that starts after the wait for the engine ended, with a count of the calls of the carrier of its rules; and a panic in a rule of a step, seen through the handle of the task of the filter. Each wait is under `tokio::time::timeout`.
+//! The shutdown of a host while a step of the filter waits at a gate in a rule, with a free slot and with a full posterior stream; a cancel after a step ended with a posterior and after a step ended with an error, each with a slot freed before the task of the filter runs; a step that starts after the wait for the engine ended, with a count of the calls of the carrier of its rules; and a panic in a rule of a step, seen through the handle of the task of the filter. Each wait is under `tokio::time::timeout`.
 
 #[macro_use]
 mod common;
@@ -8,10 +8,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
-use common::{Failures, Flag, Gate, LIMIT, emission, filter_model};
+use common::{Failures, Flag, Gate, LIMIT, emission, emission_g0, filter_model};
 use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{EngineError, Executor};
 use tendrel_host::{Filter, FilterEnd, Host, ShutdownReport, StepError};
+use tendrel_rules::RulesError;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
@@ -67,22 +68,11 @@ async fn held_step<P: ProbCarrier + 'static>(
         &end.wait_within(LIMIT),
         &true,
     );
-    let first = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PS1: the posterior receiver has no first item and no end")?;
-    failures.same(
-        &format!("PS1 {config} first item of the posterior receiver after the gate opened"),
-        &first.map(|item| item.map(|posterior| posterior.index)),
-        &Some(Err(StepError::Run {
-            index: 0,
-            source: EngineError::Cancelled,
-        })),
-    );
     let next = timeout(LIMIT, posteriors.recv())
         .await
-        .context("PS1: the posterior receiver has no second item and no end")?;
+        .context("PS1: the posterior receiver has no item and no end")?;
     failures.same(
-        &format!("PS1 {config} second item of the posterior receiver after the gate opened"),
+        &format!("PS1 {config} posterior receiver after the gate opened"),
         &next.map(|item| item.map(|posterior| posterior.index)),
         &None,
     );
@@ -292,6 +282,141 @@ async fn cancel_after_a_step_ended_with_a_freed_slot() -> anyhow::Result<()> {
         .context("PS3: shutdown_within has no end")?;
     failures.same(
         "PS3 shutdown_within(LIMIT)",
+        &report,
+        &ShutdownReport {
+            drained: true,
+            remaining: 0,
+        },
+    );
+    failures.finish()
+}
+
+/// PS4: the PS3 pattern with the emission g0, where the observation 2 has mass 0. The posterior 0 fills the posterior stream and is not read. The run of the step at index 1, on the observation 2, ends with an error before the cancel: an operation of the carrier in a rule of it set a flag, and then `Engine::running` is 0. With no await between them, the root token is cancelled and `try_recv` takes the posterior 0.
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_after_a_step_failed_with_a_freed_slot() -> anyhow::Result<()> {
+    static ARMED: AtomicBool = AtomicBool::new(false);
+    static STEP_ONE: Flag = Flag::new();
+
+    /// Sets `STEP_ONE` when `ARMED` is set.
+    fn mark() {
+        if ARMED.load(Ordering::SeqCst) {
+            STEP_ONE.set();
+        }
+    }
+
+    /// A carrier over `Exact` whose each operation runs `mark` first.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Marked(Exact);
+
+    impl Semiring for Marked {
+        fn zero() -> Self {
+            mark();
+            Self(<Exact as Semiring>::zero())
+        }
+
+        fn one() -> Self {
+            mark();
+            Self(<Exact as Semiring>::one())
+        }
+
+        fn add(&self, other: &Self) -> Self {
+            mark();
+            Self(<Exact as Semiring>::add(&self.0, &other.0))
+        }
+
+        fn mul(&self, other: &Self) -> Self {
+            mark();
+            Self(<Exact as Semiring>::mul(&self.0, &other.0))
+        }
+    }
+
+    impl ProbCarrier for Marked {
+        fn div_checked(&self, other: &Self) -> Option<Self> {
+            mark();
+            <Exact as ProbCarrier>::div_checked(&self.0, &other.0).map(Self)
+        }
+    }
+
+    let model = filter_model(|x| Marked(x.clone()), 3, &emission_g0())?;
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = host.spawn_filter(model, 1);
+    timeout(LIMIT, observations.send(0))
+        .await
+        .context("PS4: the send of the observation 0 has no end")??;
+    timeout(LIMIT, async {
+        while posteriors.is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS4: the posterior stream holds no item")?;
+    ARMED.store(true, Ordering::SeqCst);
+    timeout(LIMIT, observations.send(2))
+        .await
+        .context("PS4: the send of the observation 2 has no end")??;
+    timeout(LIMIT, async {
+        while !(STEP_ONE.is_set() && host.engine().running() == 0) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .context("PS4: the run of the step at index 1 has no end")?;
+    host.cancellation_token().cancel();
+    let taken = posteriors.try_recv();
+    let mut failures = Failures::default();
+    failures.same(
+        "PS4 try_recv right after the cancel",
+        &taken.map(|item| item.map(|posterior| posterior.index)),
+        &Ok(Ok(0)),
+    );
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("PS4: the task of the filter has no end")?;
+    failures.same(
+        "PS4 end of the task of the filter",
+        &joined.ok(),
+        &Some(FilterEnd::Cancelled { steps: 1 }),
+    );
+    let first = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS4: the posterior receiver has no item and no end")?;
+    failures.record(
+        "PS4 item of the posterior receiver after the end of the task",
+        &first
+            .as_ref()
+            .map(|item| item.as_ref().map(|posterior| posterior.index)),
+    );
+    failures.same(
+        "PS4 item is Some(Err(Run { index: 1, Rule { ZeroSum } }))",
+        &matches!(
+            first,
+            Some(Err(StepError::Run {
+                index: 1,
+                source: EngineError::Rule {
+                    source: RulesError::ZeroSum,
+                    ..
+                },
+            }))
+        ),
+        &true,
+    );
+    let next = timeout(LIMIT, posteriors.recv())
+        .await
+        .context("PS4: the posterior receiver has no end")?;
+    failures.same(
+        "PS4 next item of the posterior receiver after the end of the task",
+        &next.map(|item| item.map(|posterior| posterior.index)),
+        &None,
+    );
+    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .context("PS4: shutdown_within has no end")?;
+    failures.same(
+        "PS4 shutdown_within(LIMIT)",
         &report,
         &ShutdownReport {
             drained: true,
