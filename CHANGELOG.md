@@ -24,8 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Engine::executor`, the executor of the engine.
 - `crates/host/tests/filter.rs` and `filter_shutdown.rs`: each posterior
   against `peluang::filter::step`, on `Exact` and on `f64`, the unrolled
-  chain, an observation of mass 0, a held step, a step after the engine
-  wait, and a panic in a step. No row of `THEOREM_MAP.md` is on them.
+  chain, an observation of mass 0, a held step, a cancel after a step
+  ended with a free slot and with a full posterior stream, a step after
+  the engine wait, and a panic in a step. No row of `THEOREM_MAP.md` is
+  on them.
 
 ### Changed
 

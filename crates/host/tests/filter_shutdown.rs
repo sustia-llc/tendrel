@@ -1,4 +1,4 @@
-//! The shutdown of a host while a step of the filter waits at a gate in a rule, with a free slot and with a full posterior stream; a cancel after a step ended with a posterior and after a step ended with an error, each with a slot freed before the task of the filter runs, and after a step ended with a posterior while the posterior stream is full; a step that starts after the wait for the engine ended, with a count of the calls of the carrier of its rules; and a panic in a rule of a step, seen through the handle of the task of the filter. Each wait is under `tokio::time::timeout`.
+//! The shutdown of a host while a step of the filter waits at a gate in a rule, with a free slot and with a full posterior stream; a cancel after a step ended with a posterior and after a step ended with an error, each with a slot freed before the task of the filter runs, and after a step ended while the posterior stream is full; a step that starts after the wait for the engine ended, with a count of the calls of the carrier of its rules; and a panic in a rule of a step, seen through the handle of the task of the filter. Each wait is under `tokio::time::timeout`.
 
 #[macro_use]
 mod common;
@@ -122,7 +122,7 @@ async fn held_step_mt2() -> anyhow::Result<()> {
     held_step("mt2", model, &GATE, &END).await
 }
 
-/// PS2: capacity 1. The posterior 0 fills the posterior stream and is not read; a job of the step at index 1 is held at a gate, `shutdown_within(SHORT)` runs under `timeout(LIMIT)`, then the gate opens. The item of the step at index 1 is the error of a cancelled run, `Err(StepError::Run)` with the source `EngineError::Cancelled`. The task of the filter is joined before the posterior stream is read.
+/// PS2: capacity 1. The posterior 0 fills the posterior stream and is not read; a job of the step at index 1 is held at a gate, `shutdown_within(SHORT)` runs under `timeout(LIMIT)`, then the gate opens. The task of the filter is joined before the posterior stream is read.
 #[tokio::test(flavor = "current_thread")]
 async fn held_step_with_a_full_output() -> anyhow::Result<()> {
     static ARMED: AtomicBool = AtomicBool::new(false);
