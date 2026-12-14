@@ -6,7 +6,7 @@ mod common;
 use std::collections::TryReserveError;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -521,10 +521,15 @@ async fn panic_of_a_later_job_comes_before_an_error() -> anyhow::Result<()> {
     failures.finish()
 }
 
-/// A4: a `run_schedule` on the tree with the variables a, h, b, m, z and z2 of the cardinalities 2, 2, 2, `usize::MAX`, 0 and 0, and the factors A on [a, h] with each entry 3, C on [m, z] with an empty table, B on [b, h] with each entry 5 and D on [m, z2, h] with an empty table, whose level 1 holds A→h, C→m and B→h in that order. The rule of A→h panics with the text `planted panic in mul on 3`, the rule of C→m returns `Err`, and the rule of B→h panics with the text `planted panic in mul on 5`. The `JoinHandle` of the task of the run holds the panic of A→h, the first job of the level in list order whose rule panicked.
+/// A4: a `run_schedule` on the tree with the variables a, h, b, m, z and z2 of the cardinalities 2, 2, 2, `usize::MAX`, 0 and 0, and the factors A on [a, h] with each entry 3, C on [m, z] with an empty table, B on [b, h] with each entry 5 and D on [m, z2, h] with an empty table, whose level 1 holds A→h, C→m and B→h in that order. The rule of A→h panics with the text `planted panic in mul on 3`, the rule of C→m returns `Err`, and the rule of B→h panics with the text `planted panic in mul on 5`. The rule of A→h panics only after the rule of B→h began its panic and a pause of `A_AFTER_B` passed, so B→h panics first in time and A→h first in list order. The `JoinHandle` of the task of the run holds the panic of A→h, the first job of the level in list order whose rule panicked.
 #[tokio::test(flavor = "current_thread")]
 async fn first_panic_in_list_order_comes_before_a_later_one() -> anyhow::Result<()> {
-    /// A carrier over `Exact` whose `mul` panics with the text `planted panic in mul on <v>` when an operand is 3 or 5, where `v` is that operand.
+    /// Whether the rule of B→h began its panic, with the condition variable that wakes the rule of A→h.
+    static B_PANICKED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+    /// The pause of the rule of A→h between the start of the panic of B→h and its own panic.
+    const A_AFTER_B: Duration = Duration::from_millis(50);
+
+    /// A carrier over `Exact`. Its `mul` with an operand 5 marks `B_PANICKED` and panics with the text `planted panic in mul on 5`. Its `mul` with an operand 3 waits up to `LIMIT` for `B_PANICKED`, then waits `A_AFTER_B` and panics with the text `planted panic in mul on 3`; when `LIMIT` passes first, it panics with a text that holds `timed out`.
     #[derive(Debug, Clone, PartialEq)]
     struct PanicOnMarker(Exact);
 
@@ -542,10 +547,31 @@ async fn first_panic_in_list_order_comes_before_a_later_one() -> anyhow::Result<
         }
 
         fn mul(&self, other: &Self) -> Self {
+            let (flag, changed) = &B_PANICKED;
             for operand in [&self.0, &other.0] {
-                if *operand == Exact::from_integer(3.into())
-                    || *operand == Exact::from_integer(5.into())
-                {
+                if *operand == Exact::from_integer(5.into()) {
+                    *flag.lock().expect(
+                        "invariant: no thread panics while it holds the lock of the flag",
+                    ) = true;
+                    changed.notify_all();
+                    panic!("planted panic in mul on {operand}");
+                }
+                if *operand == Exact::from_integer(3.into()) {
+                    let (guard, waited) = changed
+                        .wait_timeout_while(
+                            flag.lock().expect(
+                                "invariant: no thread panics while it holds the lock of the flag",
+                            ),
+                            LIMIT,
+                            |panicked| !*panicked,
+                        )
+                        .expect("invariant: no thread panics while it holds the lock of the flag");
+                    drop(guard);
+                    assert!(
+                        !waited.timed_out(),
+                        "planted wait of the rule of A→h timed out after {LIMIT:?} with no panic of B→h"
+                    );
+                    std::thread::sleep(A_AFTER_B);
                     panic!("planted panic in mul on {operand}");
                 }
             }
