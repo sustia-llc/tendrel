@@ -324,6 +324,11 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
     }
 
     let graph = star().graph(|entry| Counted(entry.clone()))?;
+    let widths: Vec<usize> = tendrel_graph::levels(&graph)?
+        .levels()
+        .iter()
+        .map(Vec::len)
+        .collect();
     let executor = Arc::new(Executor::with_num_threads(1)?);
     let host = Host::new(Arc::clone(&executor));
     let handle = host.engine().spawn_run(graph, StaticScheduler);
@@ -350,9 +355,11 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
     failures.record("PJ3 submitted() at the cancel", &submitted_at_cancel);
     let queued = submitted_at_cancel
         .checked_sub(1)
-        .and_then(|jobs| jobs.checked_sub(entries_at_cancel));
+        .and_then(|level_jobs| widths.get(..level_jobs))
+        .map(|submitted_levels| submitted_levels.iter().sum::<usize>())
+        .and_then(|messages| messages.checked_sub(entries_at_cancel));
     failures.record(
-        "PJ3 jobs queued behind the held job at the cancel (submitted - 1 schedule job - rule entries)",
+        "PJ3 jobs queued behind the held job at the cancel (the messages of the first submitted - 1 levels of the static schedule, one pool job each after the schedule job, - rule entries)",
         &queued,
     );
     failures.same(

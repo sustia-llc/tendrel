@@ -130,9 +130,11 @@ configurations!(
             &Err(EngineError::Cancelled),
         );
         failures.same(
-            &format!("E2 {config} submitted()"),
+            &format!(
+                "E2 {config} submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules cancel"
+            ),
             &executor.submitted(),
-            &7,
+            &3,
         );
         failures.finish()
     }
@@ -173,7 +175,11 @@ async fn levels_in_the_wrong_order() -> anyhow::Result<()> {
             missing: fv(&graph, 1, 1)?,
         }),
     );
-    failures.same("E3 submitted()", &executor.submitted(), &4);
+    failures.same(
+        "E3 submitted(): 1 job of the index + 1 job of level 0, before the read of level 1 fails",
+        &executor.submitted(),
+        &2,
+    );
     failures.finish()
 }
 
@@ -191,6 +197,7 @@ async fn message_left_out() -> anyhow::Result<()> {
         held == 11,
         "fixture: the levels hold {held} messages, expected 11"
     );
+    let level_count = levels.len();
     let result = scheduled("E4", &executor, &graph, levels).await?;
     let mut failures = Failures::default();
     failures.same(
@@ -201,7 +208,11 @@ async fn message_left_out() -> anyhow::Result<()> {
             missing: left_out,
         }),
     );
-    failures.same("E4 submitted()", &executor.submitted(), &12);
+    failures.same(
+        "E4 submitted(): 1 job of the index + 1 job for each level, before the read of the beliefs fails",
+        &executor.submitted(),
+        &(1 + level_count),
+    );
     failures.finish()
 }
 
@@ -283,6 +294,7 @@ async fn message_in_two_levels() -> anyhow::Result<()> {
         .cloned()
         .context("fixture: the star has no level 1")?;
     levels.insert(2, again);
+    let level_count = levels.len();
     let result = run_schedule(
         Arc::clone(&executor),
         Arc::clone(&graph),
@@ -300,9 +312,9 @@ async fn message_in_two_levels() -> anyhow::Result<()> {
         &Ok((12, model.marginals.clone())),
     );
     failures.same(
-        "star with the levels 0, 1, 1, 2, 3: submitted()",
+        "star with the levels 0, 1, 1, 2, 3: submitted(), levels + 2",
         &executor.submitted(),
-        &20,
+        &(level_count + 2),
     );
     failures.finish()
 }
@@ -341,9 +353,9 @@ async fn rule_error_of_a_message_job() -> anyhow::Result<()> {
         }),
     );
     failures.same(
-        "cardinalities [usize::MAX, 0] with one factor on [0, 1]: submitted()",
+        "cardinalities [usize::MAX, 0] with one factor on [0, 1]: submitted(), 1 job of the schedule and the index + 1 job of level 0, whose rule of v0→f0 returns Err",
         &executor.submitted(),
-        &3,
+        &2,
     );
     failures.finish()
 }
@@ -467,7 +479,11 @@ async fn level_awaits_a_job_at_the_gate_after_an_error() -> anyhow::Result<()> {
         &passed,
         &4,
     );
-    failures.same("A1 submitted()", &executor.submitted(), &6);
+    failures.same(
+        "A1 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rule of f1→v0 returns Err",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -497,7 +513,11 @@ async fn panic_of_a_later_job_comes_before_an_error() -> anyhow::Result<()> {
         &observed.as_str(),
         &"JoinError with is_panic(), payload: planted panic in mul",
     );
-    failures.same("A2 submitted()", &executor.submitted(), &6);
+    failures.same(
+        "A2 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules return Err and panic",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -541,7 +561,11 @@ async fn shutdown_awaits_a_job_at_the_gate_after_an_error() -> anyhow::Result<()
         Err(error) => return failures.finish_after(Err(error)),
     };
     failures.same("A3 run result", &result, &Err(expected));
-    failures.same("A3 submitted()", &executor.submitted(), &6);
+    failures.same(
+        "A3 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rule of f1→v0 returns Err",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -587,7 +611,11 @@ async fn cancel_in_a_level_stops_its_later_job() -> anyhow::Result<()> {
         &MULS.load(Ordering::SeqCst),
         &4,
     );
-    failures.same("B1 submitted()", &executor.submitted(), &5);
+    failures.same(
+        "B1 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose first rule cancels",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -627,7 +655,11 @@ async fn cancel_in_the_beliefs_stops_a_later_job() -> anyhow::Result<()> {
         &MULS.load(Ordering::SeqCst),
         &2,
     );
-    failures.same("B2 submitted()", &executor.submitted(), &10);
+    failures.same(
+        "B2 submitted(): 1 job of the schedule and the index + 1 job for each of the 2 levels + 1 job of the beliefs, whose first rule cancels",
+        &executor.submitted(),
+        &4,
+    );
     failures.finish()
 }
 
@@ -643,6 +675,7 @@ async fn cancel_in_the_last_level_stops_before_the_beliefs() -> anyhow::Result<(
     });
     let graph = pair(|entry| GateThenCancelOnMul(entry.clone()))?;
     let schedule = tendrel_graph::levels(&graph)?;
+    let level_count = schedule.levels().len();
     let executor = Arc::new(Executor::with_num_threads(4)?);
     let token = CancellationToken::new();
     anyhow::ensure!(
@@ -672,7 +705,11 @@ async fn cancel_in_the_last_level_stops_before_the_beliefs() -> anyhow::Result<(
         &result,
         &Err(EngineError::Cancelled),
     );
-    failures.same("B3 submitted()", &executor.submitted(), &5);
+    failures.same(
+        "B3 submitted(): 1 job of the index + 1 job for each level, the last of which cancels before the beliefs",
+        &executor.submitted(),
+        &(1 + level_count),
+    );
     failures.finish()
 }
 
@@ -716,7 +753,11 @@ async fn cancel_in_a_level_stops_before_the_next_level() -> anyhow::Result<()> {
         &result,
         &Err(EngineError::Cancelled),
     );
-    failures.same("B4 submitted()", &executor.submitted(), &7);
+    failures.same(
+        "B4 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules cancel",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -734,6 +775,7 @@ async fn last_belief_input_left_out() -> anyhow::Result<()> {
         held == 11,
         "fixture: the levels hold {held} messages, expected 11"
     );
+    let level_count = levels.len();
     let result = scheduled("E4b", &executor, &graph, levels).await?;
     let mut failures = Failures::default();
     failures.same(
@@ -744,7 +786,11 @@ async fn last_belief_input_left_out() -> anyhow::Result<()> {
             missing: left_out,
         }),
     );
-    failures.same("E4b submitted()", &executor.submitted(), &12);
+    failures.same(
+        "E4b submitted(): 1 job of the index + 1 job for each level, before the read of the beliefs fails",
+        &executor.submitted(),
+        &(1 + level_count),
+    );
     failures.finish()
 }
 
@@ -840,7 +886,11 @@ async fn panic_in_mul_reaches_the_join_handle() -> anyhow::Result<()> {
         &observed.as_str(),
         &"JoinError with is_panic(), payload: planted panic in mul",
     );
-    failures.same("E6 submitted()", &executor.submitted(), &7);
+    failures.same(
+        "E6 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules panic",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -867,7 +917,11 @@ fn panic_in_mul_reaches_the_calling_thread() -> anyhow::Result<()> {
         &observed.as_str(),
         &"panic: planted panic in mul",
     );
-    failures.same("E7 submitted()", &executor.submitted(), &7);
+    failures.same(
+        "E7 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules panic",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 

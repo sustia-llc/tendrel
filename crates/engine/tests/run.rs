@@ -115,21 +115,24 @@ async fn submitted(
     model: &Model,
     config: &str,
     pool: usize,
-    expected: usize,
+    levels: usize,
+    sum: usize,
 ) -> anyhow::Result<()> {
     let what = format!("R2 {} {config}", model.name);
     let graph = model.graph(Exact::clone)?;
     let (executor, outcome) = spawned(&what, &graph, pool).await?;
     let mut failures = Failures::default();
     failures.same(
-        &format!("{what} submitted() after one run"),
+        &format!(
+            "{what} submitted() after one run: 1 job of the schedule and the index + 1 job for each of the {levels} levels of the static schedule + 1 job of the beliefs"
+        ),
         &executor.submitted(),
-        &expected,
+        &(levels + 2),
     );
     failures.same(
         &format!("{what} sum of 1, message_count() and the belief count"),
         &(1 + outcome.message_count() + outcome.beliefs().len()),
-        &expected,
+        &sum,
     );
     failures.finish()
 }
@@ -138,21 +141,21 @@ configurations!(
     submitted_chain_ct_pool1,
     submitted_chain_ct_pool4,
     submitted_chain_mt_pool4,
-    |config, pool| submitted(&chain(), config, pool, 12).await
+    |config, pool| submitted(&chain(), config, pool, 4, 12).await
 );
 
 configurations!(
     submitted_star_ct_pool1,
     submitted_star_ct_pool4,
     submitted_star_mt_pool4,
-    |config, pool| submitted(&star(), config, pool, 17).await
+    |config, pool| submitted(&star(), config, pool, 4, 17).await
 );
 
 configurations!(
     submitted_t3_ct_pool1,
     submitted_t3_ct_pool4,
     submitted_t3_mt_pool4,
-    |config, pool| submitted(&t3(), config, pool, 17).await
+    |config, pool| submitted(&t3(), config, pool, 5, 17).await
 );
 
 /// Messages with their hand values.
@@ -294,9 +297,9 @@ fn star_with_no_runtime() -> anyhow::Result<()> {
         outcome.beliefs(),
     );
     failures.same(
-        "R5 star, run under a hand block_on, submitted()",
+        "R5 star, run under a hand block_on, submitted(): 1 job of the schedule and the index + 4 levels of the static schedule of the star + 1 job of the beliefs",
         &executor.submitted(),
-        &17,
+        &6,
     );
     failures.finish()
 }
@@ -306,10 +309,12 @@ fn star_schedule_with_no_runtime() -> anyhow::Result<()> {
     let model = star();
     let graph = model.graph(Exact::clone)?;
     let executor = Arc::new(Executor::with_num_threads(4)?);
+    let levels = star_levels(&graph)?;
+    let level_count = levels.len();
     let future = run_schedule(
         Arc::clone(&executor),
         Arc::clone(&graph),
-        Schedule::from_levels(star_levels(&graph)?),
+        Schedule::from_levels(levels),
         CancellationToken::new(),
     );
     let outcome = match catch_unwind(AssertUnwindSafe(|| block_on(future))) {
@@ -331,9 +336,9 @@ fn star_schedule_with_no_runtime() -> anyhow::Result<()> {
         outcome.beliefs(),
     );
     failures.same(
-        "R5b star, run_schedule under a hand block_on, submitted()",
+        "R5b star, run_schedule under a hand block_on, submitted(), levels + 2",
         &executor.submitted(),
-        &17,
+        &(level_count + 2),
     );
     failures.finish()
 }
@@ -455,7 +460,11 @@ async fn variable_of_cardinality_zero() -> anyhow::Result<()> {
         );
     }
     failures.same("R9 message count", &outcome.message_count(), &4);
-    failures.same("R9 submitted()", &executor.submitted(), &7);
+    failures.same(
+        "R9 submitted(): 1 job of the schedule and the index + 2 levels of the static schedule + 1 job of the beliefs",
+        &executor.submitted(),
+        &4,
+    );
     failures.finish()
 }
 
