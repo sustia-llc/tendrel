@@ -4,6 +4,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-14
+
+### Changed
+
+- The pin of peluang moves to `v0.5.13`.
+- `brute_force_conditional` takes the pair state of `evidence` and
+  `variable` with `Kernel::select`, and its conditional with
+  `conditional`, at each order of the two positions.
+
 ## [0.6.3] - 2026-12-13
 
 ### Added

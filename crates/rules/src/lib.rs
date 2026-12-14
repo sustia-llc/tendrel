@@ -1,12 +1,10 @@
 //! The brute-force marginal of a variable of a factor graph, the brute-force joint of a factor graph, two synchronous sum-product rules, which are the message from a variable to a factor and the message from a factor to a variable, and the belief of a variable. Each one is over a `Semiring`. The rule of a message from a variable and the belief take the index `Incidence` of the graph. Also `normalize`, which divides a list of values by its sum, over a `ProbCarrier`. Also two functions over a carrier that is a `ProbCarrier` and a `Prob` of peluang: `joint_state`, the joint of a factor graph as a state of peluang, and `brute_force_conditional`, a column of the conditional of peluang on the state of two variables.
 
-use std::cmp::Ordering;
 use std::collections::TryReserveError;
 
-use peluang::conditional::{conditional, conditional_snd};
+use peluang::conditional::conditional;
 use peluang::finset::FinObj;
 use peluang::kernel::Kernel;
-use peluang::markov::Compose;
 use tendrel_core::{ProbCarrier, Semiring};
 use tendrel_graph::{FactorGraph, FactorId, Incidence, VarId};
 use thiserror::Error;
@@ -178,7 +176,7 @@ pub fn joint_state<P: ProbCarrier + peluang::prob::Prob>(
     Ok(Kernel::state(object, weights)?)
 }
 
-/// Column `value` of the conditional of peluang on the pair state of `evidence` and `variable` in `graph`, with one entry for each value of `variable`, where the state is `joint_state(graph)`. With the position of `evidence` below the position of `variable`, the pair state is `Kernel::marginal` of the state at the two positions, and the conditional is `conditional`. With the position of `evidence` above, the pair state is `Kernel::marginal` at the two positions in increasing order, and the conditional is `conditional_snd`. With one position for both, the pair state is `Kernel::marginal` at that position followed by `Kernel::copy`, and the conditional is `conditional`. When the mass of the pair state at `value` of `evidence` is the zero of the carrier, each entry is the uniform weight of peluang, which is 1 over the cardinality of `variable`. The checks run in the order `Rules(UnknownVariable)` for `evidence`, `Rules(UnknownVariable)` for `variable`, `UnknownValue` when `value` is not below the cardinality of `evidence`, the checks of `joint_state`, and those of the calls of peluang, which give `Peluang`.
+/// Column `value` of the conditional of peluang on the pair state of `evidence` and `variable` in `graph`, with one entry for each value of `variable`, where the state is `joint_state(graph)`. The pair state is `Kernel::select` of the state at the position of `evidence` then the position of `variable`, which for one position for both gives the zero of the carrier to each pair of two different values, and the conditional is `conditional` of the pair state. When the mass of the pair state at `value` of `evidence` is the zero of the carrier, each entry is the uniform weight of peluang, which is 1 over the cardinality of `variable`. The checks run in the order `Rules(UnknownVariable)` for `evidence`, `Rules(UnknownVariable)` for `variable`, `UnknownValue` when `value` is not below the cardinality of `evidence`, the checks of `joint_state`, and those of the calls of peluang, which give `Peluang`.
 pub fn brute_force_conditional<P: ProbCarrier + peluang::prob::Prob>(
     graph: &FactorGraph<P>,
     evidence: VarId,
@@ -198,14 +196,8 @@ pub fn brute_force_conditional<P: ProbCarrier + peluang::prob::Prob>(
     }
     let state = joint_state(graph)?;
     let (x, y) = (FinObj::new(of_evidence), FinObj::new(of_variable));
-    let cond = match e.cmp(&v) {
-        Ordering::Less => conditional(&state.marginal(&[e, v])?, &x, &y)?,
-        Ordering::Greater => conditional_snd(&state.marginal(&[v, e])?, &y, &x)?,
-        Ordering::Equal => {
-            let pair = state.marginal(&[e])?.compose(&Kernel::copy(&x)?)?;
-            conditional(&pair, &x, &y)?
-        }
-    };
+    let pair = state.select(&[e, v])?;
+    let cond = conditional(&pair, &x, &y)?;
     let column = cond.column(value).expect(
         "invariant: the conditional has one column for each value of `evidence`, and `value` \
          is below the cardinality of `evidence`",

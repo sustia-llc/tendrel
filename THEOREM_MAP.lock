@@ -1,7 +1,7 @@
 # lean-bridge fingerprints 1
 # lean leanprover/lean4:v4.36.0
 # mathlib v4.36.0 fc4f59e577feb1a4956671bc04ac18aaaf8cd842
-# Peluang v0.5.10 47a0196d455e852b5db2ad57c27a31c714c4159a
+# Peluang v0.5.13 f745e450bc2f76d06d5b58108fc1df786c53309d
 FinStoch	structure	10311947880955484875	Type 1
 FinStoch.Hom	structure	18038715128774227229	FinStoch → FinStoch → Type
 FinStoch.Hom.comp	def	15267014744250432433	{X Y Z : FinStoch} → X.Hom Y → Y.Hom Z → X.Hom Z
