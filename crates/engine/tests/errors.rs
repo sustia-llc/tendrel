@@ -14,7 +14,7 @@ use common::{
     Failures, Gate, LIMIT, block_on, chain, fv, ints, payload_text, star, star_levels, triangle_k,
     var, vf,
 };
-use tendrel_core::Exact;
+use tendrel_core::{Exact, Semiring};
 use tendrel_engine::{Engine, EngineError, Executor, Job, StaticScheduler, run, run_schedule};
 use tendrel_graph::{FactorGraph, MessageId, Schedule, ScheduleError};
 use tendrel_rules::RulesError;
@@ -517,6 +517,82 @@ async fn panic_of_a_later_job_comes_before_an_error() -> anyhow::Result<()> {
         "A2 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules return Err and panic",
         &executor.submitted(),
         &3,
+    );
+    failures.finish()
+}
+
+/// A4: a `run_schedule` on the tree with the variables a, h, b, m, z and z2 of the cardinalities 2, 2, 2, `usize::MAX`, 0 and 0, and the factors A on [a, h] with each entry 3, C on [m, z] with an empty table, B on [b, h] with each entry 5 and D on [m, z2, h] with an empty table, whose level 1 holds A→h, C→m and B→h in that order. The rule of A→h panics with the text `planted panic in mul on 3`, the rule of C→m returns `Err`, and the rule of B→h panics with the text `planted panic in mul on 5`. The `JoinHandle` of the task of the run holds the panic of A→h, the first job of the level in list order whose rule panicked.
+#[tokio::test(flavor = "current_thread")]
+async fn first_panic_in_list_order_comes_before_a_later_one() -> anyhow::Result<()> {
+    /// A carrier over `Exact` whose `mul` panics with the text `planted panic in mul on <v>` when an operand is 3 or 5, where `v` is that operand.
+    #[derive(Debug, Clone, PartialEq)]
+    struct PanicOnMarker(Exact);
+
+    impl Semiring for PanicOnMarker {
+        fn zero() -> Self {
+            Self(<Exact as Semiring>::zero())
+        }
+
+        fn one() -> Self {
+            Self(<Exact as Semiring>::one())
+        }
+
+        fn add(&self, other: &Self) -> Self {
+            Self(<Exact as Semiring>::add(&self.0, &other.0))
+        }
+
+        fn mul(&self, other: &Self) -> Self {
+            for operand in [&self.0, &other.0] {
+                if *operand == Exact::from_integer(3.into())
+                    || *operand == Exact::from_integer(5.into())
+                {
+                    panic!("planted panic in mul on {operand}");
+                }
+            }
+            Self(<Exact as Semiring>::mul(&self.0, &other.0))
+        }
+    }
+
+    let marked = |value: i64| vec![PanicOnMarker(Exact::from_integer(value.into())); 4];
+    let graph = Arc::new(FactorGraph::new(
+        vec![2, 2, 2, usize::MAX, 0, 0],
+        vec![
+            (vec![0, 1], marked(3)),
+            (vec![3, 4], vec![]),
+            (vec![2, 1], marked(5)),
+            (vec![3, 5, 1], vec![]),
+        ],
+    )?);
+    let levels = vec![
+        vec![vf(&graph, 0, 0)?, vf(&graph, 4, 1)?, vf(&graph, 2, 2)?],
+        vec![fv(&graph, 0, 1)?, fv(&graph, 1, 3)?, fv(&graph, 2, 1)?],
+    ];
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let task = tokio::spawn(run_schedule(
+        Arc::clone(&executor),
+        graph,
+        Schedule::from_levels(levels),
+        CancellationToken::new(),
+    ));
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("A4: run_schedule has no end")?;
+    let observed = match joined {
+        Ok(result) => format!(
+            "the task ended with {:?}",
+            result.map(|outcome| outcome.message_count())
+        ),
+        Err(error) if error.is_panic() => format!(
+            "JoinError with is_panic(), payload: {}",
+            payload_text(error.into_panic().as_ref())
+        ),
+        Err(error) => format!("JoinError with no panic: {error}"),
+    };
+    let mut failures = Failures::default();
+    failures.same(
+        "A4 JoinHandle of run_schedule, where level 1 holds A→h (panics on 3), C→m (Err) and B→h (panics on 5) in that order",
+        &observed.as_str(),
+        &"JoinError with is_panic(), payload: planted panic in mul on 3",
     );
     failures.finish()
 }
