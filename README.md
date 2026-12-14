@@ -79,9 +79,11 @@ level of its inputs.
 
 The function `run` has three steps. It submits one job that asks the
 scheduler for the schedule. For each level in order, it reads the inputs of
-the level and submits one job for each message. After the last level, it
-submits one job for each belief. A job runs on the rayon thread pool of an
-`Executor`. The run returns an `Outcome`, with the beliefs and with each
+the level and submits one job for the level. That job runs the rule of each
+message of the level on the pool. After the last level, it submits one job
+that runs the rule of each belief. A job runs on the rayon thread pool of an
+`Executor`. A run that returns an `Outcome` submits the count of the levels
+plus 2 jobs. The run returns an `Outcome`, with the beliefs and with each
 message.
 
 The first job of `run` also builds an `Incidence`, an index of the graph.
@@ -93,16 +95,18 @@ The function `run_schedule` takes a schedule from its caller. It submits
 one job that builds the index, and then does the last two steps. It returns
 `NotATree` for a graph that is not a tree.
 
-A run whose future is polled to its end awaits each job of a level before
-it goes on or returns. After the jobs of a level ended, a panic of a job
-resumes in the run. If no job panicked, the first error of a rule returns as
-`EngineError::Rule`, with the job that failed. A task that is aborted, and a
+A run whose future is polled to its end awaits the job of a level before it
+goes on or returns. That job ends after the rule of each message ended.
+Then the first panic of a rule, in list order, resumes in the run. If no
+rule panicked, the first error of a rule returns as `EngineError::Rule`,
+with the message or the variable that failed. A task that is aborted, and a
 future that is dropped, leave their submitted jobs on the pool.
 
 A run reads its cancellation token before the schedule, before each level
-and before the beliefs. Each job also reads the token at its start, and a
-job that finds it cancelled calls no rule. If no job of that level panicked
-or returned an error, the run then returns `Cancelled`.
+and before the beliefs. The job of a level also reads the token before the
+rule of each message, and calls no rule for a message when it finds the
+token cancelled. If no rule of that level panicked or returned an error,
+the run then returns `Cancelled`.
 
 `run` and `run_schedule` are async functions. The tests
 `star_with_no_runtime` and `star_schedule_with_no_runtime` drive them with
