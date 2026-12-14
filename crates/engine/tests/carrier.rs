@@ -75,9 +75,11 @@ configurations!(
             );
         }
         failures.same(
-            &format!("T2 {config} submitted()"),
+            &format!(
+                "T2 {config} submitted(): 1 job of the schedule and the index + 4 levels of the static schedule of the star + 1 job of the beliefs"
+            ),
             &executor.submitted(),
-            &17,
+            &6,
         );
         failures.finish()
     }
@@ -188,6 +190,10 @@ async fn counted_clones_on_the_star() -> anyhow::Result<()> {
             expected,
         );
     }
-    failures.same("C1 submitted()", &executor.submitted(), &17);
+    failures.same(
+        "C1 submitted(), levels + 2",
+        &executor.submitted(),
+        &(levels.len() + 2),
+    );
     failures.finish()
 }

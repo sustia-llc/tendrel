@@ -116,9 +116,11 @@ configurations!(
             &Err(EngineError::Cancelled),
         );
         failures.same(
-            &format!("L3 {config} submitted()"),
+            &format!(
+                "L3 {config} submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, at the gate across the cancel"
+            ),
             &executor.submitted(),
-            &7,
+            &3,
         );
         failures.finish()
     }

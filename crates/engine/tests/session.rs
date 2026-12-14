@@ -265,11 +265,11 @@ async fn pr3_update_with_nothing_pending() -> anyhow::Result<()> {
         );
         failures.same(
             &format!(
-                "PR3 {} submitted() of an update with nothing pending: 1 + 0 messages + variables",
+                "PR3 {} submitted() of an update with nothing pending: 1 job of the schedule and the index + 0 levels + 1 job of the beliefs",
                 model.name
             ),
             &(executor.submitted() - start),
-            &(1 + model.cardinalities.len()),
+            &2,
         );
         failures.same(
             &format!("PR3 {} pending() after the update", model.name),
@@ -595,7 +595,7 @@ fn pr15_drop_during_update_changes_nothing() -> anyhow::Result<()> {
     failures.finish()
 }
 
-/// PR16: the jobs that an `update` submits: on the star with factor 0 changed, and on the 400 trees with the changes of the seed in the lane "plus", 1 + the messages of the schedule + the variables.
+/// PR16: the jobs that an `update` submits: on the star with factor 0 changed, and on the 400 trees with the changes of the seed in the lane "plus", the levels of the schedule + 2.
 #[tokio::test(flavor = "current_thread")]
 async fn pr16_jobs_of_an_update() -> anyhow::Result<()> {
     let executor = Arc::new(Executor::with_num_threads(4)?);
@@ -615,9 +615,9 @@ async fn pr16_jobs_of_an_update() -> anyhow::Result<()> {
             &Ok(12),
         );
         failures.same(
-            "PR16 star, factor 0 changed: submitted() of the update",
+            "PR16 star, factor 0 changed: submitted() of the update, 1 job of the schedule and the index + 4 levels of the reactive schedule + 1 job of the beliefs",
             &observed,
-            &12,
+            &6,
         );
         let (mut checked, mut failed, mut first) = (0usize, 0usize, Vec::new());
         for zeros in [false, true] {
@@ -627,11 +627,11 @@ async fn pr16_jobs_of_an_update() -> anyhow::Result<()> {
                 let before = model.graph(Exact::clone)?;
                 let after = after_model.graph(Exact::clone)?;
                 let changed = factor_ids(&after, &changes)?;
-                let expected = 1
-                    + ReactiveScheduler
-                        .schedule(&after, &changed)?
-                        .message_count()
-                    + after.cardinalities().len();
+                let expected = ReactiveScheduler
+                    .schedule(&after, &changed)?
+                    .levels()
+                    .len()
+                    + 2;
                 let token = CancellationToken::new();
                 let mut session =
                     Session::start(Arc::clone(&executor), (*before).clone(), token.clone())
@@ -656,7 +656,7 @@ async fn pr16_jobs_of_an_update() -> anyhow::Result<()> {
         }
         failures.same("PR16 trees: count of checks", &checked, &400);
         failures.same(
-            "PR16 trees: updates whose jobs are not 1 + messages + variables",
+            "PR16 trees: updates whose jobs are not levels + 2",
             &failed,
             &0,
         );

@@ -3,6 +3,7 @@
 use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::future::ready;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,6 +15,7 @@ use tendrel_graph::{
 use tendrel_rules::{RulesError, belief, factor_to_variable, normalize, variable_to_factor};
 use thiserror::Error;
 use tokio::task::JoinHandle;
+use tokio_rayon::rayon::iter::{IntoParallelIterator, ParallelIterator};
 use tokio_rayon::{AsyncThreadPool, rayon};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
@@ -394,7 +396,7 @@ where
     .await
 }
 
-/// One run of `graph` with `schedule`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job that calls `graph.incidence()`, and awaits it. When `is_tree()` of that index is `false`, it returns `Schedule(NotATree)`. The store starts with no value. For each level in order: when `token` is cancelled, it returns `Cancelled`. For each message of the level in list order, it reads from the store the value of each message that `Incidence::inputs` of the index gives, where `None` from `inputs` returns `UnknownMessage` and the first input with no value returns `MissingInput`. It submits one job for each message of the level in list order. A job reads a clone of `token` at its start: when the token is cancelled, the job calls no rule, and in other cases it calls `variable_to_factor` with the index or `factor_to_variable`. It awaits each job of the level in list order, and it goes on only after each one ended. Then, when a rule panicked, it resumes the panic of the first such job in list order. Else, when a rule returned an `Err`, it returns `Rule` with the first such job in list order. Else, when a job called no rule, it returns `Cancelled`. Else it writes the value of each message of the level to the store. After the last level: when `token` is cancelled, it returns `Cancelled`. For each variable in the order of the positions, it reads from the store the value of each message that `Incidence::belief_inputs` of the index gives, and the first input with no value returns `MissingBeliefInput`. It submits one job for each variable in the order of the positions, which reads the token as the job of a message does and calls `belief` with the index. It awaits each of these jobs, and then it resumes a panic, returns `Rule` or returns `Cancelled` as a level does. Each read of a level is before the first submit of that level, and each read of a belief is before the first submit of a belief. A drop of the future before its end leaves the jobs that it submitted on the pool.
+/// One run of `graph` with `schedule`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job that calls `graph.incidence()`, and awaits it. When `is_tree()` of that index is `false`, it returns `Schedule(NotATree)`. The store starts with no value. For each level in order: when `token` is cancelled, it returns `Cancelled`. For each message of the level in list order, it reads from the store the value of each message that `Incidence::inputs` of the index gives, where `None` from `inputs` returns `UnknownMessage` and the first input with no value returns `MissingInput`. It submits one pool job for the level, which runs the job of each message of the level under `into_par_iter` of the pool. The job of a message reads a clone of `token` at its start: when the token is cancelled, it calls no rule, and in other cases it calls `variable_to_factor` with the index or `factor_to_variable`, and it catches a panic of the rule. It awaits the pool job, which ends after each job of the level ended. Then, when a rule panicked, it resumes the panic of the first such job in list order. Else, when a rule returned an `Err`, it returns `Rule` with the first such job in list order. Else, when a job called no rule, it returns `Cancelled`. Else it writes the value of each message of the level to the store. After the last level: when `token` is cancelled, it returns `Cancelled`. For each variable in the order of the positions, it reads from the store the value of each message that `Incidence::belief_inputs` of the index gives, and the first input with no value returns `MissingBeliefInput`. It submits one pool job for the beliefs, which runs the job of each variable in the order of the positions under `into_par_iter` of the pool. The job of a variable reads the token as the job of a message does and calls `belief` with the index. It awaits the pool job, and then it resumes a panic, returns `Rule` or returns `Cancelled` as a level does. Each read of a level is before the submit of that level, and each read of a belief is before the submit of the beliefs. A run that returns an outcome for a schedule with `n` levels makes `n + 2` calls of `submit`. A drop of the future before its end leaves the jobs that it submitted on the pool.
 pub async fn run_schedule<R>(
     executor: Arc<Executor>,
     graph: Arc<FactorGraph<R>>,
@@ -427,25 +429,32 @@ where
 /// How one job of a level or of the beliefs ended: `Err` with the payload when its rule panicked, `Ok(None)` when it found the token cancelled and called no rule, and `Ok(Some(_))` with the result of its rule in other cases.
 type Ended<T> = std::thread::Result<Option<Result<T, RulesError>>>;
 
-/// Submits one job to `executor`. The job reads a clone of `token`: when the token is cancelled, it calls nothing, and in other cases it calls `rule` and catches a panic of it. The future resolves to the way in which the job ended.
-fn submit_rule<F, T>(
+/// Submits one job to `executor` for the list `items`. The job runs one job of a level or of the beliefs for each item, under `into_par_iter` of the pool: each one reads a clone of `token` at its start, and when the token is cancelled it calls nothing, and in other cases it calls `rule` on the item and catches a panic of it. The future resolves to the way in which each of them ended, in list order.
+fn submit_level<I, F, T>(
     executor: &Executor,
     token: &CancellationToken,
+    items: Vec<I>,
     rule: F,
-) -> impl Future<Output = Ended<T>> + Send + 'static
+) -> impl Future<Output = Vec<Ended<T>>> + Send + 'static
 where
-    F: FnOnce() -> Result<T, RulesError> + Send + 'static,
+    I: Send + 'static,
+    F: Fn(I) -> Result<T, RulesError> + Send + Sync + 'static,
     T: Send + 'static,
 {
     let token = token.clone();
     executor.submit(move || {
-        catch_unwind(AssertUnwindSafe(|| {
-            if token.is_cancelled() {
-                None
-            } else {
-                Some(rule())
-            }
-        }))
+        items
+            .into_par_iter()
+            .map(|item| {
+                catch_unwind(AssertUnwindSafe(|| {
+                    if token.is_cancelled() {
+                        None
+                    } else {
+                        Some(rule(item))
+                    }
+                }))
+            })
+            .collect()
     })
 }
 
@@ -519,11 +528,17 @@ where
             }
             read.push((message, inputs));
         }
-        let mut jobs = Vec::with_capacity(read.len());
-        for (message, inputs) in read {
-            let job_graph = Arc::clone(graph);
-            let job_incidence = Arc::clone(&incidence);
-            let job = submit_rule(executor, token, move || {
+        let ids: Vec<Job> = read
+            .iter()
+            .map(|(message, _)| Job::Message(*message))
+            .collect();
+        let job_graph = Arc::clone(graph);
+        let job_incidence = Arc::clone(&incidence);
+        let ended = submit_level(
+            executor,
+            token,
+            read,
+            move |(message, inputs): (MessageId, Vec<Slot<R>>)| {
                 let incoming: Vec<&[R]> = inputs.iter().map(|slot| &**slot).collect();
                 match message {
                     MessageId::VariableToFactor { variable, factor } => {
@@ -534,10 +549,10 @@ where
                     }
                 }
                 .and_then(finish)
-            });
-            jobs.push((Job::Message(message), job));
-        }
-        let computed = drain(jobs).await?;
+            },
+        )
+        .await;
+        let computed = drain(ids.into_iter().zip(ended.into_iter().map(ready)).collect()).await?;
         for (&message, entries) in level.iter().zip(computed) {
             store.insert(message, Slot::from(entries));
         }
@@ -559,17 +574,23 @@ where
         }
         read.push((variable, inputs));
     }
-    let mut jobs = Vec::with_capacity(read.len());
-    for (variable, inputs) in read {
-        let job_graph = Arc::clone(graph);
-        let job_incidence = Arc::clone(&incidence);
-        let job = submit_rule(executor, token, move || {
+    let ids: Vec<Job> = read
+        .iter()
+        .map(|(variable, _)| Job::Belief(*variable))
+        .collect();
+    let job_graph = Arc::clone(graph);
+    let job_incidence = Arc::clone(&incidence);
+    let ended = submit_level(
+        executor,
+        token,
+        read,
+        move |(variable, inputs): (VarId, Vec<Slot<R>>)| {
             let incoming: Vec<&[R]> = inputs.iter().map(|slot| &**slot).collect();
             belief(&job_graph, &job_incidence, variable, &incoming).and_then(finish)
-        });
-        jobs.push((Job::Belief(variable), job));
-    }
-    let beliefs = drain(jobs).await?;
+        },
+    )
+    .await;
+    let beliefs = drain(ids.into_iter().zip(ended.into_iter().map(ready)).collect()).await?;
     Ok(Outcome { store, beliefs })
 }
 

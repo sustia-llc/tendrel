@@ -4,6 +4,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-14
+
+### Changed
+
+- A run submits one pool job for each level, which runs the rule of each
+  message of the level under `into_par_iter` of the pool, and one pool job
+  for the beliefs, in place of one job for each message and each belief. A
+  run that returns an outcome for a schedule of `n` levels makes `n + 2`
+  calls of `submit`. Outcomes, error variants and error jobs are as before.
+- The count pins of the engine, bench and host tests and the
+  `POOL_CALLS` of the example `factor_tree` state the new count.
+
+### Added
+
+- The test `first_panic_in_list_order_comes_before_a_later_one`: of two
+  rules of a level that panic, the run resumes the panic of the first in
+  list order.
+
 ## [0.6.4] - 2026-12-14
 
 ### Changed

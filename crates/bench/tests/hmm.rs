@@ -43,6 +43,11 @@ fn counts(
         .map_err(|error| format!("Err({error:?})"))
 }
 
+/// The hand counts (variables, levels, messages, pool_calls) of a run with `levels` levels, where pool_calls is levels + 2.
+const fn hand(variables: usize, levels: usize, messages: usize) -> (usize, usize, usize, usize) {
+    (variables, levels, messages, levels + 2)
+}
+
 /// The cell of `family` with `size` and `c` on `f64`, with `kind`, `drive` and `pool`: on a multi-thread runtime of 2 workers with `spawned`, and on the current-thread runtime with `direct`.
 fn cell(family: Family, size: usize, c: usize, kind: Kind, drive: Drive, pool: usize) -> Cell {
     let (flavor, workers) = match drive {
@@ -70,10 +75,10 @@ fn hmm_cells_give_the_hand_counts() -> anyhow::Result<()> {
             for pool in [1, 2] {
                 failures.same(
                     &format!(
-                        "hmm T 8, K 4, {kind}, {drive}, pool {pool}: the counts (variables, levels, messages, pool_calls) of a measurement whose beliefs are within HMM_BOUND of the posterior file"
+                        "hmm T 8, K 4, {kind}, {drive}, pool {pool}: the counts (variables, levels, messages, pool_calls = levels + 2) of a measurement whose beliefs are within HMM_BOUND of the posterior file"
                     ),
                     &counts(measure(&cell(Family::Hmm, 8, 4, kind, drive, pool), 1, 2)),
-                    &Ok((8, 16, 46, 55)),
+                    &Ok(hand(8, 16, 46)),
                 );
             }
         }
@@ -150,15 +155,15 @@ fn hmm_cells_name_a_file_that_is_not_read() -> anyhow::Result<()> {
 fn build_run_normalized_gives_the_counts_of_run_normalized() -> anyhow::Result<()> {
     let mut failures = Failures::default();
     let models = [
-        (Family::Chain, 8, (8, 14, 28, 37)),
-        (Family::Tree, 3, (15, 12, 56, 72)),
+        (Family::Chain, 8, hand(8, 14, 28)),
+        (Family::Tree, 3, hand(15, 12, 56)),
     ];
     for (family, size, expected) in models {
         for drive in [Drive::Spawned, Drive::Direct] {
             for kind in [Kind::RunNormalized, Kind::BuildRunNormalized] {
                 failures.same(
                     &format!(
-                        "uniform_{family}({size}, 2), {kind}, {drive}, pool 2: the counts (variables, levels, messages, pool_calls) of a measurement whose beliefs hold the hand value"
+                        "uniform_{family}({size}, 2), {kind}, {drive}, pool 2: the counts (variables, levels, messages, pool_calls = levels + 2) of a measurement whose beliefs hold the hand value"
                     ),
                     &counts(measure(&cell(family, size, 2, kind, drive, 2), 1, 2)),
                     &Ok(expected),

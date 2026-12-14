@@ -144,7 +144,7 @@ fn uniform_models_have_the_hand_counts() -> anyhow::Result<()> {
     let mut failures = Failures::default();
     let u = 0.5_f64;
     failures.same(
-        "uniform_chain(8, 2) counts",
+        "uniform_chain(8, 2) counts, pool_calls = levels + 2",
         &counts("uniform_chain(8, 2)", uniform_chain(8, 2, &u)?)?,
         &Counts {
             variables: 8,
@@ -153,11 +153,11 @@ fn uniform_models_have_the_hand_counts() -> anyhow::Result<()> {
             schedule_messages: 28,
             run_messages: 28,
             levels: 14,
-            pool_calls: 37,
+            pool_calls: 14 + 2,
         },
     );
     failures.same(
-        "uniform_tree(3, 2) counts",
+        "uniform_tree(3, 2) counts, pool_calls = levels + 2",
         &counts("uniform_tree(3, 2)", uniform_tree(3, 2, &u)?)?,
         &Counts {
             variables: 15,
@@ -166,11 +166,11 @@ fn uniform_models_have_the_hand_counts() -> anyhow::Result<()> {
             schedule_messages: 56,
             run_messages: 56,
             levels: 12,
-            pool_calls: 72,
+            pool_calls: 12 + 2,
         },
     );
     failures.same(
-        "uniform_star(9, 2) counts",
+        "uniform_star(9, 2) counts, pool_calls = levels + 2",
         &counts("uniform_star(9, 2)", uniform_star(9, 2, &u)?)?,
         &Counts {
             variables: 9,
@@ -179,7 +179,7 @@ fn uniform_models_have_the_hand_counts() -> anyhow::Result<()> {
             schedule_messages: 32,
             run_messages: 32,
             levels: 4,
-            pool_calls: 42,
+            pool_calls: 4 + 2,
         },
     );
     let tree = uniform_tree(3, 2, &u)?;
@@ -465,14 +465,14 @@ fn a_cell_returns_its_samples() -> anyhow::Result<()> {
         &true,
     );
     failures.same(
-        "the counts (variables, levels, messages, pool_calls)",
+        "the counts (variables, levels, messages, pool_calls = levels + 2)",
         &(
             measured.variables,
             measured.levels,
             measured.messages,
             measured.pool_calls,
         ),
-        &(15, 12, 56, 72),
+        &(15, 12, 56, 12 + 2),
     );
     failures.finish()
 }
@@ -481,10 +481,10 @@ fn a_cell_returns_its_samples() -> anyhow::Result<()> {
 fn changed_and_update_cells_give_the_hand_values() -> anyhow::Result<()> {
     let mut failures = Failures::default();
     let models = [
-        // (family, size, the counts of a static run, the counts of an update)
-        (Family::Chain, 8, (8, 14, 28, 37), (8, 14, 28, 24)),
-        (Family::Tree, 3, (15, 12, 56, 72), (15, 12, 56, 44)),
-        (Family::Star, 9, (9, 4, 32, 42), (9, 4, 32, 27)),
+        // (family, size, the counts of a static run, the counts of an update), where pool_calls is 2 + the levels of the static schedule for a run, and 2 + the levels of the reactive schedule of factor 0 for an update
+        (Family::Chain, 8, (8, 14, 28, 14 + 2), (8, 14, 28, 14 + 2)),
+        (Family::Tree, 3, (15, 12, 56, 12 + 2), (15, 12, 56, 7 + 2)),
+        (Family::Star, 9, (9, 4, 32, 4 + 2), (9, 4, 32, 4 + 2)),
     ];
     let lanes = [
         (Carrier::F64, Drive::Spawned, Flavor::MultiThread, 2),
@@ -510,7 +510,7 @@ fn changed_and_update_cells_give_the_hand_values() -> anyhow::Result<()> {
                     pool: 2,
                 };
                 let what = format!(
-                    "{kind} of uniform_{family}({size}, 2) on {carrier}, {drive}, {flavor}, the counts (variables, levels, messages, pool_calls) of a measurement whose beliefs hold the hand values"
+                    "{kind} of uniform_{family}({size}, 2) on {carrier}, {drive}, {flavor}, the counts (variables, levels, messages, pool_calls = levels of the schedule of the kind + 2) of a measurement whose beliefs hold the hand values"
                 );
                 match measure(&cell, 1, 2) {
                     Ok(measured) => failures.same(
@@ -669,11 +669,11 @@ fn a_grid_stops_at_its_first_failing_row() -> anyhow::Result<()> {
             .collect::<Vec<&str>>()
     });
     failures.same(
-        "the second line, with the columns min_ns, median_ns and max_ns cut",
+        "the second line, with the columns min_ns, median_ns and max_ns cut, where pool_calls is the 6 levels + 2",
         &untimed,
         &Some(vec![
             "chain", "4", "4", "2", "f64", "run", "direct", "ct", "1", "1", "0", "1", "6", "12",
-            "17",
+            "8",
         ]),
     );
     failures.same(

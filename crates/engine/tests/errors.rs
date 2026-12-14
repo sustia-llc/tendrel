@@ -6,7 +6,7 @@ mod common;
 use std::collections::TryReserveError;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -14,7 +14,7 @@ use common::{
     Failures, Gate, LIMIT, block_on, chain, fv, ints, payload_text, star, star_levels, triangle_k,
     var, vf,
 };
-use tendrel_core::Exact;
+use tendrel_core::{Exact, Semiring};
 use tendrel_engine::{Engine, EngineError, Executor, Job, StaticScheduler, run, run_schedule};
 use tendrel_graph::{FactorGraph, MessageId, Schedule, ScheduleError};
 use tendrel_rules::RulesError;
@@ -130,9 +130,11 @@ configurations!(
             &Err(EngineError::Cancelled),
         );
         failures.same(
-            &format!("E2 {config} submitted()"),
+            &format!(
+                "E2 {config} submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules cancel"
+            ),
             &executor.submitted(),
-            &7,
+            &3,
         );
         failures.finish()
     }
@@ -173,7 +175,11 @@ async fn levels_in_the_wrong_order() -> anyhow::Result<()> {
             missing: fv(&graph, 1, 1)?,
         }),
     );
-    failures.same("E3 submitted()", &executor.submitted(), &4);
+    failures.same(
+        "E3 submitted(): 1 job of the index + 1 job of level 0, before the read of level 1 fails",
+        &executor.submitted(),
+        &2,
+    );
     failures.finish()
 }
 
@@ -191,6 +197,7 @@ async fn message_left_out() -> anyhow::Result<()> {
         held == 11,
         "fixture: the levels hold {held} messages, expected 11"
     );
+    let level_count = levels.len();
     let result = scheduled("E4", &executor, &graph, levels).await?;
     let mut failures = Failures::default();
     failures.same(
@@ -201,7 +208,11 @@ async fn message_left_out() -> anyhow::Result<()> {
             missing: left_out,
         }),
     );
-    failures.same("E4 submitted()", &executor.submitted(), &12);
+    failures.same(
+        "E4 submitted(): 1 job of the index + 1 job for each level, before the read of the beliefs fails",
+        &executor.submitted(),
+        &(1 + level_count),
+    );
     failures.finish()
 }
 
@@ -283,6 +294,7 @@ async fn message_in_two_levels() -> anyhow::Result<()> {
         .cloned()
         .context("fixture: the star has no level 1")?;
     levels.insert(2, again);
+    let level_count = levels.len();
     let result = run_schedule(
         Arc::clone(&executor),
         Arc::clone(&graph),
@@ -300,9 +312,9 @@ async fn message_in_two_levels() -> anyhow::Result<()> {
         &Ok((12, model.marginals.clone())),
     );
     failures.same(
-        "star with the levels 0, 1, 1, 2, 3: submitted()",
+        "star with the levels 0, 1, 1, 2, 3: submitted(), levels + 2",
         &executor.submitted(),
-        &20,
+        &(level_count + 2),
     );
     failures.finish()
 }
@@ -341,9 +353,9 @@ async fn rule_error_of_a_message_job() -> anyhow::Result<()> {
         }),
     );
     failures.same(
-        "cardinalities [usize::MAX, 0] with one factor on [0, 1]: submitted()",
+        "cardinalities [usize::MAX, 0] with one factor on [0, 1]: submitted(), 1 job of the schedule and the index + 1 job of level 0, whose rule of v0→f0 returns Err",
         &executor.submitted(),
-        &3,
+        &2,
     );
     failures.finish()
 }
@@ -467,7 +479,11 @@ async fn level_awaits_a_job_at_the_gate_after_an_error() -> anyhow::Result<()> {
         &passed,
         &4,
     );
-    failures.same("A1 submitted()", &executor.submitted(), &6);
+    failures.same(
+        "A1 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rule of f1→v0 returns Err",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -497,7 +513,113 @@ async fn panic_of_a_later_job_comes_before_an_error() -> anyhow::Result<()> {
         &observed.as_str(),
         &"JoinError with is_panic(), payload: planted panic in mul",
     );
-    failures.same("A2 submitted()", &executor.submitted(), &6);
+    failures.same(
+        "A2 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules return Err and panic",
+        &executor.submitted(),
+        &3,
+    );
+    failures.finish()
+}
+
+/// A4: a `run_schedule` on the tree with the variables a, h, b, m, z and z2 of the cardinalities 2, 2, 2, `usize::MAX`, 0 and 0, and the factors A on [a, h] with each entry 3, C on [m, z] with an empty table, B on [b, h] with each entry 5 and D on [m, z2, h] with an empty table, whose level 1 holds A→h, C→m and B→h in that order. The rule of A→h panics with the text `planted panic in mul on 3`, the rule of C→m returns `Err`, and the rule of B→h panics with the text `planted panic in mul on 5`. The rule of A→h panics only after the rule of B→h began its panic and a pause of `A_AFTER_B` passed, so B→h panics first in time and A→h first in list order. The `JoinHandle` of the task of the run holds the panic of A→h, the first job of the level in list order whose rule panicked.
+#[tokio::test(flavor = "current_thread")]
+async fn first_panic_in_list_order_comes_before_a_later_one() -> anyhow::Result<()> {
+    /// Whether the rule of B→h began its panic, with the condition variable that wakes the rule of A→h.
+    static B_PANICKED: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+    /// The pause of the rule of A→h between the start of the panic of B→h and its own panic.
+    const A_AFTER_B: Duration = Duration::from_millis(50);
+
+    /// A carrier over `Exact`. Its `mul` with an operand 5 marks `B_PANICKED` and panics with the text `planted panic in mul on 5`. Its `mul` with an operand 3 waits up to `LIMIT` for `B_PANICKED`, then waits `A_AFTER_B` and panics with the text `planted panic in mul on 3`; when `LIMIT` passes first, it panics with a text that holds `timed out`.
+    #[derive(Debug, Clone, PartialEq)]
+    struct PanicOnMarker(Exact);
+
+    impl Semiring for PanicOnMarker {
+        fn zero() -> Self {
+            Self(<Exact as Semiring>::zero())
+        }
+
+        fn one() -> Self {
+            Self(<Exact as Semiring>::one())
+        }
+
+        fn add(&self, other: &Self) -> Self {
+            Self(<Exact as Semiring>::add(&self.0, &other.0))
+        }
+
+        fn mul(&self, other: &Self) -> Self {
+            let (flag, changed) = &B_PANICKED;
+            for operand in [&self.0, &other.0] {
+                if *operand == Exact::from_integer(5.into()) {
+                    *flag.lock().expect(
+                        "invariant: no thread panics while it holds the lock of the flag",
+                    ) = true;
+                    changed.notify_all();
+                    panic!("planted panic in mul on {operand}");
+                }
+                if *operand == Exact::from_integer(3.into()) {
+                    let (guard, waited) = changed
+                        .wait_timeout_while(
+                            flag.lock().expect(
+                                "invariant: no thread panics while it holds the lock of the flag",
+                            ),
+                            LIMIT,
+                            |panicked| !*panicked,
+                        )
+                        .expect("invariant: no thread panics while it holds the lock of the flag");
+                    drop(guard);
+                    assert!(
+                        !waited.timed_out(),
+                        "planted wait of the rule of A→h timed out after {LIMIT:?} with no panic of B→h"
+                    );
+                    std::thread::sleep(A_AFTER_B);
+                    panic!("planted panic in mul on {operand}");
+                }
+            }
+            Self(<Exact as Semiring>::mul(&self.0, &other.0))
+        }
+    }
+
+    let marked = |value: i64| vec![PanicOnMarker(Exact::from_integer(value.into())); 4];
+    let graph = Arc::new(FactorGraph::new(
+        vec![2, 2, 2, usize::MAX, 0, 0],
+        vec![
+            (vec![0, 1], marked(3)),
+            (vec![3, 4], vec![]),
+            (vec![2, 1], marked(5)),
+            (vec![3, 5, 1], vec![]),
+        ],
+    )?);
+    let levels = vec![
+        vec![vf(&graph, 0, 0)?, vf(&graph, 4, 1)?, vf(&graph, 2, 2)?],
+        vec![fv(&graph, 0, 1)?, fv(&graph, 1, 3)?, fv(&graph, 2, 1)?],
+    ];
+    let executor = Arc::new(Executor::with_num_threads(4)?);
+    let task = tokio::spawn(run_schedule(
+        Arc::clone(&executor),
+        graph,
+        Schedule::from_levels(levels),
+        CancellationToken::new(),
+    ));
+    let joined = timeout(LIMIT, task)
+        .await
+        .context("A4: run_schedule has no end")?;
+    let observed = match joined {
+        Ok(result) => format!(
+            "the task ended with {:?}",
+            result.map(|outcome| outcome.message_count())
+        ),
+        Err(error) if error.is_panic() => format!(
+            "JoinError with is_panic(), payload: {}",
+            payload_text(error.into_panic().as_ref())
+        ),
+        Err(error) => format!("JoinError with no panic: {error}"),
+    };
+    let mut failures = Failures::default();
+    failures.same(
+        "A4 JoinHandle of run_schedule, where level 1 holds A→h (panics on 3), C→m (Err) and B→h (panics on 5) in that order",
+        &observed.as_str(),
+        &"JoinError with is_panic(), payload: planted panic in mul on 3",
+    );
     failures.finish()
 }
 
@@ -541,7 +663,11 @@ async fn shutdown_awaits_a_job_at_the_gate_after_an_error() -> anyhow::Result<()
         Err(error) => return failures.finish_after(Err(error)),
     };
     failures.same("A3 run result", &result, &Err(expected));
-    failures.same("A3 submitted()", &executor.submitted(), &6);
+    failures.same(
+        "A3 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rule of f1→v0 returns Err",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -587,7 +713,11 @@ async fn cancel_in_a_level_stops_its_later_job() -> anyhow::Result<()> {
         &MULS.load(Ordering::SeqCst),
         &4,
     );
-    failures.same("B1 submitted()", &executor.submitted(), &5);
+    failures.same(
+        "B1 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose first rule cancels",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -627,7 +757,11 @@ async fn cancel_in_the_beliefs_stops_a_later_job() -> anyhow::Result<()> {
         &MULS.load(Ordering::SeqCst),
         &2,
     );
-    failures.same("B2 submitted()", &executor.submitted(), &10);
+    failures.same(
+        "B2 submitted(): 1 job of the schedule and the index + 1 job for each of the 2 levels + 1 job of the beliefs, whose first rule cancels",
+        &executor.submitted(),
+        &4,
+    );
     failures.finish()
 }
 
@@ -643,6 +777,7 @@ async fn cancel_in_the_last_level_stops_before_the_beliefs() -> anyhow::Result<(
     });
     let graph = pair(|entry| GateThenCancelOnMul(entry.clone()))?;
     let schedule = tendrel_graph::levels(&graph)?;
+    let level_count = schedule.levels().len();
     let executor = Arc::new(Executor::with_num_threads(4)?);
     let token = CancellationToken::new();
     anyhow::ensure!(
@@ -672,7 +807,11 @@ async fn cancel_in_the_last_level_stops_before_the_beliefs() -> anyhow::Result<(
         &result,
         &Err(EngineError::Cancelled),
     );
-    failures.same("B3 submitted()", &executor.submitted(), &5);
+    failures.same(
+        "B3 submitted(): 1 job of the index + 1 job for each level, the last of which cancels before the beliefs",
+        &executor.submitted(),
+        &(1 + level_count),
+    );
     failures.finish()
 }
 
@@ -716,7 +855,11 @@ async fn cancel_in_a_level_stops_before_the_next_level() -> anyhow::Result<()> {
         &result,
         &Err(EngineError::Cancelled),
     );
-    failures.same("B4 submitted()", &executor.submitted(), &7);
+    failures.same(
+        "B4 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules cancel",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -734,6 +877,7 @@ async fn last_belief_input_left_out() -> anyhow::Result<()> {
         held == 11,
         "fixture: the levels hold {held} messages, expected 11"
     );
+    let level_count = levels.len();
     let result = scheduled("E4b", &executor, &graph, levels).await?;
     let mut failures = Failures::default();
     failures.same(
@@ -744,7 +888,11 @@ async fn last_belief_input_left_out() -> anyhow::Result<()> {
             missing: left_out,
         }),
     );
-    failures.same("E4b submitted()", &executor.submitted(), &12);
+    failures.same(
+        "E4b submitted(): 1 job of the index + 1 job for each level, before the read of the beliefs fails",
+        &executor.submitted(),
+        &(1 + level_count),
+    );
     failures.finish()
 }
 
@@ -840,7 +988,11 @@ async fn panic_in_mul_reaches_the_join_handle() -> anyhow::Result<()> {
         &observed.as_str(),
         &"JoinError with is_panic(), payload: planted panic in mul",
     );
-    failures.same("E6 submitted()", &executor.submitted(), &7);
+    failures.same(
+        "E6 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules panic",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
@@ -867,7 +1019,11 @@ fn panic_in_mul_reaches_the_calling_thread() -> anyhow::Result<()> {
         &observed.as_str(),
         &"panic: planted panic in mul",
     );
-    failures.same("E7 submitted()", &executor.submitted(), &7);
+    failures.same(
+        "E7 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules panic",
+        &executor.submitted(),
+        &3,
+    );
     failures.finish()
 }
 
