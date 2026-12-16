@@ -47,7 +47,7 @@ def incidence (G : FactorGraph V F R) : SimpleGraph (V ⊕ F) where
 /-- The product, over the factors with `v` in their scope, of the messages to `v`. -/
 def Messages.belief {G : FactorGraph V F R} [Fintype F] [DecidableEq V] [CommMonoid R]
     (m : G.Messages) (v : V) (x : G.dom v) : R :=
-  ∏ f : {f : F // v ∈ G.scope f}, m.toVar f ⟨v, f.2⟩ x
+  ∏ f : {f : F // v ∈ G.scope f}, m.toVar f ⟨v, f.property⟩ x
 
 -- WITNESS: none (a step of the proof of belief_iterate_step_eq_marginal)
 /-- Let `v` be the one variable of the scope of `f`. One round gives the message from `f` to
@@ -57,7 +57,7 @@ theorem toVar_step_of_forall_eq (G : FactorGraph V F R) [Fintype F] [DecidableEq
     [DecidableEq F] [∀ u, Fintype (G.dom u)] [∀ u, DecidableEq (G.dom u)] [CommSemiring R]
     (m : G.Messages) {f : F} {v : G.scope f} (hv : ∀ u : G.scope f, u = v) (x : G.dom v) :
     (G.step m).toVar f v x = ∑ a : ((u : G.scope f) → G.dom u) with a v = x, G.factor f a := by
-  have : IsEmpty {u : G.scope f // u ≠ v} := ⟨fun u => u.2 (hv u.1)⟩
+  have : IsEmpty {u : G.scope f // u ≠ v} := ⟨fun u => u.property (hv u.val)⟩
   refine Finset.sum_congr rfl fun a _ => ?_
   rw [Finset.univ_eq_empty, Finset.prod_empty, mul_one]
 
@@ -100,7 +100,7 @@ omit [Fintype F] [DecidableEq F] [CommSemiring R] in
 other variables. -/
 def extendScope (G : FactorGraph V F R) {u : V} {f : F}
     (a : (s : (G.scope f).subtype (· ≠ u)) → G.dom s) (y : G.dom u) : (s : G.scope f) → G.dom s :=
-  fun w => if h : (w : V) = u then h ▸ y else a ⟨⟨w, h⟩, Finset.mem_subtype.mpr w.2⟩
+  fun w => if h : (w : V) = u then h ▸ y else a ⟨⟨w, h⟩, Finset.mem_subtype.mpr w.property⟩
 
 omit [Fintype F] [DecidableEq F] in
 /-- The graph on the variables other than `u`. A factor with `u` in its scope sums over the
@@ -111,7 +111,8 @@ def eliminateWith (G : FactorGraph V F R) [∀ t, Fintype (G.dom t)] (π : ∀ v
   scope f := (G.scope f).subtype (· ≠ u)
   factor f a :=
     if hu : u ∈ G.scope f then ∑ y : G.dom u, π u y * G.factor f (G.extendScope a y)
-    else G.factor f fun w => a ⟨⟨w, fun h => hu (h ▸ w.2)⟩, Finset.mem_subtype.mpr w.2⟩
+    else G.factor f fun w => a ⟨⟨w, fun h => hu (h ▸ w.property)⟩,
+      Finset.mem_subtype.mpr w.property⟩
 
 omit [Fintype F] [DecidableEq F] in
 instance (G : FactorGraph V F R) [∀ t, Fintype (G.dom t)] (π : ∀ v, G.dom v → R) (u : V) :
@@ -153,8 +154,8 @@ omit [Fintype F] [DecidableEq F] in
 /-- The messages of `m` between the factors and the variables other than `u`. -/
 def Messages.eliminate {G : FactorGraph V F R} [∀ t, Fintype (G.dom t)] (m : G.Messages)
     (π : ∀ v, G.dom v → R) (u : V) : (G.eliminateWith π u).Messages where
-  toFactor f t x := m.toFactor f ⟨t.1.1, Finset.mem_subtype.mp t.2⟩ x
-  toVar f t x := m.toVar f ⟨t.1.1, Finset.mem_subtype.mp t.2⟩ x
+  toFactor f t x := m.toFactor f ⟨t.val.val, Finset.mem_subtype.mp t.property⟩ x
+  toVar f t x := m.toVar f ⟨t.val.val, Finset.mem_subtype.mp t.property⟩ x
 
 omit [Fintype F] [DecidableEq V] [DecidableEq F] [CommSemiring R] in
 /-- The messages of `m` between the variables and the factors other than `g`. -/
@@ -172,18 +173,19 @@ theorem prod_subtype_eq_dite_mul_prod_subtype (g : F) (p : F → Prop) [Decidabl
     (φ : {k : F // p k} → R) :
     ∏ k : {k : F // p k}, φ k =
       (if h : p g then φ ⟨g, h⟩ else 1) *
-        ∏ k : {k : {k : F // k ≠ g} // q k}, φ ⟨k.1, (hpq k.1).mp k.2⟩ := by
+        ∏ k : {k : {k : F // k ≠ g} // q k}, φ ⟨k.val, (hpq k.val).mp k.property⟩ := by
   by_cases h : p g
   · rw [dite_eq_left h, Fintype.prod_eq_mul_prod_subtype_ne φ ⟨g, h⟩]
     congr 1
     exact Fintype.prod_equiv
-      ⟨fun i => ⟨⟨i.1.1, fun e => i.2 (Subtype.ext e)⟩, (hpq _).mpr i.1.2⟩,
-        fun k => ⟨⟨k.1.1, (hpq _).mp k.2⟩, fun e => k.1.2 (congrArg Subtype.val e)⟩,
+      ⟨fun i => ⟨⟨i.val.val, fun e => i.property (Subtype.ext e)⟩, (hpq _).mpr i.val.property⟩,
+        fun k => ⟨⟨k.val.val, (hpq _).mp k.property⟩,
+          fun e => k.val.property (congrArg Subtype.val e)⟩,
         fun _ => rfl, fun _ => rfl⟩ _ _ fun _ => rfl
   · rw [dite_eq_right h, one_mul]
     exact Fintype.prod_equiv
-      ⟨fun i => ⟨⟨i.1, fun e => h (e ▸ i.2)⟩, (hpq _).mpr i.2⟩,
-        fun k => ⟨k.1.1, (hpq _).mp k.2⟩, fun _ => rfl, fun _ => rfl⟩ _ _ fun _ => rfl
+      ⟨fun i => ⟨⟨i.val, fun e => h (e ▸ i.property)⟩, (hpq _).mpr i.property⟩,
+        fun k => ⟨k.val.val, (hpq _).mp k.property⟩, fun _ => rfl, fun _ => rfl⟩ _ _ fun _ => rfl
 
 section Erase
 
@@ -201,15 +203,17 @@ theorem erase_stepWith (m : G.Messages)
   have htf : ((G.stepWith π m).erase g).toFactor =
       ((G.erase g).stepWith (G.weightErase π g) (m.erase g)).toFactor := by
     funext k t x
-    change π t x * ∏ k' : {k' : F // k' ≠ k.1 ∧ (t : V) ∈ G.scope k'}, m.toVar k' ⟨t, k'.2.2⟩ x =
+    change π t x * ∏ k' : {k' : F // k' ≠ k.val ∧ (t : V) ∈ G.scope k'},
+        m.toVar k' ⟨t, k'.property.2⟩ x =
       (π t x * if h : (t : V) ∈ G.scope g then
         ∑ a : ((s : G.scope g) → G.dom s) with a ⟨t, h⟩ = x, G.factor g a else 1) *
-      ∏ k' : {k' : {k : F // k ≠ g} // k' ≠ k ∧ (t : V) ∈ G.scope k'}, m.toVar k' ⟨t, k'.2.2⟩ x
+      ∏ k' : {k' : {k : F // k ≠ g} // k' ≠ k ∧ (t : V) ∈ G.scope k'},
+        m.toVar k' ⟨t, k'.property.2⟩ x
     rw [prod_subtype_eq_dite_mul_prod_subtype g _ (fun k' => k' ≠ k ∧ (t : V) ∈ G.scope k')
       (fun k' => by simp [Subtype.ext_iff]), ← mul_assoc]
     congr 2
     by_cases ht : (t : V) ∈ G.scope g
-    · rw [dite_eq_left ht, dite_eq_left ⟨fun e => k.2 e.symm, ht⟩]
+    · rw [dite_eq_left ht, dite_eq_left ⟨fun e => k.property e.symm, ht⟩]
       exact hm _ ht x
     · rw [dite_eq_right ht, dite_eq_right fun h => ht h.2]
   exact Messages.ext htf rfl
@@ -224,8 +228,8 @@ theorem beliefWith_erase (m : G.Messages)
     (m.erase g).beliefWith (G.weightErase π g) v x = m.beliefWith π v x := by
   change (π v x * if h : v ∈ G.scope g then
       ∑ a : ((s : G.scope g) → G.dom s) with a ⟨v, h⟩ = x, G.factor g a else 1) *
-    ∏ k : {k : {k : F // k ≠ g} // v ∈ G.scope k}, m.toVar k ⟨v, k.2⟩ x =
-      π v x * ∏ k : {k : F // v ∈ G.scope k}, m.toVar k ⟨v, k.2⟩ x
+    ∏ k : {k : {k : F // k ≠ g} // v ∈ G.scope k}, m.toVar k ⟨v, k.property⟩ x =
+      π v x * ∏ k : {k : F // v ∈ G.scope k}, m.toVar k ⟨v, k.property⟩ x
   rw [prod_subtype_eq_dite_mul_prod_subtype g _ (fun k => v ∈ G.scope k) (fun _ => Iff.rfl),
     ← mul_assoc]
   congr 2
@@ -268,7 +272,7 @@ theorem toVar_stepWith_of_scope_eq {w : V} (hw : ∀ t, t ∈ G.scope g ↔ t = 
     (G.stepWith π m).toVar g ⟨t, h⟩ x =
       ∑ a : ((s : G.scope g) → G.dom s) with a ⟨t, h⟩ = x, G.factor g a :=
   G.toVar_step_of_forall_eq m (v := ⟨t, h⟩)
-    (fun s => Subtype.ext (((hw s).mp s.2).trans ((hw t).mp h).symm)) x
+    (fun s => Subtype.ext (((hw s).mp s.property).trans ((hw t).mp h).symm)) x
 
 end Erase
 
@@ -281,7 +285,7 @@ omit [Fintype F] [DecidableEq F] [CommSemiring R] in
 assignment of the other variables of the scope. -/
 def scopeSplitEquiv {f : F} (hu : u ∈ G.scope f) :
     ((s : G.scope f) → G.dom s) ≃ G.dom u × ((s : (G.scope f).subtype (· ≠ u)) → G.dom s) where
-  toFun a := (a ⟨u, hu⟩, fun s => a ⟨s.1, Finset.mem_subtype.mp s.2⟩)
+  toFun a := (a ⟨u, hu⟩, fun s => a ⟨s.val, Finset.mem_subtype.mp s.property⟩)
   invFun p := G.extendScope p.2 p.1
   left_inv a := by
     funext s
@@ -293,15 +297,15 @@ def scopeSplitEquiv {f : F} (hu : u ∈ G.scope f) :
   right_inv p := by
     refine Prod.ext ?_ (funext fun s => ?_)
     · simp [extendScope]
-    · exact dite_eq_right s.1.2
+    · exact dite_eq_right s.val.property
 
 omit [Fintype F] [DecidableEq F] [CommSemiring R] in
 /-- Let `u` not be in the scope of `f`. An assignment of the scope of `f` is an assignment of
 the variables of the scope other than `u`. -/
 def scopeSubtypeEquiv {f : F} (hu : u ∉ G.scope f) :
     ((s : G.scope f) → G.dom s) ≃ ((s : (G.scope f).subtype (· ≠ u)) → G.dom s) where
-  toFun a s := a ⟨s.1, Finset.mem_subtype.mp s.2⟩
-  invFun a w := a ⟨⟨w, fun h => hu (h ▸ w.2)⟩, Finset.mem_subtype.mpr w.2⟩
+  toFun a s := a ⟨s.val, Finset.mem_subtype.mp s.property⟩
+  invFun a w := a ⟨⟨w, fun h => hu (h ▸ w.property)⟩, Finset.mem_subtype.mpr w.property⟩
   left_inv _ := rfl
   right_inv _ := rfl
 
@@ -312,20 +316,21 @@ the term at `u` times a second product. The second product is over the variables
 other than `u` and `t`. -/
 theorem prod_scope_ne_of_mem {f : F} (hu : u ∈ G.scope f) (t : (G.scope f).subtype (· ≠ u))
     (ψ : G.scope f → R) :
-    ∏ s : {s : G.scope f // s ≠ ⟨t.1, Finset.mem_subtype.mp t.2⟩}, ψ s =
+    ∏ s : {s : G.scope f // s ≠ ⟨t.val, Finset.mem_subtype.mp t.property⟩}, ψ s =
       ψ ⟨u, hu⟩ * ∏ s : {s : (G.scope f).subtype (· ≠ u) // s ≠ t},
-        ψ ⟨s.1.1, Finset.mem_subtype.mp s.1.2⟩ := by
+        ψ ⟨s.val.val, Finset.mem_subtype.mp s.val.property⟩ := by
   rw [Fintype.prod_eq_mul_prod_subtype_ne
-    (fun s : {s : G.scope f // s ≠ ⟨t.1, Finset.mem_subtype.mp t.2⟩} => ψ s)
-    ⟨⟨u, hu⟩, fun e => t.1.2 (congrArg Subtype.val e).symm⟩]
+    (fun s : {s : G.scope f // s ≠ ⟨t.val, Finset.mem_subtype.mp t.property⟩} => ψ s)
+    ⟨⟨u, hu⟩, fun e => t.val.property (congrArg Subtype.val e).symm⟩]
   congr 1
   exact Fintype.prod_equiv
-    ⟨fun i => ⟨⟨⟨i.1.1.1, fun e => i.2 (Subtype.ext (Subtype.ext e))⟩,
-        Finset.mem_subtype.mpr i.1.1.2⟩,
-        fun e => i.1.2 (Subtype.ext (congrArg (fun z => z.1.1) e))⟩,
-      fun s => ⟨⟨⟨s.1.1.1, Finset.mem_subtype.mp s.1.2⟩,
-        fun e => s.2 (Subtype.ext (Subtype.ext (congrArg (fun z : G.scope f => (z : V)) e)))⟩,
-        fun e => s.1.1.2 (congrArg (fun z => z.1.1) e)⟩,
+    ⟨fun i => ⟨⟨⟨i.val.val.val, fun e => i.property (Subtype.ext (Subtype.ext e))⟩,
+        Finset.mem_subtype.mpr i.val.val.property⟩,
+        fun e => i.val.property (Subtype.ext (congrArg (fun z => z.val.val) e))⟩,
+      fun s => ⟨⟨⟨s.val.val.val, Finset.mem_subtype.mp s.val.property⟩,
+        fun e => s.property
+          (Subtype.ext (Subtype.ext (congrArg (fun z : G.scope f => (z : V)) e)))⟩,
+        fun e => s.val.val.property (congrArg (fun z => z.val.val) e)⟩,
       fun _ => rfl, fun _ => rfl⟩ _ _ fun _ => rfl
 
 omit [Fintype F] [DecidableEq F] in
@@ -334,14 +339,16 @@ omit [Fintype F] [DecidableEq F] in
 `t` is the product over the variables of the scope other than `u` and `t`. -/
 theorem prod_scope_ne_of_notMem {f : F} (hu : u ∉ G.scope f)
     (t : (G.scope f).subtype (· ≠ u)) (ψ : G.scope f → R) :
-    ∏ s : {s : G.scope f // s ≠ ⟨t.1, Finset.mem_subtype.mp t.2⟩}, ψ s =
+    ∏ s : {s : G.scope f // s ≠ ⟨t.val, Finset.mem_subtype.mp t.property⟩}, ψ s =
       ∏ s : {s : (G.scope f).subtype (· ≠ u) // s ≠ t},
-        ψ ⟨s.1.1, Finset.mem_subtype.mp s.1.2⟩ :=
+        ψ ⟨s.val.val, Finset.mem_subtype.mp s.val.property⟩ :=
   Fintype.prod_equiv
-    ⟨fun i => ⟨⟨⟨i.1.1, fun e => hu (e ▸ i.1.2)⟩, Finset.mem_subtype.mpr i.1.2⟩,
-        fun e => i.2 (Subtype.ext (congrArg (fun z => z.1.1) e))⟩,
-      fun s => ⟨⟨s.1.1.1, Finset.mem_subtype.mp s.1.2⟩,
-        fun e => s.2 (Subtype.ext (Subtype.ext (congrArg (fun z : G.scope f => (z : V)) e)))⟩,
+    ⟨fun i => ⟨⟨⟨i.val.val, fun e => hu (e ▸ i.val.property)⟩,
+        Finset.mem_subtype.mpr i.val.property⟩,
+        fun e => i.property (Subtype.ext (congrArg (fun z => z.val.val) e))⟩,
+      fun s => ⟨⟨s.val.val.val, Finset.mem_subtype.mp s.val.property⟩,
+        fun e => s.property
+          (Subtype.ext (Subtype.ext (congrArg (fun z : G.scope f => (z : V)) e)))⟩,
       fun _ => rfl, fun _ => rfl⟩ _ _ fun _ => rfl
 
 variable [∀ t, Fintype (G.dom t)] [∀ t, DecidableEq (G.dom t)] (π : ∀ v, G.dom v → R)
@@ -356,33 +363,35 @@ theorem eliminate_stepWith (m : G.Messages)
       (G.eliminateWith π u).stepWith (fun t => π t) (m.eliminate π u) := by
   refine Messages.ext ?_ ?_
   · funext k t x
-    change π t.1.1 x * ∏ k' : {k' : F // k' ≠ k ∧ (t.1 : V) ∈ G.scope k'},
-        m.toVar k' ⟨t.1.1, k'.2.2⟩ x =
-      π t.1.1 x * ∏ k' : {k' : F // k' ≠ k ∧ t.1 ∈ (G.scope k').subtype (· ≠ u)},
-        m.toVar k' ⟨t.1.1, Finset.mem_subtype.mp k'.2.2⟩ x
+    change π t.val.val x * ∏ k' : {k' : F // k' ≠ k ∧ (t.val : V) ∈ G.scope k'},
+        m.toVar k' ⟨t.val.val, k'.property.2⟩ x =
+      π t.val.val x * ∏ k' : {k' : F // k' ≠ k ∧ t.val ∈ (G.scope k').subtype (· ≠ u)},
+        m.toVar k' ⟨t.val.val, Finset.mem_subtype.mp k'.property.2⟩ x
     congr 1
     exact Fintype.prod_equiv (Equiv.subtypeEquivRight fun k' => by simp [Finset.mem_subtype])
       _ _ fun _ => rfl
   · funext k
-    refine funext fun (t : (G.scope k).subtype (· ≠ u)) => funext fun (x : G.dom t.1) => ?_
-    change ∑ a : ((s : G.scope k) → G.dom s) with a ⟨t.1.1, Finset.mem_subtype.mp t.2⟩ = x,
-        G.factor k a * ∏ s : {s : G.scope k // s ≠ ⟨t.1.1, Finset.mem_subtype.mp t.2⟩},
+    refine funext fun (t : (G.scope k).subtype (· ≠ u)) => funext fun (x : G.dom t.val) => ?_
+    change ∑ a : ((s : G.scope k) → G.dom s) with
+        a ⟨t.val.val, Finset.mem_subtype.mp t.property⟩ = x,
+        G.factor k a * ∏ s : {s : G.scope k // s ≠ ⟨t.val.val, Finset.mem_subtype.mp t.property⟩},
           m.toFactor k s (a s) =
       ∑ a : ((s : (G.scope k).subtype (· ≠ u)) → G.dom s) with a t = x,
         (G.eliminateWith π u).factor k a * ∏ s : {s : (G.scope k).subtype (· ≠ u) // s ≠ t},
-          m.toFactor k ⟨s.1.1, Finset.mem_subtype.mp s.1.2⟩ (a s)
+          m.toFactor k ⟨s.val.val, Finset.mem_subtype.mp s.val.property⟩ (a s)
     rw [Finset.sum_filter, Finset.sum_filter]
     by_cases hu : u ∈ G.scope k
     · rw [← (G.scopeSplitEquiv u hu).symm.sum_comp, Fintype.sum_prod_type, Finset.sum_comm]
       refine Fintype.sum_congr _ _ fun a => ?_
       have e1 : ∀ y, (G.scopeSplitEquiv u hu).symm (y, a)
-          ⟨t.1.1, Finset.mem_subtype.mp t.2⟩ = a t := fun y => dite_eq_right t.1.2
+          ⟨t.val.val, Finset.mem_subtype.mp t.property⟩ = a t :=
+        fun y => dite_eq_right t.val.property
       have e2 : (G.eliminateWith π u).factor k a =
           ∑ y, π u y * G.factor k ((G.scopeSplitEquiv u hu).symm (y, a)) := dite_eq_left hu
-      have e3 : ∀ y, ∏ s : {s : G.scope k // s ≠ ⟨t.1.1, Finset.mem_subtype.mp t.2⟩},
+      have e3 : ∀ y, ∏ s : {s : G.scope k // s ≠ ⟨t.val.val, Finset.mem_subtype.mp t.property⟩},
           m.toFactor k s ((G.scopeSplitEquiv u hu).symm (y, a) s) =
             π u y * ∏ s : {s : (G.scope k).subtype (· ≠ u) // s ≠ t},
-              m.toFactor k ⟨s.1.1, Finset.mem_subtype.mp s.1.2⟩ (a s) := by
+              m.toFactor k ⟨s.val.val, Finset.mem_subtype.mp s.val.property⟩ (a s) := by
         intro y
         rw [G.prod_scope_ne_of_mem u hu t
           (fun s => m.toFactor k s ((G.scopeSplitEquiv u hu).symm (y, a) s)), hm k hu]
@@ -391,7 +400,7 @@ theorem eliminate_stepWith (m : G.Messages)
           exact dite_eq_left rfl
         · refine Fintype.prod_congr _ _ fun s => ?_
           congr 1
-          exact dite_eq_right s.1.1.2
+          exact dite_eq_right s.val.val.property
       simp only [e1, e3]
       by_cases hx : a t = x
       · rw [ite_eq_left hx, e2, Finset.sum_mul]
@@ -412,9 +421,9 @@ omit [DecidableEq F] [∀ t, DecidableEq (G.dom t)] in
 is the weighted belief of `m` at that variable. -/
 theorem beliefWith_eliminate (m : G.Messages) (v : {t : V // t ≠ u}) (x : G.dom v) :
     (m.eliminate π u).beliefWith (fun t => π t) v x = m.beliefWith π v x := by
-  change π v.1 x * ∏ k : {k : F // v ∈ (G.scope k).subtype (· ≠ u)},
-      m.toVar k ⟨v.1, Finset.mem_subtype.mp k.2⟩ x =
-    π v.1 x * ∏ k : {k : F // (v : V) ∈ G.scope k}, m.toVar k ⟨v.1, k.2⟩ x
+  change π v.val x * ∏ k : {k : F // v ∈ (G.scope k).subtype (· ≠ u)},
+      m.toVar k ⟨v.val, Finset.mem_subtype.mp k.property⟩ x =
+    π v.val x * ∏ k : {k : F // (v : V) ∈ G.scope k}, m.toVar k ⟨v.val, k.property⟩ x
   congr 1
   exact Fintype.prod_equiv (Equiv.subtypeEquivRight fun k => Finset.mem_subtype) _ _ fun _ => rfl
 
@@ -425,8 +434,8 @@ theorem toFactor_stepWith_of_scope_iff {f : F} (hf : ∀ k, u ∈ G.scope k ↔ 
     (m : G.Messages) (k : F) (h : u ∈ G.scope k) (y : G.dom u) :
     (G.stepWith π m).toFactor k ⟨u, h⟩ y = π u y := by
   have : IsEmpty {k' : F // k' ≠ k ∧ u ∈ G.scope k'} :=
-    ⟨fun k' => k'.2.1 (((hf _).mp k'.2.2).trans ((hf _).mp h).symm)⟩
-  change π u y * ∏ k' : {k' : F // k' ≠ k ∧ u ∈ G.scope k'}, m.toVar k' ⟨u, k'.2.2⟩ y = π u y
+    ⟨fun k' => k'.property.1 (((hf _).mp k'.property.2).trans ((hf _).mp h).symm)⟩
+  change π u y * ∏ k' : {k' : F // k' ≠ k ∧ u ∈ G.scope k'}, m.toVar k' ⟨u, k'.property.2⟩ y = π u y
   rw [Finset.univ_eq_empty, Finset.prod_empty, mul_one]
 
 omit [DecidableEq F] in
@@ -457,7 +466,7 @@ theorem marginalWith_eliminateWith [Fintype V] {f : F} (hf : ∀ k, u ∈ G.scop
       · congr 1
         exact dite_eq_left rfl
       · refine Fintype.prod_congr _ _ fun j => ?_
-        rw [hsplit _ _ j.2]
+        rw [hsplit _ _ j.property]
     have hrest : ∀ y, ∀ g ∈ Finset.univ.erase f,
         G.factor g (fun w => (Equiv.piSplitAt u G.dom).symm (y, b) ↑w) =
           (G.eliminateWith π u).factor g fun w => b ↑w := by
@@ -480,7 +489,7 @@ theorem marginalWith_eliminateWith [Fintype V] {f : F} (hf : ∀ k, u ∈ G.scop
     ← (Equiv.piSplitAt u G.dom).symm.sum_comp, Fintype.sum_prod_type, Finset.sum_comm]
   refine Fintype.sum_congr _ _ fun b => ?_
   refine (key b).trans (Fintype.sum_congr _ _ fun y => ?_)
-  rw [hsplit _ _ t.2]
+  rw [hsplit _ _ t.property]
 
 end Eliminate
 
@@ -495,7 +504,7 @@ theorem isTree_incidence_eliminateWith (G : FactorGraph V F R) [∀ t, Fintype (
     (G.eliminateWith π u).incidence.IsTree := by
   refine (SimpleGraph.Iso.isTree_iff
     ⟨⟨fun
-        | .inl t => ⟨.inl t.1, fun e => t.2 (Sum.inl.inj e)⟩
+        | .inl t => ⟨.inl t.val, fun e => t.property (Sum.inl.inj e)⟩
         | .inr k => ⟨.inr k, fun e => nomatch e⟩,
       fun
         | ⟨.inl t, h⟩ => .inl ⟨t, fun e => h (congrArg Sum.inl e)⟩
@@ -516,7 +525,7 @@ theorem isTree_incidence_erase (G : FactorGraph V F R) {g : F}
   refine (SimpleGraph.Iso.isTree_iff
     ⟨⟨fun
         | .inl t => ⟨.inl t, fun e => nomatch e⟩
-        | .inr k => ⟨.inr k.1, fun e => k.2 (Sum.inr.inj e)⟩,
+        | .inr k => ⟨.inr k.val, fun e => k.property (Sum.inr.inj e)⟩,
       fun
         | ⟨.inl t, _⟩ => .inl t
         | ⟨.inr k, h⟩ => .inr ⟨k, fun e => h (congrArg Sum.inr e)⟩,
@@ -762,7 +771,7 @@ theorem belief_iterate_apart_zero_ne (n : ℕ) :
     unfold FactorGraph.Messages.belief
     rw [Fintype.prod_eq_single ⟨0, h0⟩]
     · refine (FactorGraph.toVar_step_of_forall_eq _ m (f := 0) (v := ⟨0, h0⟩) (fun u =>
-        Subtype.ext (Finset.mem_singleton.mp (u.2 : (u : Fin 2) ∈ ({0} : Finset (Fin 2)))))
+        Subtype.ext (Finset.mem_singleton.mp (u.property : (u : Fin 2) ∈ ({0} : Finset (Fin 2)))))
         true).trans ?_
       decide +revert
     · rintro ⟨g, hg⟩ h

@@ -45,7 +45,7 @@ def Messages.unit (G : FactorGraph V F R) [One R] : G.Messages :=
 def step (G : FactorGraph V F R) [Fintype F] [DecidableEq V] [DecidableEq F]
     [∀ u, Fintype (G.dom u)] [∀ u, DecidableEq (G.dom u)] [CommSemiring R]
     (m : G.Messages) : G.Messages where
-  toFactor f v x := ∏ g : {g : F // g ≠ f ∧ (v : V) ∈ G.scope g}, m.toVar g ⟨v, g.2.2⟩ x
+  toFactor f v x := ∏ g : {g : F // g ≠ f ∧ (v : V) ∈ G.scope g}, m.toVar g ⟨v, g.property.2⟩ x
   toVar f v x := ∑ a : ((u : G.scope f) → G.dom u) with a v = x,
     G.factor f a * ∏ u : {u : G.scope f // u ≠ v}, m.toFactor f u (a u)
 
