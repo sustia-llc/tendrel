@@ -4,6 +4,52 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-16
+
+### Added
+
+- `HmmModel<P>` of `tendrel-graph`: a hidden Markov model with a start
+  vector, a transition and an emission, each in row-major order.
+  `HmmModel::new` checks the three table lengths and no entry, and
+  `HmmError` names each failure.
+- `HmmModel::to_graph`: the factor graph of the model over a list of
+  symbols, with one variable for each symbol. Variable 0 carries the start
+  vector and the emission of the first symbol. It returns `NoSymbols` for
+  an empty list and `Symbol` for the first symbol that is not below the
+  symbol count.
+- `read_hmm_cell` and `HmmData` of `tendrel-bench`: the model, the symbols
+  and the posteriors of one cell of `Family::Hmm`. `BenchError::HmmModel`
+  holds an `HmmError`.
+- `crates/graph/tests/hmm.rs`: the length checks of `new`, the symbol
+  checks and the factor order of `to_graph`, and the texts of `HmmError`.
+- `crates/bench/tests/hmm.rs`: the beliefs of `to_graph` on `Exact` for a
+  model of two states; the cell `K = 4`, `T = 8` on `Exact`, within
+  `HMM_BOUND` of the posterior file and of the `f64` run; `read_hmm_cell`;
+  and the place of `HmmCell` among the checks of `measure`.
+- The test `orders_are_one_transition_apart` of `tendrel-host`: with a
+  prior whose product with the transition is the start vector, each
+  posterior of the filter is the last belief of `to_graph` on the same
+  observations.
+- Tests of `FactorGraph::with_table`, of a table longer than its size, and
+  of a scope with one variable at two positions in a row.
+- Tests of `tendrel-bench`: the errors of the posterior file,
+  `build_run_normalized` on a star, a short row in `check_near`, the line
+  of `LineCount`, and the texts of `BenchError::SessionStart` and
+  `BenchError::HmmModel`.
+- The example `scaling` has `test = true`, and one test reads the two
+  `hmm` rows of the grid `smoke`.
+
+### Changed
+
+- `tendrel-bench` builds the graph of `Family::Hmm` with
+  `HmmModel::to_graph`, in place of a private builder.
+- `num-traits` is a dev-dependency of `tendrel-bench`.
+
+### Fixed
+
+- A model file whose count `K` makes the line total `2 + 2 * K` overflow
+  `usize` returns `HmmParse` with `MissingLine`.
+
 ## [0.6.5] - 2026-12-14
 
 ### Changed
