@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.6.5` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.6` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -58,12 +58,12 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.5`, the Lean library holds 83 theorems in seven modules, and
+At `v0.6.6`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and thirty-eight are proof steps. `cargo nextest run`
-runs 306 tests.
+runs 328 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -159,6 +159,34 @@ No row of `THEOREM_MAP.md` is on these tests.
 
 ![The four crates and the steps of one engine run](docs/diagrams/engine-run.svg)
 
+## The hidden Markov model
+
+`HmmModel` of `tendrel-graph` is a hidden Markov model over a carrier. It
+holds a start vector, a transition and an emission, each a flat table in
+row-major order. `HmmModel::new` checks the three table lengths and no
+entry. `HmmModel::to_graph` builds the factor graph of the model over a
+list of symbols. Variable `t` is the hidden state at step `t`. Variable 0
+carries the start vector and the emission of the first symbol.
+
+A run of `run_normalized` on that graph gives the smoothed belief of each
+step. The filtered posterior of step `t` is the belief of the last variable
+of the graph over the symbols `0..=t`. `to_graph` returns `NoSymbols` for
+an empty list. It returns `Symbol` for the first symbol that is not below
+the symbol count of the model.
+
+`FilterModel` of `tendrel-host` starts one transition earlier: its prior is
+on the step before the first observation. The test
+`orders_are_one_transition_apart` compares the two on `Exact`. With a prior
+whose product with the transition is the start vector, each posterior of
+the filter is that last belief.
+
+The test `the_exact_run_at_k4_t8_is_within_the_bound` runs the cell
+`K = 4`, `T = 8` of `tendrel-bench` on `Exact` and on `f64`. Each exact
+belief entry is within `HMM_BOUND` of the posterior file and of the `f64`
+run. `to_f64` of `num_traits::ToPrimitive` gives the `f64` value of an
+`Exact` entry. `THEOREM_MAP.md` has no row for a test of `HmmModel`:
+`rg -i 'hmm' THEOREM_MAP.md` prints nothing.
+
 ## Scaling measurements
 
 `crates/bench` holds the package `tendrel-bench`. Its library has
@@ -177,7 +205,9 @@ The fourth model, `Family::Hmm`, is a hidden Markov model with known
 parameters. The script `crates/bench/julia/hmm.jl` draws it, writes it to
 `crates/bench/julia/data/`, and writes the forward-backward posteriors
 beside it. `measure` reads those files and checks each belief entry
-within `HMM_BOUND` (`1e-14`) of its posterior. The same script times
+within `HMM_BOUND` (`1e-14`) of its posterior. It builds the graph with
+`HmmModel::to_graph`. `read_hmm_cell` returns the model, the symbols and
+the posteriors of one cell as `HmmData`. The same script times
 RxInfer `6.2.0` on those files; it needs Julia and the manifest of
 `crates/bench/julia/`. The grid `rxinfer` measures the model at `K` in 4
 and 16 and `T` in 1024, 4096 and 16384.
@@ -258,6 +288,8 @@ take the Cargo dependency.
     a message or a belief reads.
   - `Incidence`, an index of a graph from `FactorGraph::incidence`.
   - `FactorGraph::with_table`, a copy of a graph with one new table.
+  - `HmmModel`, `HmmError` and `HmmModel::to_graph`: a hidden Markov model
+    and its graph over a list of symbols.
 - `crates/rules`: the package `tendrel-rules`.
   - `brute_force_marginal` and `brute_force_joint`.
   - The two rules `variable_to_factor` and `factor_to_variable`, and
@@ -285,6 +317,8 @@ take the Cargo dependency.
     the hidden Markov model `Family::Hmm`.
   - `Cell`, `Measurement`, `measure`, `Row`, `write_grid`, `GridStep` and
     `BenchError`.
+  - `read_hmm_cell` and `HmmData`: the model, the symbols and the
+    posteriors of one cell of `Family::Hmm`.
   - `examples/scaling.rs`: the grids `smoke`, `size`, `cores`, `workers`,
     `kind`, `reference`, `update` and `rxinfer`.
   - `julia/`: the script `hmm.jl`, its Julia project, and the model files.

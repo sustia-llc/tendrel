@@ -1,4 +1,4 @@
-//! Factor graphs: variables, factors, scopes and tables, with the tree test on the incidence graph, the identifiers of the messages of a graph, the index `Incidence` of the factors of each variable with the messages that a rule and a belief read, and the schedule of a tree by levels.
+//! Factor graphs: variables, factors, scopes and tables, with the tree test on the incidence graph, the identifiers of the messages of a graph, the index `Incidence` of the factors of each variable with the messages that a rule and a belief read, the schedule of a tree by levels, and the hidden Markov model `HmmModel` with the graph `HmmModel::to_graph` of the model over a list of symbols.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -433,6 +433,141 @@ pub fn levels<R>(graph: &FactorGraph<R>) -> Result<Schedule, ScheduleError> {
         out[level].push(id);
     }
     Ok(Schedule { levels: out })
+}
+
+/// The reason for which `HmmModel::new` builds no model, or `HmmModel::to_graph` builds no graph.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum HmmError {
+    /// The table `table` holds `found` entries, and its size is `expected`.
+    #[error("the table {table} holds {found} entries, and its size is {expected}")]
+    TableLength {
+        table: &'static str,
+        expected: usize,
+        found: usize,
+    },
+    /// The size of the table `table` overflows `usize`.
+    #[error("the size of the table {table} overflows usize")]
+    TableSizeOverflow { table: &'static str },
+    /// The list of symbols of `HmmModel::to_graph` is empty.
+    #[error("the list of symbols is empty")]
+    NoSymbols,
+    /// The symbol `symbol` at the position `index` of the list of `HmmModel::to_graph` is not below `symbols`, the symbol count of the model.
+    #[error("the symbol {symbol} at the position {index} is not below {symbols}")]
+    Symbol {
+        index: usize,
+        symbol: usize,
+        symbols: usize,
+    },
+}
+
+/// A hidden Markov model with `states` hidden states and `symbols` observation symbols, with table entries of type `P`: the start vector of `states` entries, the transition in row-major order of (state, next state), and the emission in row-major order of (state, symbol). Entry `i * states + j` of the transition is the weight of `j` after `i`, and entry `i * symbols + o` of the emission is the weight of `o` at `i`. The input space is the tables in which each entry is not negative, and in which the start vector, each row of the transition and each row of the emission sum to one. `new` checks no entry, and outside that space the beliefs of a run are those of the graph of `to_graph` with these tables. `FilterModel` of `tendrel-host` holds a transition and an emission in these two layouts with a prior that is one transition before its first observation, where the start vector is at the step of the first symbol.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HmmModel<P> {
+    states: usize,
+    symbols: usize,
+    start: Vec<P>,
+    transition: Vec<P>,
+    emission: Vec<P>,
+}
+
+impl<P> HmmModel<P> {
+    /// The model with these tables, or the first failure in the order: `TableLength` of `start` against `states`; `TableSizeOverflow` or `TableLength` of `transition` against `states * states`; `TableSizeOverflow` or `TableLength` of `emission` against `states * symbols`. No entry is checked, and a count of 0 is accepted for `states` and for `symbols`.
+    pub fn new(
+        states: usize,
+        symbols: usize,
+        start: Vec<P>,
+        transition: Vec<P>,
+        emission: Vec<P>,
+    ) -> Result<Self, HmmError> {
+        check_hmm_length("start", Some(states), start.len())?;
+        check_hmm_length("transition", states.checked_mul(states), transition.len())?;
+        check_hmm_length("emission", states.checked_mul(symbols), emission.len())?;
+        Ok(Self {
+            states,
+            symbols,
+            start,
+            transition,
+            emission,
+        })
+    }
+
+    /// The count of the hidden states.
+    pub fn states(&self) -> usize {
+        self.states
+    }
+
+    /// The count of the observation symbols.
+    pub fn symbols(&self) -> usize {
+        self.symbols
+    }
+
+    /// The start vector: one entry for each state.
+    pub fn start(&self) -> &[P] {
+        &self.start
+    }
+
+    /// The transition in row-major order of (state, next state): entry `i * states + j` is the weight of `j` after `i`.
+    pub fn transition(&self) -> &[P] {
+        &self.transition
+    }
+
+    /// The emission in row-major order of (state, symbol): entry `i * symbols + o` is the weight of `o` at `i`.
+    pub fn emission(&self) -> &[P] {
+        &self.emission
+    }
+}
+
+impl<P: Clone> HmmModel<P> {
+    /// The factor graph of the model over the list `symbols`, where the symbol `y_t` at the position `t` is the observation of step `t`. The graph has one variable `x_t` of cardinality `states` for each position `t`, in the order of the positions, and the factors, in order: `[x_0]` with the start vector; for `t` from 1 to the last position, `[x_{t-1}, x_t]` with the transition; for `t` from 0 to the last position, `[x_t]` whose entry `i` is entry `i * symbols + y_t` of the emission. It returns `NoSymbols` for an empty list, and `Symbol` with the first symbol of the list that is not below the symbol count of the model, in that order. The belief of `x_t` from `run_normalized` of `tendrel-engine` on the graph is the smoothed belief of step `t`, given each symbol of the list. The filtered posterior of step `t` is the belief of the last variable from such a run of the graph over the symbols at the positions `0..=t`. The graph holds its own copy of each table, so one graph serves each later run.
+    pub fn to_graph(&self, symbols: &[usize]) -> Result<FactorGraph<P>, HmmError> {
+        if symbols.is_empty() {
+            return Err(HmmError::NoSymbols);
+        }
+        if let Some((index, &symbol)) = symbols
+            .iter()
+            .enumerate()
+            .find(|&(_, &symbol)| symbol >= self.symbols)
+        {
+            return Err(HmmError::Symbol {
+                index,
+                symbol,
+                symbols: self.symbols,
+            });
+        }
+        let mut factors = Vec::with_capacity(2 * symbols.len());
+        factors.push((vec![0], self.start.clone()));
+        for t in 1..symbols.len() {
+            factors.push((vec![t - 1, t], self.transition.clone()));
+        }
+        for (t, &symbol) in symbols.iter().enumerate() {
+            // In bounds: `i` is below `states`, `symbol` is below `self.symbols`, and `new` accepts an emission only with `states * symbols` entries.
+            let column = (0..self.states)
+                .map(|i| self.emission[i * self.symbols + symbol].clone())
+                .collect();
+            factors.push((vec![t], column));
+        }
+        Ok(FactorGraph::new(vec![self.states; symbols.len()], factors).expect(
+            "invariant: `new` checked the length of each table, each scope names one variable or two distinct variables of the graph, and a column of the emission has one entry for each state",
+        ))
+    }
+}
+
+/// `TableLength` when `found` is not `expected`, and `TableSizeOverflow` when `expected` is `None`.
+fn check_hmm_length(
+    table: &'static str,
+    expected: Option<usize>,
+    found: usize,
+) -> Result<(), HmmError> {
+    let expected = expected.ok_or(HmmError::TableSizeOverflow { table })?;
+    if found == expected {
+        Ok(())
+    } else {
+        Err(HmmError::TableLength {
+            table,
+            expected,
+            found,
+        })
+    }
 }
 
 /// The root of `node` in the union-find forest `parent`. Each node on the path from `node` gets a parent nearer to the root.

@@ -1,4 +1,4 @@
-//! The three uniform models and `measure` against values written by hand: the counts of `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` with the widths of the levels of the tree, each message entry and each belief entry of `run` and of `run_normalized` on `f64` and on `Exact`, the results of `run_normalized` on `uniform_star(n, 2)` for `n` of 1075, 1076 and 1077, the measurement of one cell, the counts of a measurement of `run_changed`, `run_normalized_changed`, `update` and `update_normalized` on the three models on `f64` with `spawned` and on `Exact` with `direct`, whose beliefs `measure` checks against the hand values, and the error of `measure` for a cell with pool 0, with `c` of 3, with a worker count that its flavor rejects, and with 0 samples, and `write_grid` on the rows [a valid cell, a cell with pool 0, a valid cell], which returns the error of the second row after the header line and the line of the first row, and on no rows, which writes the header line only. Further: the error of `measure` for each pair of the four checks, for `c` of 0, for `CurrentThread` with 0 workers, for `MultiThread` with 0 workers and 0 samples, and for a size, a depth and a cardinality that build no graph; the count of the warm-up calls; the order of the writes and the flushes of `write_grid`; and the error of `write_grid` for a writer that fails, with its text, and for a failing row, with its columns and its text. An `f64` value is compared by its bits.
+//! The three uniform models and `measure` against values written by hand: the counts of `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` with the widths of the levels of the tree, each message entry and each belief entry of `run` and of `run_normalized` on `f64` and on `Exact`, the results of `run_normalized` on `uniform_star(n, 2)` for `n` of 1075, 1076 and 1077, the measurement of one cell, the counts of a measurement of `run_changed`, `run_normalized_changed`, `update` and `update_normalized` on the three models on `f64` with `spawned` and on `Exact` with `direct`, whose beliefs `measure` checks against the hand values, and the error of `measure` for a cell with pool 0, with `c` of 3, with a worker count that its flavor rejects, and with 0 samples, and `write_grid` on the rows [a valid cell, a cell with pool 0, a valid cell], which returns the error of the second row after the header line and the line of the first row, and on no rows, which writes the header line only. Further: the error of `measure` for each pair of the four checks, for `c` of 0, for `CurrentThread` with 0 workers, for `MultiThread` with 0 workers and 0 samples, and for a size, a depth and a cardinality that build no graph; the count of the warm-up calls; the order of the writes and the flushes of `write_grid`; and the error of `write_grid` for a writer that fails, with its text, and for a failing row, with its columns and its text; and the text and the source of `BenchError::SessionStart`. An `f64` value is compared by its bits.
 
 use std::fmt::Debug;
 use std::io::{self, Write};
@@ -1106,6 +1106,25 @@ fn a_write_error_names_its_step() -> anyhow::Result<()> {
             .map(|error| error.to_string());
         failures.same(what, &observed, &Some(text.to_owned()));
     }
+    failures.finish()
+}
+
+#[test]
+fn a_session_start_error_has_its_text_and_its_source() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let error = BenchError::SessionStart {
+        source: Box::new(BenchError::NoSamples),
+    };
+    failures.same(
+        "the text of SessionStart with the source NoSamples",
+        &error.to_string(),
+        &"the start of the session before a call of the cell failed".to_owned(),
+    );
+    failures.same(
+        "the text of its source",
+        &std::error::Error::source(&error).map(ToString::to_string),
+        &Some("the count of the samples is 0".to_owned()),
+    );
     failures.finish()
 }
 

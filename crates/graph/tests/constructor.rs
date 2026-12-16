@@ -1,4 +1,4 @@
-//! Inputs that `FactorGraph::new` rejects: one for each variant of `GraphError`, and four that each hold two defects and pin the order of the checks.
+//! Inputs that `FactorGraph::new` rejects: one for each variant of `GraphError`, a scope that names a variable at two positions in a row, a table that is longer than a table size above 0, and four that each hold two defects and pin the order of the checks.
 
 use tendrel_graph::{FactorGraph, GraphError};
 
@@ -53,6 +53,37 @@ fn table_length_is_rejected() {
             factor: 1,
             expected: 6,
             found: 5,
+        },
+    );
+}
+
+#[test]
+fn a_variable_at_two_positions_in_a_row_is_rejected() {
+    let observed = FactorGraph::new(
+        vec![2, 3],
+        vec![(vec![0, 1], vec![1u8; 6]), (vec![1, 1], vec![1u8; 9])],
+    );
+    check(
+        &observed,
+        &GraphError::RepeatedVariable {
+            factor: 1,
+            variable: 1,
+        },
+    );
+}
+
+#[test]
+fn a_table_longer_than_its_size_is_rejected() {
+    let observed = FactorGraph::new(
+        vec![2, 3],
+        vec![(vec![0, 1], vec![1u8; 6]), (vec![1, 0], vec![1u8; 7])],
+    );
+    check(
+        &observed,
+        &GraphError::TableLength {
+            factor: 1,
+            expected: 6,
+            found: 7,
         },
     );
 }
