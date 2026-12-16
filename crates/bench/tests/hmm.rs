@@ -1,4 +1,4 @@
-//! `measure` on the hidden Markov model of `Family::Hmm` with `T` of 8 and `K` of 4: the counts of a measurement of `run_normalized` and of `build_run_normalized`, with `spawned` and with `direct`, at pool 1 and at pool 2, whose beliefs `measure` checks against the posterior file within `HMM_BOUND`; the error of `measure` for a cell of the family with `run`, with `update`, with the carrier `exact`, with the size 0, and with a size or a `c` that has no file; the place of the check of the kind and the carrier among the checks of `measure`; and the counts of `build_run_normalized` on `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` against those of `run_normalized`. Further: `read_hmm_cell` on the cell `K 4, T 8` and on a `k` or a `t` that has no file; the text and the source of `BenchError::HmmModel`; the beliefs of `run_normalized` on `HmmModel::to_graph` over `Exact` for a model of two states and two symbols over the three symbols `[0, 1, 0]`, against values written by hand; and the beliefs of the cell `K 4, T 8` over `Exact`, with each table entry the exact value of its `f64` entry, against the posterior file and against the beliefs over `f64`, within `HMM_BOUND`.
+//! `measure` on the hidden Markov model of `Family::Hmm` with `T` of 8 and `K` of 4: the counts of a measurement of `run_normalized` and of `build_run_normalized`, with `spawned` and with `direct`, at pool 1 and at pool 2, whose beliefs `measure` checks against the posterior file within `HMM_BOUND`; the error of `measure` for a cell of the family with `run`, with `update`, with the carrier `exact`, with the size 0, and with a size or a `c` that has no file; the place of the check of the kind and the carrier among the checks of `measure`; and the counts of `build_run_normalized` on `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` against those of `run_normalized`. Further: `read_hmm_cell` on the cell `K 4, T 8` and on a `k` or a `t` that has no file; the text and the source of `BenchError::HmmModel`; the beliefs of `run_normalized` on `HmmModel::to_graph` over `Exact` for a model of two states and two symbols over the three symbols `[0, 1, 0]`, against values written by hand; the beliefs of the cell `K 4, T 8` over `Exact`, with each table entry the exact value of its `f64` entry, against the posterior file and against the beliefs over `f64`, within `HMM_BOUND`; and the rows that the helper `rows_outside_the_input_space` lists for a model of two states and no symbol.
 
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -256,6 +256,21 @@ fn rows_outside_the_input_space(model: &HmmModel<Exact>, slack: &Exact) -> Vec<S
                 .then(|| format!("{name}: sum {sum}"))
         })
         .collect()
+}
+
+#[test]
+fn a_model_of_no_symbol_has_each_emission_row_outside_the_input_space() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let model = HmmModel::new(2, 0, vec![q(1, 2); 2], vec![q(1, 2); 4], Vec::new())?;
+    failures.same(
+        "2 states and 0 symbols, each entry 1/2: the rows that hold a negative entry or do not sum to one",
+        &rows_outside_the_input_space(&model, &q(0, 1)),
+        &vec![
+            "emission row 0: sum 0".to_owned(),
+            "emission row 1: sum 0".to_owned(),
+        ],
+    );
+    failures.finish()
 }
 
 /// The beliefs of one `run_normalized` of `graph` with the static scheduler, from `block_on` of a new current-thread runtime, on a new pool of 2 threads.

@@ -1719,10 +1719,14 @@ mod tests {
             Err(BenchError::HmmRead {
                 path: named,
                 source,
-            }) => Some((named, source.kind())),
-            _ => None,
+            }) => Ok((named, source.kind())),
+            other => Err(format!("{other:?}")),
         };
-        assert_eq!(observed, Some((path, io::ErrorKind::NotFound)));
+        assert_eq!(
+            observed,
+            Ok((path, io::ErrorKind::NotFound)),
+            "hmm_read of a path with no file: observed on the left, expected on the right"
+        );
     }
 
     #[test]
@@ -1773,12 +1777,34 @@ mod tests {
 
     #[test]
     fn parse_hmm_model_names_the_first_missing_line_when_the_line_count_overflows() {
-        let k = usize::MAX / 2 + 1;
-        let observed = located(parse_hmm_model(&format!("{k}\n"), Path::new(LABEL), k).map(|_| ()));
-        assert_eq!(
-            observed,
-            Err("line 2: MissingLine".to_owned()),
-            "k = usize::MAX / 2 + 1 with a text of line 1 only: observed on the left, expected on the right"
+        let rows = [
+            (
+                "k = usize::MAX / 2 + 1, where 2 * k overflows",
+                usize::MAX / 2 + 1,
+            ),
+            (
+                "k = usize::MAX / 2, where 2 * k + 2 overflows",
+                usize::MAX / 2,
+            ),
+        ];
+        let expected = "line 4: MissingLine";
+        let failures: Vec<String> = rows
+            .iter()
+            .filter_map(|(what, k)| {
+                let text = format!("{k}\nx\ny\n");
+                let observed = located(parse_hmm_model(&text, Path::new(LABEL), *k).map(|_| ()));
+                (observed != Err(expected.to_owned())).then(|| {
+                    format!(
+                        "{what}, with a text of 3 lines: observed {observed:?}, expected {expected}"
+                    )
+                })
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
         );
     }
 
