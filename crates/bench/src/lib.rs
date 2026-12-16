@@ -1,4 +1,4 @@
-//! The harness of the scaling measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the hidden Markov model of the family `Family::Hmm`, read from the files under `HMM_DATA`, the type `Cell` of one measurement, `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value, and `write_grid`, which measures the rows of a grid in order and writes the header `COLUMNS` and one line for each row.
+//! The harness of the scaling measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the hidden Markov model of the family `Family::Hmm`, read from the files under `HMM_DATA`, `read_hmm_cell`, which reads the model, the symbols and the posteriors of one cell of that family, the type `Cell` of one measurement, `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value, and `write_grid`, which measures the rows of a grid in order and writes the header `COLUMNS` and one line for each row.
 
 use std::fmt;
 use std::hint::black_box;
@@ -13,7 +13,7 @@ use tendrel_engine::{
     Engine, EngineError, Executor, ExecutorError, Outcome, Session, StaticScheduler, run,
     run_normalized,
 };
-use tendrel_graph::{FactorGraph, FactorId, GraphError, ScheduleError, levels};
+use tendrel_graph::{FactorGraph, FactorId, GraphError, HmmError, HmmModel, ScheduleError, levels};
 use thiserror::Error;
 use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinError;
@@ -65,7 +65,7 @@ pub enum Family {
     Tree,
     /// `uniform_star`. The size is the count `n` of the variables.
     Star,
-    /// The hidden Markov model of `K` states and `T` steps, for `T` of 1 or more. The size is `T` and `c` is `K`. The model is read from `<HMM_DATA>/model-K<c>-s<HMM_SEED>.txt`: `K` on line 1, the `K` entries of `p0` on line 2, the `K` rows of `Tr` and then the `K` rows of `Em`, where `Tr[i][j]` is `p(x' = j | x = i)` and `Em[i][o]` is `p(y = o | x = i)`. The symbols are read from `<HMM_DATA>/obs-K<c>-T<size>-s<HMM_SEED>.txt`: `T` on line 1 and the `T` symbols `y_t` below `K` on line 2. The graph has `T` variables of cardinality `K` and the factors, in order: `[x_0]` with `p0`; for `t` from 1 to `T - 1`, `[x_{t-1}, x_t]` with `Tr` in row-major order; for `t` from 0 to `T - 1`, `[x_t]` whose entry `i` is `Em[i][y_t]`. The hand value of the entry `i` of the belief of `x_t` is the entry `i` of the line `t + 1` of `<HMM_DATA>/fb-K<c>-T<size>-s<HMM_SEED>.txt`, and a belief entry passes when its absolute difference from the hand value is at most `HMM_BOUND`. A cell of this family takes the kind `RunNormalized` or `BuildRunNormalized` and the carrier `F64`.
+    /// The hidden Markov model of `K` states and `T` steps, for `T` of 1 or more. The size is `T` and `c` is `K`. The model is read from `<HMM_DATA>/model-K<c>-s<HMM_SEED>.txt`: `K` on line 1, the `K` entries of `p0` on line 2, the `K` rows of `Tr` and then the `K` rows of `Em`, where `Tr[i][j]` is `p(x' = j | x = i)` and `Em[i][o]` is `p(y = o | x = i)`. The symbols are read from `<HMM_DATA>/obs-K<c>-T<size>-s<HMM_SEED>.txt`: `T` on line 1 and the `T` symbols `y_t` below `K` on line 2. The graph is `HmmModel::to_graph` of the model of `K` states and `K` symbols over the `T` symbols: it has `T` variables of cardinality `K` and the factors, in order: `[x_0]` with `p0`; for `t` from 1 to `T - 1`, `[x_{t-1}, x_t]` with `Tr` in row-major order; for `t` from 0 to `T - 1`, `[x_t]` whose entry `i` is `Em[i][y_t]`. The hand value of the entry `i` of the belief of `x_t` is the entry `i` of the line `t + 1` of `<HMM_DATA>/fb-K<c>-T<size>-s<HMM_SEED>.txt`, and a belief entry passes when its absolute difference from the hand value is at most `HMM_BOUND`. A cell of this family takes the kind `RunNormalized` or `BuildRunNormalized` and the carrier `F64`.
     Hmm,
 }
 
@@ -265,7 +265,7 @@ pub struct Measurement {
     pub max_ns: u128,
 }
 
-/// The reason for which a model builds no graph, `measure` returns no measurement, or `write_grid` stops.
+/// The reason for which a model builds no graph, `read_hmm_cell` returns no cell, `measure` returns no measurement, or `write_grid` stops.
 #[derive(Debug, Error)]
 pub enum BenchError {
     /// The size `size` of a model of `family` is below `least`, the least size of that family.
@@ -355,6 +355,12 @@ pub enum BenchError {
         path: PathBuf,
         line: usize,
         failure: HmmParseFailure,
+    },
+    /// `HmmModel::new` returned the error `source` for the tables of a cell of `Family::Hmm`, or `HmmModel::to_graph` returned it for the symbols of the cell.
+    #[error("the model of the cell was not built")]
+    HmmModel {
+        #[from]
+        source: HmmError,
     },
     /// The entry `entry` of the belief of the variable at the position `variable` is `observed`, and its absolute difference from the hand value `expected` is not at most `bound`, or one of the two values is NaN.
     #[error(
@@ -597,20 +603,37 @@ pub fn uniform_star<R: Semiring>(n: usize, c: usize, u: &R) -> Result<FactorGrap
     model(Shape::Star, n, c, u, u)
 }
 
-/// The parameters of a hidden Markov model of `K` states: the `K` entries of `p0`, and the `K` rows of `K` entries of `Tr` and of `Em`.
+/// One cell of `Family::Hmm` as its three files hold it, the value of `read_hmm_cell`.
 #[derive(Debug, Clone, PartialEq)]
-struct HmmModel {
-    /// The distribution of `x_0`.
-    p0: Vec<f64>,
-    /// `Tr[i][j]`, the probability of `x' = j` given `x = i`.
-    tr: Vec<Vec<f64>>,
-    /// `Em[i][o]`, the probability of `y = o` given `x = i`.
-    em: Vec<Vec<f64>>,
+pub struct HmmData {
+    /// The model of `K` states and `K` symbols: `p0` as the start vector, the rows of `Tr` as the transition and the rows of `Em` as the emission, each in the order of the model file.
+    pub model: HmmModel<f64>,
+    /// The `T` symbols `y_t` of the symbol file, each below `K`, in the order of the steps.
+    pub symbols: Vec<usize>,
+    /// The `T` lines of the posterior file in order: the line at the position `t` holds the `K` entries of the hand value of the belief of `x_t`.
+    pub posteriors: Vec<Vec<f64>>,
 }
 
-/// The paths of the model file, the symbol file and the posterior file of a cell of `Family::Hmm` with `k` states and `t` steps, under `HMM_DATA` with `HMM_SEED`.
-fn hmm_paths(k: usize, t: usize) -> [PathBuf; 3] {
-    let data = Path::new(HMM_DATA);
+/// The cell of `Family::Hmm` with `K = k` states and `T = t` steps, read and parsed from the model file, the symbol file and the posterior file that `Family::Hmm` names, in that order, for each `k` and each `t`. It returns `HmmRead` with the first file that is not read, `HmmParse` with the first line of a file that its format rejects, and `HmmModel` for an error of `HmmModel::new` on the tables of the model file.
+pub fn read_hmm_cell(k: usize, t: usize) -> Result<HmmData, BenchError> {
+    read_hmm_cell_in(Path::new(HMM_DATA), k, t)
+}
+
+/// The cell of `read_hmm_cell` for `k` and `t`, where the three files are read from the folder `data` in place of `HMM_DATA`.
+fn read_hmm_cell_in(data: &Path, k: usize, t: usize) -> Result<HmmData, BenchError> {
+    let [model_path, obs_path, fb_path] = hmm_paths(data, k, t);
+    let model = parse_hmm_model(&hmm_read(&model_path)?, &model_path, k)?;
+    let symbols = parse_hmm_obs(&hmm_read(&obs_path)?, &obs_path, k, t)?;
+    let posteriors = parse_hmm_posteriors(&hmm_read(&fb_path)?, &fb_path, k, t)?;
+    Ok(HmmData {
+        model,
+        symbols,
+        posteriors,
+    })
+}
+
+/// The paths of the model file, the symbol file and the posterior file of a cell of `Family::Hmm` with `k` states and `t` steps, in the folder `data` with `HMM_SEED`.
+fn hmm_paths(data: &Path, k: usize, t: usize) -> [PathBuf; 3] {
     [
         data.join(format!("model-K{k}-s{HMM_SEED}.txt")),
         data.join(format!("obs-K{k}-T{t}-s{HMM_SEED}.txt")),
@@ -718,19 +741,21 @@ fn hmm_numbers<T: std::str::FromStr>(
     Ok(values)
 }
 
-/// The model of the text `text` of the file `path`, with `k` states: `k` on line 1, `p0` on line 2, then the `k` rows of `Tr` and the `k` rows of `Em`, each of `k` entries, and no other line. It returns `HmmParse` with `path` and the first failing line.
-fn parse_hmm_model(text: &str, path: &Path, k: usize) -> Result<HmmModel, BenchError> {
+/// The model of the text `text` of the file `path`, with `k` states and `k` symbols: `k` on line 1, `p0` on line 2, then the `k` rows of `Tr` and the `k` rows of `Em`, each of `k` entries, and no other line. The start vector is `p0`, the transition holds the rows of `Tr` in order, and the emission holds the rows of `Em` in order. It returns `HmmParse` with `path` and the first failing line, and `HmmModel` for an error of `HmmModel::new`.
+fn parse_hmm_model(text: &str, path: &Path, k: usize) -> Result<HmmModel<f64>, BenchError> {
     let all: Vec<&str> = text.lines().collect();
     hmm_count(&all, 0, k, path)?;
     let lines = hmm_lines(text, 2 + 2 * k, path)?;
     let p0 = hmm_numbers(&lines, 1, k, path)?;
-    let tr = (0..k)
-        .map(|i| hmm_numbers(&lines, 2 + i, k, path))
-        .collect::<Result<Vec<_>, BenchError>>()?;
-    let em = (0..k)
-        .map(|i| hmm_numbers(&lines, 2 + k + i, k, path))
-        .collect::<Result<Vec<_>, BenchError>>()?;
-    Ok(HmmModel { p0, tr, em })
+    let mut tr: Vec<f64> = Vec::new();
+    for i in 0..k {
+        tr.extend(hmm_numbers::<f64>(&lines, 2 + i, k, path)?);
+    }
+    let mut em: Vec<f64> = Vec::new();
+    for i in 0..k {
+        em.extend(hmm_numbers::<f64>(&lines, 2 + k + i, k, path)?);
+    }
+    Ok(HmmModel::new(k, k, p0, tr, em)?)
 }
 
 /// The `t` symbols of the text `text` of the file `path`: `t` on line 1 and `t` symbols below `k` on line 2, and no other line. It returns `HmmParse` with `path` and the first failing line.
@@ -766,20 +791,18 @@ fn parse_hmm_posteriors(
         .collect()
 }
 
-/// The cardinalities and the factors of the hidden Markov model `model` over the symbols `obs`, as `Family::Hmm` states them.
-fn hmm_factors(model: &HmmModel, obs: &[usize]) -> Factors<f64> {
-    let k = model.p0.len();
-    let mut factors = Vec::with_capacity(2 * obs.len());
-    factors.push((vec![0], model.p0.clone()));
-    let transition: Vec<f64> = model.tr.iter().flatten().copied().collect();
-    for t in 1..obs.len() {
-        factors.push((vec![t - 1, t], transition.clone()));
-    }
-    for (t, &symbol) in obs.iter().enumerate() {
-        let emission = model.em.iter().map(|row| row[symbol]).collect();
-        factors.push((vec![t], emission));
-    }
-    (vec![k; obs.len()], factors)
+/// The cardinalities of `graph`, and the scope and the table of each factor of `graph` in the order of the factor positions.
+fn factors_of<P: Clone>(graph: &FactorGraph<P>) -> Factors<P> {
+    let factors = graph
+        .factors()
+        .map(|id| {
+            let (scope, table) = graph
+                .factor(id)
+                .expect("invariant: `factors` gives the identifier of each factor of `graph`");
+            (scope.to_vec(), table.to_vec())
+        })
+        .collect();
+    (graph.cardinalities().to_vec(), factors)
 }
 
 /// What `measure` needs of a carrier: the value of `1 / c`, the test of two values by bits, the text of a value, and the plan of a cell of `Family::Hmm`.
@@ -790,8 +813,8 @@ trait HandValue: ProbCarrier + 'static {
     fn same_bits(&self, other: &Self) -> bool;
     /// The text of the value. Two values have one text exactly when `same_bits` holds for them.
     fn text(&self) -> String;
-    /// The plan of `cell`, a cell of `Family::Hmm` of a size of 1 or more. On a carrier other than `f64` it returns `HmmCell` with the kind and the carrier of the cell.
-    fn hmm_plan(cell: &Cell) -> Result<Plan<Self>, BenchError> {
+    /// The plan of `cell`, a cell of `Family::Hmm` of a size of 1 or more, whose files are in the folder `data`. On a carrier other than `f64` it returns `HmmCell` with the kind and the carrier of the cell.
+    fn hmm_plan(cell: &Cell, _data: &Path) -> Result<Plan<Self>, BenchError> {
         Err(BenchError::HmmCell {
             kind: cell.kind,
             carrier: cell.carrier,
@@ -812,19 +835,21 @@ impl HandValue for f64 {
         format!("{self:e} (bits {:#x})", self.to_bits())
     }
 
-    /// Reads and parses the model file, the symbol file and the posterior file of `cell`, in that order, and builds the graph of `Family::Hmm` once. The check of the beliefs is `check_near` against the posteriors with `HMM_BOUND`. It returns `HmmRead`, `HmmParse` or `Graph`.
-    fn hmm_plan(cell: &Cell) -> Result<Plan<Self>, BenchError> {
+    /// Reads and parses the model file, the symbol file and the posterior file of `cell` in the folder `data`, in that order, and builds the graph of `Family::Hmm` once, with `HmmModel::to_graph`. For `Kind::BuildRunNormalized` the plan also holds the cardinalities and the factors of that graph. The check of the beliefs is `check_near` against the posteriors with `HMM_BOUND`. It returns `HmmRead`, `HmmParse` or `HmmModel`.
+    fn hmm_plan(cell: &Cell, data: &Path) -> Result<Plan<Self>, BenchError> {
         let (k, t) = (cell.c, cell.size);
-        let [model_path, obs_path, fb_path] = hmm_paths(k, t);
-        let model = parse_hmm_model(&hmm_read(&model_path)?, &model_path, k)?;
-        let obs = parse_hmm_obs(&hmm_read(&obs_path)?, &obs_path, k, t)?;
-        let expected = parse_hmm_posteriors(&hmm_read(&fb_path)?, &fb_path, k, t)?;
-        let (graph, build) = graph_and_build(cell.kind, hmm_factors(&model, &obs))?;
+        let HmmData {
+            model,
+            symbols,
+            posteriors,
+        } = read_hmm_cell_in(data, k, t)?;
+        let graph = model.to_graph(&symbols)?;
+        let build = cell.kind.built().then(|| factors_of(&graph));
         Ok(Plan {
             graph: Arc::new(graph),
             build,
             session: None,
-            check: Box::new(move |beliefs| check_near(t, k, beliefs, &expected, HMM_BOUND)),
+            check: Box::new(move |beliefs| check_near(t, k, beliefs, &posteriors, HMM_BOUND)),
         })
     }
 }
@@ -843,11 +868,21 @@ impl HandValue for Exact {
     }
 }
 
-/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. For `Family::Hmm` the next checks are `HmmCell`, for a kind other than `Kind::RunNormalized` and `Kind::BuildRunNormalized` or a carrier other than `Carrier::F64`, and `Size`, for a size of 0. Then, for `Family::Hmm`, it reads and parses the model file, the symbol file and the posterior file that `Family::Hmm` names, in that order and once, and an error of one of them returns as `HmmRead` or `HmmParse`. Then it builds, once, the graph of the model, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: inside a task of `tokio::spawn` with `Drive::Spawned`, whose handle the `block_on` awaits, and polled by the `block_on` with `Drive::Direct`. An error of the handle returns as `SessionStart` with the source `Join`. An error of the start returns as `SessionStart` with the source `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below, where a failure returns as `SessionStart` with the source `BeliefCount`, `BeliefLength` or `BeliefEntry`. Then `Session::set_table` gives factor 0 the table of the changed model. For `Kind::BuildRunNormalized`, before each call and outside the clock, it copies the cardinalities and the factors of the model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine, and for `Kind::BuildRunNormalized` before `FactorGraph::new` of the copy, and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. For `Family::Hmm` an entry whose absolute difference from its hand value is not at most `HMM_BOUND`, or is NaN, returns as `BeliefBound` in place of `BeliefEntry`. The hand value of each kind is the one that `Kind` states, and for `Family::Hmm` the one that `Family::Hmm` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, and the counts `messages` and `pool_calls` of the last sample. With `Drive::Spawned`, a panic of a rule in the start of a session returns as `SessionStart` with the source `Join`, and a panic of a rule in a call returns as `Join`. With `Drive::Direct`, a panic of a rule in the start of a session or in a call resumes in `measure`.
+/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. For `Family::Hmm` the next checks are `HmmCell`, for a kind other than `Kind::RunNormalized` and `Kind::BuildRunNormalized` or a carrier other than `Carrier::F64`, and `Size`, for a size of 0. Then, for `Family::Hmm`, it reads and parses the model file, the symbol file and the posterior file that `Family::Hmm` names, in that order and once, as `read_hmm_cell` does, and an error of one of them returns as `HmmRead`, `HmmParse` or `HmmModel`. Then it builds, once, the graph of the model, for `Family::Hmm` with `HmmModel::to_graph`, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `HmmModel`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: inside a task of `tokio::spawn` with `Drive::Spawned`, whose handle the `block_on` awaits, and polled by the `block_on` with `Drive::Direct`. An error of the handle returns as `SessionStart` with the source `Join`. An error of the start returns as `SessionStart` with the source `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below, where a failure returns as `SessionStart` with the source `BeliefCount`, `BeliefLength` or `BeliefEntry`. Then `Session::set_table` gives factor 0 the table of the changed model. For `Kind::BuildRunNormalized`, before each call and outside the clock, it copies the cardinalities and the factors of the model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine, and for `Kind::BuildRunNormalized` before `FactorGraph::new` of the copy, and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. For `Family::Hmm` an entry whose absolute difference from its hand value is not at most `HMM_BOUND`, or is NaN, returns as `BeliefBound` in place of `BeliefEntry`. The hand value of each kind is the one that `Kind` states, and for `Family::Hmm` the one that `Family::Hmm` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, and the counts `messages` and `pool_calls` of the last sample. With `Drive::Spawned`, a panic of a rule in the start of a session returns as `SessionStart` with the source `Join`, and a panic of a rule in a call returns as `Join`. With `Drive::Direct`, a panic of a rule in the start of a session or in a call resumes in `measure`.
 pub fn measure(cell: &Cell, warmups: usize, samples: usize) -> Result<Measurement, BenchError> {
+    measure_in(Path::new(HMM_DATA), cell, warmups, samples)
+}
+
+/// The measurement of `measure` for `cell`, `warmups` and `samples`, where a cell of `Family::Hmm` reads its three files from the folder `data` in place of `HMM_DATA`.
+fn measure_in(
+    data: &Path,
+    cell: &Cell,
+    warmups: usize,
+    samples: usize,
+) -> Result<Measurement, BenchError> {
     match cell.carrier {
-        Carrier::F64 => measure_on::<f64>(cell, warmups, samples),
-        Carrier::Exact => measure_on::<Exact>(cell, warmups, samples),
+        Carrier::F64 => measure_on::<f64>(data, cell, warmups, samples),
+        Carrier::Exact => measure_on::<Exact>(data, cell, warmups, samples),
     }
 }
 
@@ -910,8 +945,9 @@ pub fn write_grid<W: Write>(rows: &[Row], mut out: W) -> Result<(), BenchError> 
     Ok(())
 }
 
-/// The steps of `measure` on the carrier `P`.
+/// The steps of `measure` on the carrier `P`, where a cell of `Family::Hmm` reads its three files from the folder `data`.
 fn measure_on<P: HandValue>(
+    data: &Path,
     cell: &Cell,
     warmups: usize,
     samples: usize,
@@ -951,7 +987,7 @@ fn measure_on<P: HandValue>(
                     least: 1,
                 });
             }
-            P::hmm_plan(cell)?
+            P::hmm_plan(cell, data)?
         }
     };
     let Plan {
@@ -1198,10 +1234,10 @@ async fn session_update<P: HandValue>(
     Ok(session)
 }
 
-/// The graph of `FactorGraph::new` of the cardinalities and the factors `factors`, in an `Arc`, for a copy of the factors from which `graph_and_build` built a graph.
+/// The graph of `FactorGraph::new` of the cardinalities and the factors `factors`, in an `Arc`, for a copy of the cardinalities and the factors from which `graph_and_build` built a graph, or of those that `factors_of` read from a graph.
 fn built_graph<P>((cardinalities, factors): Factors<P>) -> Arc<FactorGraph<P>> {
     Arc::new(FactorGraph::new(cardinalities, factors).expect(
-        "invariant: `graph_and_build` built a graph from the same cardinalities and factors",
+        "invariant: the cardinalities and the factors are those of a graph that `FactorGraph::new` built",
     ))
 }
 
@@ -1499,11 +1535,14 @@ mod tests {
         let path = Path::new(LABEL);
         let mut failures: Vec<String> = Vec::new();
         let observed = located(parse_hmm_model(MODEL, path, 2));
-        let expected = Ok(HmmModel {
-            p0: vec![0.5, 0.5],
-            tr: vec![vec![0.9, 0.1], vec![0.2, 0.8]],
-            em: vec![vec![0.3, 0.7], vec![0.6, 0.4]],
-        });
+        let expected = Ok(HmmModel::new(
+            2,
+            2,
+            vec![0.5, 0.5],
+            vec![0.9, 0.1, 0.2, 0.8],
+            vec![0.3, 0.7, 0.6, 0.4],
+        )
+        .unwrap());
         if observed != expected {
             failures.push(format!(
                 "valid model: observed {observed:?}, expected {expected:?}"
@@ -1683,25 +1722,194 @@ mod tests {
     }
 
     #[test]
-    fn hmm_factors_follow_the_order_of_the_family() {
-        let model = HmmModel {
-            p0: vec![0.5, 0.5],
-            tr: vec![vec![0.9, 0.1], vec![0.2, 0.8]],
-            em: vec![vec![0.3, 0.7], vec![0.6, 0.4]],
-        };
-        let observed = hmm_factors(&model, &[1, 0, 1]);
-        let expected: Factors<f64> = (
-            vec![2, 2, 2],
-            vec![
-                (vec![0], vec![0.5, 0.5]),
-                (vec![0, 1], vec![0.9, 0.1, 0.2, 0.8]),
-                (vec![1, 2], vec![0.9, 0.1, 0.2, 0.8]),
-                (vec![0], vec![0.7, 0.4]),
-                (vec![1], vec![0.3, 0.6]),
-                (vec![2], vec![0.7, 0.4]),
-            ],
+    fn hmm_lines_names_the_first_line_past_the_format() {
+        let path = Path::new(LABEL);
+        let model = located(parse_hmm_model(&format!("{MODEL}1\n1\n"), path, 2).map(|_| ()));
+        let obs = located(parse_hmm_obs("3\n0 1 1\n\n\n", path, 2, 3).map(|_| ()));
+        let posteriors = located(
+            parse_hmm_posteriors(
+                "0.25 0.75\n0.5 0.5\n0.5 0.5\n0.5 0.5\n0.5 0.5\n",
+                path,
+                2,
+                2,
+            )
+            .map(|_| ()),
         );
-        assert_eq!(observed, expected);
+        let rows = [
+            (
+                "a model of 8 lines of 6",
+                model,
+                "line 7: LineCount { observed: 8, expected: 6 }",
+            ),
+            (
+                "symbols of 4 lines of 2",
+                obs,
+                "line 3: LineCount { observed: 4, expected: 2 }",
+            ),
+            (
+                "posteriors of 5 lines of 2",
+                posteriors,
+                "line 3: LineCount { observed: 5, expected: 2 }",
+            ),
+        ];
+        let failures: Vec<String> = rows
+            .iter()
+            .filter(|(_, observed, expected)| *observed != Err((*expected).to_owned()))
+            .map(|(what, observed, expected)| {
+                format!("{what}: observed {observed:?}, expected {expected}")
+            })
+            .collect();
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn check_near_fails_an_entry_past_a_short_expected_row() {
+        let observed = check_near(
+            2,
+            2,
+            &near_beliefs(0.5),
+            &[vec![0.25, 0.75], vec![0.5]],
+            HMM_BOUND,
+        );
+        let fields = match &observed {
+            Err(BenchError::BeliefBound {
+                variable,
+                entry,
+                observed,
+                expected,
+                ..
+            }) => Some((*variable, *entry, observed.to_bits(), expected.is_nan())),
+            _ => None,
+        };
+        assert_eq!(
+            fields,
+            Some((1, 1, 0.5_f64.to_bits(), true)),
+            "expected rows of 2 entries and of 1 entry, (variable, entry, bits of observed, whether expected is NaN) of BeliefBound: observed {observed:?}"
+        );
+    }
+
+    /// The cell of `Family::Hmm` with `K` of 4 and `T` of 8 on `f64`, with `run_normalized`, `direct`, the current-thread runtime and pool 1.
+    fn hmm_cell() -> Cell {
+        Cell {
+            family: Family::Hmm,
+            size: 8,
+            c: 4,
+            carrier: Carrier::F64,
+            kind: Kind::RunNormalized,
+            drive: Drive::Direct,
+            flavor: Flavor::CurrentThread,
+            workers: 1,
+            pool: 1,
+        }
+    }
+
+    /// A folder under the temporary folder of the system with a copy of the model file and of the symbol file of the cell `K 4, T 8` of `HMM_DATA`, and with a posterior file of the text `fb` when it is `Some`. A drop removes the folder.
+    struct CellFolder(PathBuf);
+
+    impl CellFolder {
+        /// The folder of the name `tendrel-bench-hmm-<process id>-<name>`.
+        fn new(name: &str, fb: Option<&str>) -> Self {
+            let folder = std::env::temp_dir()
+                .join(format!("tendrel-bench-hmm-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let [model, obs, _] = hmm_paths(Path::new(HMM_DATA), 4, 8);
+            let [model_copy, obs_copy, fb_copy] = hmm_paths(&folder, 4, 8);
+            std::fs::copy(model, model_copy).unwrap();
+            std::fs::copy(obs, obs_copy).unwrap();
+            if let Some(text) = fb {
+                std::fs::write(fb_copy, text).unwrap();
+            }
+            Self(folder)
+        }
+    }
+
+    impl Drop for CellFolder {
+        fn drop(&mut self) {
+            if let Err(error) = std::fs::remove_dir_all(&self.0) {
+                eprintln!("the folder {} was not removed: {error}", self.0.display());
+            }
+        }
+    }
+
+    /// A short text of `observed`: `Ok` for `Ok`, `HmmRead` with the name of the file and the kind of the source, `HmmParse` with the name of the file, the line and the failure, and the `Debug` text of each other error. The name of a file is its path with `<folder>` in place of `folder`.
+    fn file_text<T>(observed: &Result<T, BenchError>, folder: &Path) -> String {
+        let name = |path: &Path| match path.strip_prefix(folder) {
+            Ok(rest) => format!("<folder>/{}", rest.display()),
+            Err(_) => path.display().to_string(),
+        };
+        match observed {
+            Ok(_) => "Ok".to_owned(),
+            Err(BenchError::HmmRead { path, source }) => {
+                format!("HmmRead({}, {:?})", name(path), source.kind())
+            }
+            Err(BenchError::HmmParse {
+                path,
+                line,
+                failure,
+            }) => format!("HmmParse({}, line {line}, {failure:?})", name(path)),
+            Err(other) => format!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_error_of_the_posterior_file_returns_from_the_reader_and_from_measure() {
+        let [_, _, fb_path] = hmm_paths(Path::new(HMM_DATA), 4, 8);
+        let fb = hmm_read(&fb_path).unwrap();
+        let bad_token = fb.replacen("0.12503730875932836", "x", 1);
+        let short: String = fb.lines().take(7).map(|line| format!("{line}\n")).collect();
+        let rows: Vec<(&str, &str, Option<&str>, &str)> = vec![
+            ("the posterior file of the cell", "whole", Some(&fb), "Ok"),
+            (
+                "no posterior file",
+                "absent",
+                None,
+                "HmmRead(<folder>/fb-K4-T8-s1.txt, NotFound)",
+            ),
+            (
+                "a posterior file with the token x at the entry 2 of line 3",
+                "token",
+                Some(&bad_token),
+                "HmmParse(<folder>/fb-K4-T8-s1.txt, line 3, NotANumber { entry: 2, token: \"x\" })",
+            ),
+            (
+                "a posterior file of 7 lines",
+                "short",
+                Some(&short),
+                "HmmParse(<folder>/fb-K4-T8-s1.txt, line 8, MissingLine)",
+            ),
+        ];
+        let mut failures: Vec<String> = Vec::new();
+        for (what, name, text, expected) in rows {
+            let folder = CellFolder::new(name, text);
+            let observed = [
+                (
+                    "read_hmm_cell_in",
+                    file_text(&read_hmm_cell_in(&folder.0, 4, 8), &folder.0),
+                ),
+                (
+                    "measure_in",
+                    file_text(&measure_in(&folder.0, &hmm_cell(), 0, 1), &folder.0),
+                ),
+            ];
+            for (function, observed) in observed {
+                if observed != expected {
+                    failures.push(format!(
+                        "{what}, {function}: observed {observed}, expected {expected}"
+                    ));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} mismatch(es):\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
     }
 
     #[test]
@@ -1717,8 +1925,8 @@ mod tests {
             workers: 1,
             pool: 1,
         };
-        let plan = f64::hmm_plan(&cell).unwrap();
-        let [_, _, fb_path] = hmm_paths(4, 8);
+        let plan = f64::hmm_plan(&cell, Path::new(HMM_DATA)).unwrap();
+        let [_, _, fb_path] = hmm_paths(Path::new(HMM_DATA), 4, 8);
         let fb = parse_hmm_posteriors(&hmm_read(&fb_path).unwrap(), &fb_path, 4, 8).unwrap();
         let moved = |by: f64| {
             let mut rows = fb.clone();
@@ -2189,7 +2397,9 @@ mod tests {
 
     /// A short text of what `measure_on::<P>` of `cell` with no warm-up call and 1 sample gives: `the panic ` and the text of the payload for a panic that resumes, the `join_text` of an error, and the `Debug` text of a measurement.
     fn panic_text<P: HandValue>(cell: &Cell) -> String {
-        match catch_unwind(AssertUnwindSafe(|| measure_on::<P>(cell, 0, 1))) {
+        match catch_unwind(AssertUnwindSafe(|| {
+            measure_on::<P>(Path::new(HMM_DATA), cell, 0, 1)
+        })) {
             Err(payload) => format!("the panic {:?}", payload_text(&*payload)),
             Ok(Err(error)) => join_text(error),
             Ok(Ok(measurement)) => format!("Ok({measurement:?})"),
@@ -2321,10 +2531,11 @@ mod tests {
                 (Kind::Update, "SessionStart(BeliefEntry(0, 0))"),
                 (Kind::UpdateNormalized, "SessionStart(Engine(Rule))"),
             ] {
-                let observed = match measure_on::<Flat>(&small_cell(kind, drive), 0, 1) {
-                    Ok(measurement) => format!("Ok({measurement:?})"),
-                    Err(error) => error_text(&error),
-                };
+                let observed =
+                    match measure_on::<Flat>(Path::new(HMM_DATA), &small_cell(kind, drive), 0, 1) {
+                        Ok(measurement) => format!("Ok({measurement:?})"),
+                        Err(error) => error_text(&error),
+                    };
                 if observed != expected {
                     failures.push(format!(
                         "Kind::{kind:?}, Drive::{drive:?}: observed {observed}, expected {expected}"

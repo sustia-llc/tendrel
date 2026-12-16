@@ -246,6 +246,7 @@ name = "tendrel-bench"
 version = "0.6.5"
 dependencies = [
  "anyhow",
+ "num-traits",
  "tendrel-core",
  "tendrel-engine",
  "tendrel-graph",
