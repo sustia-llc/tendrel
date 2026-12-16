@@ -741,11 +741,15 @@ fn hmm_numbers<T: std::str::FromStr>(
     Ok(values)
 }
 
-/// The model of the text `text` of the file `path`, with `k` states and `k` symbols: `k` on line 1, `p0` on line 2, then the `k` rows of `Tr` and the `k` rows of `Em`, each of `k` entries, and no other line. The start vector is `p0`, the transition holds the rows of `Tr` in order, and the emission holds the rows of `Em` in order. It returns `HmmParse` with `path` and the first failing line, and `HmmModel` for an error of `HmmModel::new`.
+/// The model of the text `text` of the file `path`, with `k` states and `k` symbols: `k` on line 1, `p0` on line 2, then the `k` rows of `Tr` and the `k` rows of `Em`, each of `k` entries, and no other line. The start vector is `p0`, the transition holds the rows of `Tr` in order, and the emission holds the rows of `Em` in order. It returns `HmmParse` with `path` and the first failing line, and `HmmModel` for an error of `HmmModel::new`. After the check of line 1, a line count `2 + 2 * k` that overflows `usize` returns as `MissingLine` with the first line that the text does not hold.
 fn parse_hmm_model(text: &str, path: &Path, k: usize) -> Result<HmmModel<f64>, BenchError> {
     let all: Vec<&str> = text.lines().collect();
     hmm_count(&all, 0, k, path)?;
-    let lines = hmm_lines(text, 2 + 2 * k, path)?;
+    let line_count = k
+        .checked_mul(2)
+        .and_then(|rows| rows.checked_add(2))
+        .ok_or_else(|| parse_error(path, all.len(), HmmParseFailure::MissingLine))?;
+    let lines = hmm_lines(text, line_count, path)?;
     let p0 = hmm_numbers(&lines, 1, k, path)?;
     let mut tr: Vec<f64> = Vec::new();
     for i in 0..k {
@@ -1768,6 +1772,17 @@ mod tests {
     }
 
     #[test]
+    fn parse_hmm_model_names_the_first_missing_line_when_the_line_count_overflows() {
+        let k = usize::MAX / 2 + 1;
+        let observed = located(parse_hmm_model(&format!("{k}\n"), Path::new(LABEL), k).map(|_| ()));
+        assert_eq!(
+            observed,
+            Err("line 2: MissingLine".to_owned()),
+            "k = usize::MAX / 2 + 1 with a text of line 1 only: observed on the left, expected on the right"
+        );
+    }
+
+    #[test]
     fn check_near_fails_an_entry_past_a_short_expected_row() {
         let observed = check_near(
             2,
@@ -1812,19 +1827,29 @@ mod tests {
     struct CellFolder(PathBuf);
 
     impl CellFolder {
-        /// The folder of the name `tendrel-bench-hmm-<process id>-<name>`.
+        /// The folder of the name `tendrel-bench-hmm-<process id>-<name>`. A folder of that name that exists is removed first. A panic of a step after that removes the folder too.
         fn new(name: &str, fb: Option<&str>) -> Self {
-            let folder = std::env::temp_dir()
-                .join(format!("tendrel-bench-hmm-{}-{name}", std::process::id()));
-            std::fs::create_dir_all(&folder).unwrap();
+            let folder = Self(
+                std::env::temp_dir()
+                    .join(format!("tendrel-bench-hmm-{}-{name}", std::process::id())),
+            );
+            if let Err(error) = std::fs::remove_dir_all(&folder.0)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                panic!(
+                    "the folder {} of an earlier run was not removed: {error}",
+                    folder.0.display()
+                );
+            }
+            std::fs::create_dir_all(&folder.0).unwrap();
             let [model, obs, _] = hmm_paths(Path::new(HMM_DATA), 4, 8);
-            let [model_copy, obs_copy, fb_copy] = hmm_paths(&folder, 4, 8);
+            let [model_copy, obs_copy, fb_copy] = hmm_paths(&folder.0, 4, 8);
             std::fs::copy(model, model_copy).unwrap();
             std::fs::copy(obs, obs_copy).unwrap();
             if let Some(text) = fb {
                 std::fs::write(fb_copy, text).unwrap();
             }
-            Self(folder)
+            folder
         }
     }
 

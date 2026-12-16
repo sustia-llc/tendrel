@@ -1,7 +1,7 @@
-//! `measure` on the hidden Markov model of `Family::Hmm` with `T` of 8 and `K` of 4: the counts of a measurement of `run_normalized` and of `build_run_normalized`, with `spawned` and with `direct`, at pool 1 and at pool 2, whose beliefs `measure` checks against the posterior file within `HMM_BOUND`; the error of `measure` for a cell of the family with `run`, with `update`, with the carrier `exact`, with the size 0, and with a size or a `c` that has no file; the place of the check of the kind and the carrier among the checks of `measure`; and the counts of `build_run_normalized` on `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` against those of `run_normalized`. Further: `read_hmm_cell` on the cell `K 4, T 8` and on a `k` or a `t` that has no file; the text and the source of `BenchError::HmmModel`; the beliefs of `run_normalized` on `HmmModel::to_graph` over `Exact` for a model of two states and three symbols, against values written by hand; and the beliefs of the cell `K 4, T 8` over `Exact`, with each table entry the exact value of its `f64` entry, against the posterior file and against the beliefs over `f64`, within `HMM_BOUND`.
+//! `measure` on the hidden Markov model of `Family::Hmm` with `T` of 8 and `K` of 4: the counts of a measurement of `run_normalized` and of `build_run_normalized`, with `spawned` and with `direct`, at pool 1 and at pool 2, whose beliefs `measure` checks against the posterior file within `HMM_BOUND`; the error of `measure` for a cell of the family with `run`, with `update`, with the carrier `exact`, with the size 0, and with a size or a `c` that has no file; the place of the check of the kind and the carrier among the checks of `measure`; and the counts of `build_run_normalized` on `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` against those of `run_normalized`. Further: `read_hmm_cell` on the cell `K 4, T 8` and on a `k` or a `t` that has no file; the text and the source of `BenchError::HmmModel`; the beliefs of `run_normalized` on `HmmModel::to_graph` over `Exact` for a model of two states and two symbols over the three symbols `[0, 1, 0]`, against values written by hand; and the beliefs of the cell `K 4, T 8` over `Exact`, with each table entry the exact value of its `f64` entry, against the posterior file and against the beliefs over `f64`, within `HMM_BOUND`.
 
 use std::fmt::Debug;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use num_traits::ToPrimitive;
@@ -54,6 +54,16 @@ fn counts(
 /// The hand counts (variables, levels, messages, pool_calls) of a run with `levels` levels, where pool_calls is levels + 2.
 const fn hand(variables: usize, levels: usize, messages: usize) -> (usize, usize, usize, usize) {
     (variables, levels, messages, levels + 2)
+}
+
+/// For an `HmmRead`, its path and whether its source is `NotFound`, and the `Debug` text of each other result.
+fn not_read<T: Debug>(observed: Result<T, BenchError>) -> Result<(PathBuf, bool), String> {
+    match observed {
+        Err(BenchError::HmmRead { path, source }) => {
+            Ok((path, source.kind() == std::io::ErrorKind::NotFound))
+        }
+        other => Err(format!("{other:?}")),
+    }
 }
 
 /// The cell of `family` with `size` and `c` on `f64`, with `kind`, `drive` and `pool`: on a multi-thread runtime of 2 workers with `spawned`, and on the current-thread runtime with `direct`.
@@ -144,16 +154,10 @@ fn hmm_cells_name_a_file_that_is_not_read() -> anyhow::Result<()> {
         ("K 8", Cell { c: 8, ..good }, "model-K8-s1.txt"),
     ];
     for (what, cell, name) in rows {
-        let observed = match measure(&cell, 0, 1) {
-            Err(BenchError::HmmRead { path, source }) => {
-                Some((path, source.kind() == std::io::ErrorKind::NotFound))
-            }
-            _ => None,
-        };
         failures.same(
             &format!("{what}: HmmRead with the path and whether the source is NotFound"),
-            &observed,
-            &Some((Path::new(HMM_DATA).join(name), true)),
+            &not_read(measure(&cell, 0, 1)),
+            &Ok((Path::new(HMM_DATA).join(name), true)),
         );
     }
     failures.finish()
@@ -231,18 +235,19 @@ fn rows_outside_the_input_space(model: &HmmModel<Exact>, slack: &Exact) -> Vec<S
     let zero = <Exact as Semiring>::zero();
     let one = <Exact as Semiring>::one();
     let mut rows: Vec<(String, &[Exact])> = vec![("start".to_owned(), model.start())];
-    let transition = model.transition().chunks(model.states().max(1));
-    rows.extend(
-        transition
-            .enumerate()
-            .map(|(i, row)| (format!("transition row {i}"), row)),
-    );
-    let emission = model.emission().chunks(model.symbols().max(1));
-    rows.extend(
-        emission
-            .enumerate()
-            .map(|(i, row)| (format!("emission row {i}"), row)),
-    );
+    let (states, symbols) = (model.states(), model.symbols());
+    for i in 0..states {
+        rows.push((
+            format!("transition row {i}"),
+            &model.transition()[i * states..(i + 1) * states],
+        ));
+    }
+    for i in 0..states {
+        rows.push((
+            format!("emission row {i}"),
+            &model.emission()[i * symbols..(i + 1) * symbols],
+        ));
+    }
     rows.into_iter()
         .filter_map(|(name, row)| {
             let sum: Exact = row.iter().sum();
@@ -456,16 +461,10 @@ fn read_hmm_cell_returns_the_cell_and_names_a_missing_file() -> anyhow::Result<(
         ("K 16, T 8", 16, 8, "obs-K16-T8-s1.txt"),
     ];
     for (what, k, t, name) in rows {
-        let observed = match read_hmm_cell(k, t) {
-            Err(BenchError::HmmRead { path, source }) => {
-                Some((path, source.kind() == std::io::ErrorKind::NotFound))
-            }
-            _ => None,
-        };
         failures.same(
             &format!("{what}: HmmRead with the path and whether the source is NotFound"),
-            &observed,
-            &Some((Path::new(HMM_DATA).join(name), true)),
+            &not_read(read_hmm_cell(k, t)),
+            &Ok((Path::new(HMM_DATA).join(name), true)),
         );
     }
     failures.finish()

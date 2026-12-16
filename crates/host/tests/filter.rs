@@ -196,7 +196,7 @@ async fn filtered(
     Ok(posteriors)
 }
 
-/// PO1: a model of two hidden values with the start vector `p0 = (3/5, 2/5)`, over the observations `[0, 1, 0]`. With the prior `q = (4/5, 1/5)`, for which `q` times the transition is `p0`, posterior `t` of the stream is the belief of the last variable of `to_graph` over the observations `0..=t`. With the prior `p0`, posterior 2 is one transition away from that belief.
+/// PO1: a model of two hidden values with the start vector `p0 = (3/5, 2/5)`, over the observations `[0, 1, 0]`. With the prior `q = (4/5, 1/5)`, for which `q` times the transition is `p0`, posterior `t` of the stream is the belief of the last variable of `to_graph` over the observations `0..=t`. With the prior `p0`, posterior 2 is `(1197/2218, 1021/2218)`.
 #[tokio::test(flavor = "current_thread")]
 async fn orders_are_one_transition_apart() -> anyhow::Result<()> {
     let executor = Arc::new(Executor::with_num_threads(2)?);
