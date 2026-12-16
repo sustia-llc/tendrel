@@ -232,7 +232,7 @@ theorem toFactor_step_triangle_zero_zero (φ : α → β → R) (ψ : β → γ 
     ((triangle φ ψ χ).step m).toFactor 0 ⟨0, zero_mem_scope_triangle_zero φ ψ χ⟩ x =
       m.toVar 2 ⟨0, zero_mem_scope_triangle_two φ ψ χ⟩ x := by
   change ∏ g : {g : Fin 3 // g ≠ 0 ∧ (0 : Fin 3) ∈ (triangle φ ψ χ).scope g},
-    m.toVar g ⟨0, g.2.2⟩ x = _
+    m.toVar g ⟨0, g.property.2⟩ x = _
   refine Fintype.prod_eq_single (⟨2, by decide, zero_mem_scope_triangle_two φ ψ χ⟩ :
     {g : Fin 3 // g ≠ 0 ∧ (0 : Fin 3) ∈ (triangle φ ψ χ).scope g}) ?_
   rintro ⟨g, hg⟩ h
@@ -249,7 +249,7 @@ theorem toFactor_step_triangle_zero_one (φ : α → β → R) (ψ : β → γ �
     ((triangle φ ψ χ).step m).toFactor 0 ⟨1, one_mem_scope_triangle_zero φ ψ χ⟩ y =
       m.toVar 1 ⟨1, one_mem_scope_triangle_one φ ψ χ⟩ y := by
   change ∏ g : {g : Fin 3 // g ≠ 0 ∧ (1 : Fin 3) ∈ (triangle φ ψ χ).scope g},
-    m.toVar g ⟨1, g.2.2⟩ y = _
+    m.toVar g ⟨1, g.property.2⟩ y = _
   refine Fintype.prod_eq_single (⟨1, by decide, one_mem_scope_triangle_one φ ψ χ⟩ :
     {g : Fin 3 // g ≠ 0 ∧ (1 : Fin 3) ∈ (triangle φ ψ χ).scope g}) ?_
   rintro ⟨g, hg⟩ h
@@ -266,7 +266,7 @@ theorem toFactor_step_triangle_one_one (φ : α → β → R) (ψ : β → γ �
     ((triangle φ ψ χ).step m).toFactor 1 ⟨1, one_mem_scope_triangle_one φ ψ χ⟩ y =
       m.toVar 0 ⟨1, one_mem_scope_triangle_zero φ ψ χ⟩ y := by
   change ∏ g : {g : Fin 3 // g ≠ 1 ∧ (1 : Fin 3) ∈ (triangle φ ψ χ).scope g},
-    m.toVar g ⟨1, g.2.2⟩ y = _
+    m.toVar g ⟨1, g.property.2⟩ y = _
   refine Fintype.prod_eq_single (⟨0, by decide, one_mem_scope_triangle_zero φ ψ χ⟩ :
     {g : Fin 3 // g ≠ 1 ∧ (1 : Fin 3) ∈ (triangle φ ψ χ).scope g}) ?_
   rintro ⟨g, hg⟩ h
@@ -283,7 +283,7 @@ theorem toFactor_step_triangle_one_two (φ : α → β → R) (ψ : β → γ �
     ((triangle φ ψ χ).step m).toFactor 1 ⟨2, two_mem_scope_triangle_one φ ψ χ⟩ z =
       m.toVar 2 ⟨2, two_mem_scope_triangle_two φ ψ χ⟩ z := by
   change ∏ g : {g : Fin 3 // g ≠ 1 ∧ (2 : Fin 3) ∈ (triangle φ ψ χ).scope g},
-    m.toVar g ⟨2, g.2.2⟩ z = _
+    m.toVar g ⟨2, g.property.2⟩ z = _
   refine Fintype.prod_eq_single (⟨2, by decide, two_mem_scope_triangle_two φ ψ χ⟩ :
     {g : Fin 3 // g ≠ 1 ∧ (2 : Fin 3) ∈ (triangle φ ψ χ).scope g}) ?_
   rintro ⟨g, hg⟩ h
@@ -300,7 +300,7 @@ theorem toFactor_step_triangle_two_two (φ : α → β → R) (ψ : β → γ �
     ((triangle φ ψ χ).step m).toFactor 2 ⟨2, two_mem_scope_triangle_two φ ψ χ⟩ z =
       m.toVar 1 ⟨2, two_mem_scope_triangle_one φ ψ χ⟩ z := by
   change ∏ g : {g : Fin 3 // g ≠ 2 ∧ (2 : Fin 3) ∈ (triangle φ ψ χ).scope g},
-    m.toVar g ⟨2, g.2.2⟩ z = _
+    m.toVar g ⟨2, g.property.2⟩ z = _
   refine Fintype.prod_eq_single (⟨1, by decide, two_mem_scope_triangle_one φ ψ χ⟩ :
     {g : Fin 3 // g ≠ 2 ∧ (2 : Fin 3) ∈ (triangle φ ψ χ).scope g}) ?_
   rintro ⟨g, hg⟩ h
@@ -317,7 +317,7 @@ theorem toFactor_step_triangle_two_zero (φ : α → β → R) (ψ : β → γ �
     ((triangle φ ψ χ).step m).toFactor 2 ⟨0, zero_mem_scope_triangle_two φ ψ χ⟩ x =
       m.toVar 0 ⟨0, zero_mem_scope_triangle_zero φ ψ χ⟩ x := by
   change ∏ g : {g : Fin 3 // g ≠ 2 ∧ (0 : Fin 3) ∈ (triangle φ ψ χ).scope g},
-    m.toVar g ⟨0, g.2.2⟩ x = _
+    m.toVar g ⟨0, g.property.2⟩ x = _
   refine Fintype.prod_eq_single (⟨0, by decide, zero_mem_scope_triangle_zero φ ψ χ⟩ :
     {g : Fin 3 // g ≠ 2 ∧ (0 : Fin 3) ∈ (triangle φ ψ χ).scope g}) ?_
   rintro ⟨g, hg⟩ h

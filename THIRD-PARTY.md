@@ -17,7 +17,7 @@ peluang: MIT).
 Changes to the copied files:
 
 - the rename of `Peluang` to `Tendrel`;
-- the pin at Lean `v4.36.0`, Mathlib `v4.36.0` and Rust `1.100.0`;
+- the pin at Lean `v4.37.0`, Mathlib `v4.37.0` and Rust `1.100.0`;
 - library roots that hold imports and no declaration;
 - changes to the `rust` workflow;
 - the rename of the trait `Prob` to `Semiring`, without its methods

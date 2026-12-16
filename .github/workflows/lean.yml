@@ -83,6 +83,7 @@ jobs:
         working-directory: lean
         run: |
           set -eo pipefail
+          rm -f .lake/build/lib/lean/*Test/Audit.trace
           lake build 2>&1 | tee ../lake-build.log
           if ! python3 -I ../scripts/check_lake_log.py ../lake-build.log; then
             echo "::error::check_lake_log.py failed on the lake build log"

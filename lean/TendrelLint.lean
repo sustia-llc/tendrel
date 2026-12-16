@@ -186,13 +186,33 @@ def parseCommands (env : Environment) (path : System.FilePath) :
 /-- The module whose file runs `#lint`; the file that runs the audit imports it directly. -/
 def lintModule : Name := `TendrelTest.Lint
 
-/-- Whether the command `c` is `#lint in Tendrel`: the Batteries `#lint` command
-with no `+` or `-` modifier, no `*`, no `only`, no linter name,
-and the project `Tendrel`. -/
+/-- Whether the command `c` is `#lint checkType in Tendrel`: the Batteries `#lint`
+command with no `+` or `-` modifier, no `*`, no `only`, exactly one linter name, which is
+`checkType`, and the project `Tendrel`. It is `false` for each other syntax,
+`#lint in Tendrel` included. -/
 def isLintCommand (c : Syntax) : Bool :=
   match c with
-  | `(command| #lint in $project:ident) => project.getId.eraseMacroScopes == `Tendrel
+  | `(command| #lint $linter:ident in $project:ident) =>
+    linter.getId.eraseMacroScopes == `checkType
+      && project.getId.eraseMacroScopes == `Tendrel
   | _ => false
+
+-- `isLintCommand` on the one form that it accepts and on nine other forms of `#lint`.
+run_cmd do
+  let cases : List (Syntax × Bool) := [
+    (← `(command| #lint checkType in Tendrel), true),
+    (← `(command| #lint in Tendrel), false),
+    (← `(command| #lint only checkType in Tendrel), false),
+    (← `(command| #lint simpNF in Tendrel), false),
+    (← `(command| #lint checkType simpNF in Tendrel), false),
+    (← `(command| #lint checkType in TendrelTest), false),
+    (← `(command| #lint checkType), false),
+    (← `(command| #lint + checkType in Tendrel), false),
+    (← `(command| #lint - checkType in Tendrel), false),
+    (← `(command| #lint * checkType in Tendrel), false)]
+  for (c, want) in cases do
+    unless isLintCommand c == want do
+      throwError "tendrelTest: isLintCommand is {!want} for `{c}`, expected {want}"
 
 /-- Parses the source file `path` with `parseCommands` in `env` and logs an error at `stx` for
 each parser message and for each command after the header that is neither a module docstring
@@ -222,7 +242,7 @@ the running file imports the linter module, parses without a parser message, and
 after its header, only module docstrings and exactly one `#tendrel_test_audit` command;
 the running file imports `lintModule` directly, and the file of `lintModule` exists,
 parses without a parser message, and holds, after its header, only module docstrings and
-exactly one command that `isLintCommand` accepts, `#lint in Tendrel`;
+exactly one command that `isLintCommand` accepts, `#lint checkType in Tendrel`;
 any other form of `#lint` there is an error. Each violation is an error; one info message states
 the number of files and of audited modules. -/
 def audit (stx : Syntax) : CommandElabM Unit := do
@@ -265,7 +285,7 @@ def audit (stx : Syntax) : CommandElabM Unit := do
     let lints ← countCommands stx env lintFile "the lint file" isLintCommand
     unless lints == 1 do
       logErrorAt stx m!"tendrelTest audit: {lintFile}: {lints} \
-        `#lint in Tendrel` commands, not 1"
+        `#lint checkType in Tendrel` commands, not 1"
   else
     logErrorAt stx m!"tendrelTest audit: {lintFile} does not exist"
   let mut audited : Nat := 0

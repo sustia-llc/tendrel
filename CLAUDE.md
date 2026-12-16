@@ -8,7 +8,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/host` (`tendrel-host`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.6.6` the Lean library holds 83 theorems, and
+above it. At `v0.6.7` the Lean library holds 83 theorems, and
 `THEOREM_MAP.md` has 30 rows.
 
 ## Build & Test
@@ -70,7 +70,8 @@ Run each command in its own shell call, with its output in a log file.
      a line with `warning:`, on a line with `error:`, and when the log does
      not hold exactly one audit line. An audit line starts with
      `info: TendrelTest/Audit.lean:`, a position, and
-     `tendrelTest audit: <n> files, <n> imported`. The
+     `tendrelTest audit: <n> files, <n> imported`. A log that holds
+     `Replayed TendrelTest.Audit` counts no audit line. The
      script reads the `lean_lib` lines of `lean/lakefile.lean`. The test
      library is the one name that ends in `Test`, here `TendrelTest`. The
      library is that name without `Test`, and the linter is the library
@@ -95,15 +96,15 @@ Run each command in its own shell call, with its output in a log file.
      `python3 -I scripts/check_fingerprints.py --accept <id>[,<id>…]` after
      its row is read against its anchor and its witness is falsified.
      `--refresh` rewrites the stale lines and the header.
-- Pin: `lean/lean-toolchain` is `leanprover/lean4:v4.36.0`.
-  `lean/lakefile.lean` requires Mathlib at `v4.36.0`.
+- Pin: `lean/lean-toolchain` is `leanprover/lean4:v4.37.0`.
+  `lean/lakefile.lean` requires Mathlib at `v4.37.0`.
   `lean/lake-manifest.json` holds the Mathlib rev
-  `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`. The header of
+  `b19a33db3379b26e9dd8e640ee93c4f0548fca0a`. The header of
   `THEOREM_MAP.lock` holds the same pins (gate 6).
 - Pin of peluang: `lean/lakefile.lean` requires `Peluang` from
-  `sustia-llc/peluang` at the tag `v0.5.13`, subfolder `lean`. The root
+  `sustia-llc/peluang` at the tag `v0.5.14`, subfolder `lean`. The root
   `Cargo.toml` takes `peluang` at the same tag. The commit is
-  `f745e450bc2f76d06d5b58108fc1df786c53309d`. The `inputRev` of `Peluang`
+  `1833ae3b38859d6c57bb5f8b7ece5cd24ff7da75`. The `inputRev` of `Peluang`
   in `lean/lake-manifest.json` is the tag. Two commands print the commit, and
   the two outputs must hold the same commit:
   `jq -r '.packages[] | select(.name == "Peluang") | .rev' lean/lake-manifest.json`
@@ -122,7 +123,7 @@ Run each command in its own shell call, with its output in a log file.
 - `lean/TendrelLint.lean` is a linter for the modules `TendrelTest` and
   `TendrelTest.*` that import it. Its module docstring states Check A,
   Check B, the plant list and the command `#tendrel_test_audit`.
-- `lean/TendrelTest/Lint.lean` runs `#lint in Tendrel`.
+- `lean/TendrelTest/Lint.lean` runs `#lint checkType in Tendrel`.
 - `lean/TendrelTest/Audit.lean` runs `#tendrel_test_audit`.
 - `lean/TendrelTest/Instances.lean` is a `module` file. It holds one
   `example` for each instance of the library, and two more on

@@ -195,7 +195,7 @@ theorem toFactor_step_chain_one_one (φ : α → β → R) (ψ : β → γ → R
     ((chain φ ψ).step m).toFactor 1 ⟨1, one_mem_scope_chain_one φ ψ⟩ y =
       m.toVar 0 ⟨1, one_mem_scope_chain_zero φ ψ⟩ y := by
   change ∏ g : {g : Fin 2 // g ≠ 1 ∧ (1 : Fin 3) ∈ (chain φ ψ).scope g},
-    m.toVar g ⟨1, g.2.2⟩ y = _
+    m.toVar g ⟨1, g.property.2⟩ y = _
   refine Fintype.prod_eq_single (⟨0, by decide, one_mem_scope_chain_zero φ ψ⟩ :
     {g : Fin 2 // g ≠ 1 ∧ (1 : Fin 3) ∈ (chain φ ψ).scope g}) ?_
   rintro ⟨g, hg⟩ h

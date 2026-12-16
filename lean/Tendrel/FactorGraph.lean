@@ -54,9 +54,9 @@ def eliminate (G : FactorGraph V F R) [DecidableEq V] [AddCommMonoid R] (v : V)
   factor f a :=
     if hv : v ∈ G.scope f then
       ∑ x : G.dom v, G.factor f fun w =>
-        if h : (w : V) = v then h ▸ x else a ⟨⟨w, h⟩, Finset.mem_subtype.mpr w.2⟩
+        if h : (w : V) = v then h ▸ x else a ⟨⟨w, h⟩, Finset.mem_subtype.mpr w.property⟩
     else
-      G.factor f fun w => a ⟨⟨w, fun h => hv (h ▸ w.2)⟩, Finset.mem_subtype.mpr w.2⟩
+      G.factor f fun w => a ⟨⟨w, fun h => hv (h ▸ w.property)⟩, Finset.mem_subtype.mpr w.property⟩
 
 instance (G : FactorGraph V F R) [DecidableEq V] [AddCommMonoid R] (v : V)
     [∀ u, Fintype (G.dom u)] : ∀ u, Fintype ((G.eliminate v).dom u) :=
@@ -106,7 +106,7 @@ theorem marginal_eliminate (G : FactorGraph V F R) [Fintype V] [DecidableEq V] [
     ← (Equiv.piSplitAt v G.dom).symm.sum_comp, Fintype.sum_prod_type, Finset.sum_comm]
   refine Fintype.sum_congr _ _ fun b => ?_
   refine (key b).trans (Fintype.sum_congr _ _ fun y => ?_)
-  rw [hsplit _ _ u.2]
+  rw [hsplit _ _ u.property]
 
 end FactorGraph
 

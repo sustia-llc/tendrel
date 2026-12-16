@@ -20,13 +20,18 @@ that contains `warning:`, or the line itself when it contains `warning:` and
 no piece does. An error line is a piece that contains `error:`, or the line
 itself when it contains `error:` and no piece does. A piece that contains
 both texts is a warning and an error line. An audit piece starts with
-`info: <T>/Audit.lean:<n>:<n>: <t> audit: <n> files, <n> imported`.
+`info: <T>/Audit.lean:<n>:<n>: <t> audit: <n> files, <n> imported`. A replay
+piece holds, at some position, `] Replayed <T>.Audit` with no letter, digit,
+`_`, `.` or `:` directly after it. The count of audit pieces of a log with
+one replay piece or more is 0.
 
-Exit 0 when the log has no warning, no error line and exactly one audit
-piece, printing
+Exit 0 when the log has no warning, no error line and a count of audit
+pieces of exactly 1, printing
 `check_lake_log: ok (1 audit line, 0 warning lines, 0 error lines)`; exit 1
 otherwise, printing `LOG:line: <the text>` per warning, then
 `LOG:line: <the text>` per error line, then
+`LOG:line: <T>.Audit was replayed, and its audit line is not counted` per
+replay piece, then
 `LOG: <n> audit line(s), expected exactly 1` when the count is not 1, then
 `check_lake_log: failed (<n> warning line(s), <n> error line(s), <n> audit line(s))`; or, when
 the log cannot be read, `LOG: missing` / `LOG: not readable: <error>`, then
@@ -64,6 +69,12 @@ def audit_re(name: str) -> re.Pattern[str]:
     )
 
 
+def replay_re(name: str) -> re.Pattern[str]:
+    """The pattern of the replay of the audit module of the test library `name`: `] Replayed <name>.Audit`
+    with no letter, digit, `_`, `.` or `:` directly after it."""
+    return re.compile(rf"\] Replayed {re.escape(name)}\.Audit(?![\w.:])")
+
+
 def marked(line: str, pieces: list[str], mark: str) -> list[str]:
     """The pieces of `pieces` that contain `mark`; when none does and `line` contains `mark`, the one text
     `line` with one trailing `\\r` removed."""
@@ -73,25 +84,32 @@ def marked(line: str, pieces: list[str], mark: str) -> list[str]:
     return hits
 
 
-def scan(text: str, audit: re.Pattern[str]) -> tuple[list[tuple[int, str]], list[tuple[int, str]], int]:
+def scan(
+    text: str, audit: re.Pattern[str], replay: re.Pattern[str]
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]], list[int], int]:
     """The (line number, text) pairs of the warnings of `text`, in order, those of its error lines, in order,
-    and the number of pieces that `audit` matches at their start. Lines are the parts of `text` between
-    `\\n`. The pieces of a line are its parts between `\\r`, after each match of `CSI_RE` is removed from the
-    line. The warnings of a line are its pieces that contain `warning:`; when no piece does and the line
-    itself contains `warning:`, the one warning is the line with one trailing `\\r` removed. The error lines
-    of a line are read the same way with `error:`."""
+    the line number of each piece that `replay` matches at some position, in order, and the count of audit
+    pieces: the number of pieces that `audit` matches at their start, or 0 when `replay` matches one piece or
+    more. Lines are the parts of `text` between `\\n`. The pieces of a line are its parts between `\\r`,
+    after each match of `CSI_RE` is removed from the line. The warnings of a line are its pieces that contain
+    `warning:`; when no piece does and the line itself contains `warning:`, the one warning is the line with
+    one trailing `\\r` removed. The error lines of a line are read the same way with `error:`."""
     warnings: list[tuple[int, str]] = []
     errors: list[tuple[int, str]] = []
+    replays: list[int] = []
     audits = 0
     for lineno, line in enumerate(text.split("\n"), start=1):
         pieces = CSI_RE.sub("", line).split("\r")
         warnings.extend((lineno, hit) for hit in marked(line, pieces, WARNING))
         errors.extend((lineno, hit) for hit in marked(line, pieces, ERROR))
+        replays.extend(lineno for piece in pieces if replay.search(piece))
         audits += sum(1 for piece in pieces if audit.match(piece))
-    return warnings, errors, audits
+    return warnings, errors, replays, 0 if replays else audits
 
 
 def report(log: str, root: Path) -> int:
+    """Prints the lines of the module docstring for the log at `log` and the repo root `root`, and gives the
+    exit code 0 or 1 that it states."""
     names, failure = lakefile_names.library_names(root)
     if names is None:
         print(failure)
@@ -102,9 +120,11 @@ def report(log: str, root: Path) -> int:
         print(failure)
         print("check_lake_log: failed (log not read)")
         return 1
-    warnings, errors, audits = scan(text, audit_re(names.test))
+    warnings, errors, replays, audits = scan(text, audit_re(names.test), replay_re(names.test))
     for lineno, piece in [*warnings, *errors]:
         print(f"{log}:{lineno}: {piece}")
+    for lineno in replays:
+        print(f"{log}:{lineno}: {names.test}.Audit was replayed, and its audit line is not counted")
     if audits != 1:
         print(f"{log}: {audits} audit line(s), expected exactly 1")
     if warnings or errors or audits != 1:
