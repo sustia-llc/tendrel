@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.6.6` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.7` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -58,7 +58,7 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.6`, the Lean library holds 83 theorems in seven modules, and
+At `v0.6.7`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
@@ -357,7 +357,8 @@ take the Cargo dependency.
   `implemented_by` and `extern`, and `axiom` declarations in the sources
   under `lean/`. `partial` is allowed in `lean/TendrelLint.lean`.
 - `scripts/check_lake_log.py`: `warning:` lines, `error:` lines and the
-  count of audit lines in a `lake build` log.
+  count of audit lines in a `lake build` log. A log in which the audit
+  module was replayed counts no audit line.
 - `THEOREM_MAP.lock`: one line per statement of the closure of the
   `THEOREM_MAP.md` rows, with its id, its kind, a hash of the statement and
   its print, under a header with the Lean, Mathlib and peluang pins.

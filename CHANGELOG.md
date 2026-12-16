@@ -4,6 +4,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.7] - 2026-12-16
+
+### Changed
+
+- The Lean and Mathlib pair moves to `v4.37.0`. The three pin files and
+  the header of `THEOREM_MAP.lock` name it, and no statement line of the
+  lock changed.
+- The pin of peluang moves to `v0.5.14`, for Lake and for Cargo.
+- The listed files are those of lean-bridge `0.9.0`. The lint line is
+  `#lint checkType in Tendrel`, `check_lake_log.py` counts no audit line
+  of a log with a replayed audit, and the Lean workflow removes the audit
+  trace before its build.
+- Each numeric projection that the linter of the standard set reports is
+  written as its named field, in five files of `lean/Tendrel/`.
+
 ## [0.6.6] - 2026-12-16
 
 ### Added

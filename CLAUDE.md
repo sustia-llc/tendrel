@@ -8,7 +8,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/host` (`tendrel-host`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.6.6` the Lean library holds 83 theorems, and
+above it. At `v0.6.7` the Lean library holds 83 theorems, and
 `THEOREM_MAP.md` has 30 rows.
 
 ## Build & Test
@@ -70,7 +70,8 @@ Run each command in its own shell call, with its output in a log file.
      a line with `warning:`, on a line with `error:`, and when the log does
      not hold exactly one audit line. An audit line starts with
      `info: TendrelTest/Audit.lean:`, a position, and
-     `tendrelTest audit: <n> files, <n> imported`. The
+     `tendrelTest audit: <n> files, <n> imported`. A log that holds
+     `Replayed TendrelTest.Audit` counts no audit line. The
      script reads the `lean_lib` lines of `lean/lakefile.lean`. The test
      library is the one name that ends in `Test`, here `TendrelTest`. The
      library is that name without `Test`, and the linter is the library
@@ -122,7 +123,7 @@ Run each command in its own shell call, with its output in a log file.
 - `lean/TendrelLint.lean` is a linter for the modules `TendrelTest` and
   `TendrelTest.*` that import it. Its module docstring states Check A,
   Check B, the plant list and the command `#tendrel_test_audit`.
-- `lean/TendrelTest/Lint.lean` runs `#lint in Tendrel`.
+- `lean/TendrelTest/Lint.lean` runs `#lint checkType in Tendrel`.
 - `lean/TendrelTest/Audit.lean` runs `#tendrel_test_audit`.
 - `lean/TendrelTest/Instances.lean` is a `module` file. It holds one
   `example` for each instance of the library, and two more on
