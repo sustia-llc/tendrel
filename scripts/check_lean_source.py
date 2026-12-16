@@ -93,7 +93,7 @@ PLANT = "Plant"
 PLANT_EXEMPT = SORRY_AX
 LINT_EXEMPT = "partial"
 
-# The characters of a Lean identifier, from the Lean 4.36.0 source `src/lean/Init/Meta/Defs.lean`: `isLetterLike`
+# The characters of a Lean identifier, from the Lean 4.37.0 source `src/lean/Init/Meta/Defs.lean`: `isLetterLike`
 # (line 101), `isSubScriptAlnum` (line 114), `isIdFirst` (line 120) and `isIdRest` (line 133). `Char.isAlpha` and
 # `Char.isAlphanum` are the ASCII letters and digits (`src/lean/Init/Data/Char/Basic.lean`, lines 121 and 146).
 LETTER_LIKE = (

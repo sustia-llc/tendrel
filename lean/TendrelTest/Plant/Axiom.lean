@@ -15,6 +15,9 @@ proof is the tactic `exact sorryAx _ false`. Each `#guard_msgs` docstring holds 
 
 One `#eval`, whose `#guard_msgs` docstring holds its output and the `TendrelLint`
 Check A error for its hidden `_eval` constant, which has no `_example` name component.
+
+One `example` inside a `public section`, whose proof term is `sorryAx`. Its `#guard_msgs`
+docstring holds the `TendrelLint` Check A error for the constant `_example`.
 -/
 
 /--
@@ -45,3 +48,16 @@ _private.TendrelTest.Plant.Axiom.0._eval has no `_example` name component
 -/
 #guard_msgs (whitespace := lax) in
 #eval (1 : Nat)
+
+public section
+
+/--
+warning: declaration uses `sorry`
+---
+error: tendrelTest: hidden constant _example depends on
+axioms outside [propext, Classical.choice, Quot.sound]: [sorryAx]
+-/
+#guard_msgs (whitespace := lax) in
+example : (2 : Nat) + 2 = 4 := sorryAx _ false
+
+end

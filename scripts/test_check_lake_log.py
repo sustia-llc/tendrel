@@ -43,6 +43,8 @@ lean_lib «DemoTest» where
 """
 
 AUDIT = "info: DemoTest/Audit.lean:19:0: demoTest audit: 38 files, 37 imported DemoTest modules\n"
+REPLAY = "ℹ [234/236] Replayed DemoTest.Audit\n"
+BUILT = "ℹ [234/236] Built DemoTest.Audit (379ms)\n"
 
 CLEAN_BUILD = """\
 ✔ [4342/4355] Built Demo.Independence.Composition (2.3s)
@@ -98,6 +100,17 @@ Some required targets logged failures:
 error: build failed
 """
 
+REPLAYED_BUILD = """\
+ℹ [206/210] Built DemoTest.Lint (1.2s)
+info: DemoTest/Lint.lean:16:0: -- Found 0 errors in 2 declarations (plus 0 automatically generated ones) in Demo with 1 linters
+
+
+-- All linting checks passed!
+ℹ [208/210] Replayed DemoTest.Audit
+info: DemoTest/Audit.lean:20:0: demoTest audit: 7 files, 6 imported DemoTest modules
+Build completed successfully (210 jobs).
+"""
+
 
 def failed(warnings: int, audits: int, errors: int = 0) -> str:
     return f"check_lake_log: failed ({warnings} warning line(s), {errors} error line(s), {audits} audit line(s))\n"
@@ -105,6 +118,10 @@ def failed(warnings: int, audits: int, errors: int = 0) -> str:
 
 def no_audit(audits: int = 0) -> str:
     return f"LOG: {audits} audit line(s), expected exactly 1\n"
+
+
+def replayed(lineno: int, name: str = "DemoTest") -> str:
+    return f"LOG:{lineno}: {name}.Audit was replayed, and its audit line is not counted\n"
 
 
 def no_library(count: int = 0) -> str:
@@ -351,6 +368,67 @@ class Main(unittest.TestCase):
                 self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
 
+class Replay(unittest.TestCase):
+    def assert_run(self, content: str, expected: tuple[int, str]) -> None:
+        got = run(content)
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_log_of_the_replay_line_and_the_audit_line_fails_with_the_replay_line_and_zero_audit_lines(self) -> None:
+        self.assert_run(REPLAY + AUDIT, (1, replayed(1) + no_audit() + failed(0, 0)))
+
+    def test_log_of_a_built_audit_and_the_audit_line_passes(self) -> None:
+        self.assert_run(BUILT + AUDIT, (0, OK))
+
+    def test_replay_of_another_module_beside_a_built_audit_passes(self) -> None:
+        self.assert_run("ℹ [232/236] Replayed DemoTest.Lint\n" + BUILT + AUDIT, (0, OK))
+
+    def test_replay_text_of_another_module_or_another_library_is_no_replay_piece(self) -> None:
+        for line in (
+            "ℹ [234/236] Replayed DemoTest.AuditTwo",
+            "ℹ [234/236] Replayed DemoTest.Audit.Sub",
+            "ℹ [234/236] Replayed DemoTest.Audit:c.o",
+            "ℹ [234/236] Replayed DemoTest.Audit:ltar",
+            "ℹ [234/236] Replayed OtherTest.Audit",
+            "ℹ [234/236] Replayed DemoTest.Audit_x",
+            "ℹ [234/236] Replayed DemoTest.Audit2",
+            "ℹ [234/236] Replayed DemoTestXAudit",
+            "ℹ [234/236] Replayed DemoTest/Audit",
+            "ℹ [234/236] Replayed  DemoTest.Audit",
+            "ℹ [234/236] replayed DemoTest.Audit",
+            "ℹ [234/236] Replayed \rDemoTest.Audit",
+            "Replayed DemoTest.Audit",
+        ):
+            with self.subTest(line=line):
+                self.assert_run(line + "\n" + AUDIT, (0, OK))
+
+    def test_replay_text_with_other_text_before_and_after_it_is_a_replay_piece(self) -> None:
+        content = "lake: " + REPLAY.rstrip("\n") + " (12ms), done\n" + AUDIT
+        self.assert_run(content, (1, replayed(1) + no_audit() + failed(0, 0)))
+
+    def test_replay_piece_after_a_control_sequence_or_a_carriage_return_is_read(self) -> None:
+        for content in (
+            "\x1b[2K\r" + REPLAY,
+            "\x1b[2K" + REPLAY,
+            "\x1b[36;1m" + REPLAY.rstrip("\n") + "\x1b[0m\n",
+            "ℹ [234/236]\x1b[0m Replayed \x1b[1mDemoTest.Audit\n",
+            "[233/236] Running DemoTest.Lint\r" + REPLAY,
+            REPLAY.replace("\n", "\r\n"),
+        ):
+            with self.subTest(content=content):
+                self.assert_run(content + AUDIT, (1, replayed(1) + no_audit() + failed(0, 0)))
+
+    def test_two_replay_pieces_give_two_lines_each_with_its_line_number(self) -> None:
+        content = REPLAY + AUDIT + "Build completed successfully (236 jobs).\n" + REPLAY
+        self.assert_run(content, (1, replayed(1) + replayed(4) + no_audit() + failed(0, 0)))
+        content = AUDIT + REPLAY.rstrip("\n") + "\r" + REPLAY
+        self.assert_run(content, (1, replayed(2) + replayed(2) + no_audit() + failed(0, 0)))
+
+    def test_replay_line_is_printed_after_the_warning_and_the_error_line_and_before_the_count_line(self) -> None:
+        content = "error: a\n" + REPLAY + "warning: b\n" + AUDIT
+        expected = "LOG:3: warning: b\nLOG:1: error: a\n" + replayed(2) + no_audit() + failed(1, 0, 1)
+        self.assert_run(content, (1, expected))
+
+
 class TestLibrary(unittest.TestCase):
     def assert_run(self, content: str, lakefile: str | None, expected: tuple[int, str]) -> None:
         got = run(content, lakefile)
@@ -372,6 +450,12 @@ class TestLibrary(unittest.TestCase):
         wrong = "info: DemoLibTest/Audit.lean:19:0: demolibTest audit: 6 files, 5 imported DemoLibTest modules\n"
         self.assert_run(wrong, lakefile, (1, no_audit() + failed(0, 0)))
         self.assert_run(AUDIT, lakefile, (1, no_audit() + failed(0, 0)))
+
+    def test_replay_piece_is_read_under_the_test_library_name_of_the_lakefile(self) -> None:
+        audit = SymbolicLink.OTHER_AUDIT
+        expected = replayed(1, "OtherTest") + no_audit() + failed(0, 0)
+        self.assert_run("ℹ [234/236] Replayed OtherTest.Audit\n" + audit, OTHER_LAKEFILE, (1, expected))
+        self.assert_run(REPLAY + audit, OTHER_LAKEFILE, (0, OK))
 
     def test_library_name_that_is_not_an_identifier_is_refused(self) -> None:
         for name, line in (
@@ -563,6 +647,9 @@ class BuildLogs(unittest.TestCase):
             + failed(0, 1, 1)
         )
         self.assert_run(cut, (1, expected))
+
+    def test_build_that_replayed_the_audit_fails_with_the_replay_line_and_zero_audit_lines(self) -> None:
+        self.assert_run(REPLAYED_BUILD, (1, replayed(6) + no_audit() + failed(0, 0)))
 
 
 class StringLiteralName(unittest.TestCase):

@@ -95,15 +95,15 @@ Run each command in its own shell call, with its output in a log file.
      `python3 -I scripts/check_fingerprints.py --accept <id>[,<id>…]` after
      its row is read against its anchor and its witness is falsified.
      `--refresh` rewrites the stale lines and the header.
-- Pin: `lean/lean-toolchain` is `leanprover/lean4:v4.36.0`.
-  `lean/lakefile.lean` requires Mathlib at `v4.36.0`.
+- Pin: `lean/lean-toolchain` is `leanprover/lean4:v4.37.0`.
+  `lean/lakefile.lean` requires Mathlib at `v4.37.0`.
   `lean/lake-manifest.json` holds the Mathlib rev
-  `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`. The header of
+  `b19a33db3379b26e9dd8e640ee93c4f0548fca0a`. The header of
   `THEOREM_MAP.lock` holds the same pins (gate 6).
 - Pin of peluang: `lean/lakefile.lean` requires `Peluang` from
-  `sustia-llc/peluang` at the tag `v0.5.13`, subfolder `lean`. The root
+  `sustia-llc/peluang` at the tag `v0.5.14`, subfolder `lean`. The root
   `Cargo.toml` takes `peluang` at the same tag. The commit is
-  `f745e450bc2f76d06d5b58108fc1df786c53309d`. The `inputRev` of `Peluang`
+  `1833ae3b38859d6c57bb5f8b7ece5cd24ff7da75`. The `inputRev` of `Peluang`
   in `lean/lake-manifest.json` is the tag. Two commands print the commit, and
   the two outputs must hold the same commit:
   `jq -r '.packages[] | select(.name == "Peluang") | .rev' lean/lake-manifest.json`
