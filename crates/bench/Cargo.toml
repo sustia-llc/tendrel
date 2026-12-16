@@ -9,6 +9,10 @@ rust-version.workspace = true
 [lib]
 doctest = false
 
+[[example]]
+name = "scaling"
+test = true
+
 [dependencies]
 tendrel-core.workspace = true
 tendrel-engine.workspace = true

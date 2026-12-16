@@ -237,3 +237,59 @@ fn main() -> anyhow::Result<()> {
     let rows = grid(name)?;
     write_grid(&rows, std::io::stdout().lock()).with_context(|| format!("the grid {name}"))
 }
+
+#[cfg(test)]
+mod tests {
+    //! The rows of `smoke`: their count, the rows at the positions 7 and 8, and the positions before 7 of the rows of the family `Hmm`.
+
+    use tendrel_bench::{Carrier, Cell, Drive, Family, Flavor, Kind, Row};
+
+    use super::smoke;
+
+    /// The row of the hidden Markov model with `T` of 8 and `c` of 4 on `f64`, with `kind`, `spawned`, a multi-thread runtime of 2 workers and pool 2, with 1 warm-up call and 3 samples.
+    fn hmm_row(kind: Kind) -> Row {
+        Row {
+            cell: Cell {
+                family: Family::Hmm,
+                size: 8,
+                c: 4,
+                carrier: Carrier::F64,
+                kind,
+                drive: Drive::Spawned,
+                flavor: Flavor::MultiThread,
+                workers: 2,
+                pool: 2,
+            },
+            warmups: 1,
+            samples: 3,
+        }
+    }
+
+    #[test]
+    fn smoke_ends_with_the_two_hmm_rows() {
+        let rows = smoke();
+        let early: Vec<usize> = rows
+            .iter()
+            .take(7)
+            .enumerate()
+            .filter(|(_, row)| row.cell.family == Family::Hmm)
+            .map(|(position, _)| position)
+            .collect();
+        let observed = (
+            rows.len(),
+            rows.get(7).copied(),
+            rows.get(8).copied(),
+            early,
+        );
+        let expected = (
+            9,
+            Some(hmm_row(Kind::RunNormalized)),
+            Some(hmm_row(Kind::BuildRunNormalized)),
+            Vec::new(),
+        );
+        assert!(
+            observed == expected,
+            "the count of the rows, the rows at the positions 7 and 8, and the positions before 7 of the rows of the family Hmm: observed {observed:?}, expected {expected:?}"
+        );
+    }
+}
