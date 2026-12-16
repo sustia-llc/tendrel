@@ -37,7 +37,7 @@ pub enum ModelError {
     TableSizeOverflow { table: &'static str },
 }
 
-/// A hidden variable with `hidden` values and an observation with `observations` values: the prior on the hidden variable, the transition `f` in row-major order of (previous value, next value), and the emission `g` in row-major order of (hidden value, observation). Entry `z * hidden + x` of the transition is the weight of `x` after `z`, and entry `x * observations + y` of the emission is the weight of `y` at `x`.
+/// A hidden variable with `hidden` values and an observation with `observations` values: the prior on the hidden variable, the transition `f` in row-major order of (previous value, next value), and the emission `g` in row-major order of (hidden value, observation). Entry `z * hidden + x` of the transition is the weight of `x` after `z`, and entry `x * observations + y` of the emission is the weight of `y` at `x`. `HmmModel` of `tendrel-graph` holds a transition and an emission in these two layouts with a start vector at the step of its first symbol, one transition after the prior of this model, and the posterior of the filter after the observations at the indices `0..=t` is the belief of the last variable of `HmmModel::to_graph` over those observations when that start vector is the prior times the transition.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FilterModel<P> {
     hidden: usize,

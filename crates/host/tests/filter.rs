@@ -1,4 +1,4 @@
-//! The streaming run of the filter of a host against `peluang::filter::step`: on `Exact`, 64 observations on a current-thread runtime and on a multi-thread runtime of 2 workers against the chain of peluang; the unrolled chain of 2 to 9 variables from one `run_normalized`; on `f64`, 1000 observations, each posterior within the count of rounded operations of the repo of one exact step; and an observation of mass 0.
+//! The streaming run of the filter of a host against `peluang::filter::step`: on `Exact`, 64 observations on a current-thread runtime and on a multi-thread runtime of 2 workers against the chain of peluang; the unrolled chain of 2 to 9 variables from one `run_normalized`; on `f64`, 1000 observations, each posterior within the count of rounded operations of the repo of one exact step; an observation of mass 0; and, on `Exact`, three observations of a model of two hidden values against the belief of the last variable of `HmmModel::to_graph` over each prefix of the observations, with a prior that is one transition before the start vector and with the start vector as the prior.
 
 #[macro_use]
 mod common;
@@ -7,14 +7,14 @@ mod fast;
 use std::sync::Arc;
 
 use common::{
-    Failures, LIMIT, Streamed, emission, emission_g0, filter_model, kernels, prior,
+    Failures, LIMIT, Streamed, emission, emission_g0, filter_model, kernels, prior, q,
     reference_chain, sequence, stream, transition,
 };
 use fast::{error_exponents, lift, ratio, to_exact, within};
 use tendrel_core::Exact;
 use tendrel_engine::{EngineError, Executor, StaticScheduler, run_normalized};
-use tendrel_graph::FactorGraph;
-use tendrel_host::{FilterEnd, Host, ShutdownReport, StepError};
+use tendrel_graph::{FactorGraph, HmmModel};
+use tendrel_host::{FilterEnd, FilterModel, Host, ShutdownReport, StepError};
 use tendrel_rules::{RulesError, normalize};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
@@ -159,6 +159,111 @@ async fn unrolled_chain_agrees() -> anyhow::Result<()> {
         );
     }
     drained(&mut failures, "PF3", &host).await?;
+    failures.finish()
+}
+
+/// The posteriors of the stream of the `FilterModel` with `prior` and with the transition and the emission of `model`, over `observations`, in order. It is `Err` when an item is `Err`, when the index of a posterior is not its position, and when the task does not end with `InputClosed` after each observation.
+async fn filtered(
+    host: &Host,
+    model: &HmmModel<Exact>,
+    prior: Vec<Exact>,
+    observations: &[usize],
+) -> anyhow::Result<Vec<Vec<Exact>>> {
+    let filter = Arc::new(FilterModel::new(
+        model.states(),
+        model.symbols(),
+        prior,
+        model.transition().to_vec(),
+        model.emission().to_vec(),
+    )?);
+    let streamed = stream(host, filter, 4, observations.to_vec()).await?;
+    let expected = FilterEnd::InputClosed {
+        steps: observations.len(),
+    };
+    anyhow::ensure!(
+        streamed.end == expected,
+        "the end of the task of the filter: observed {:?}, expected {expected:?}",
+        streamed.end
+    );
+    let mut posteriors = Vec::with_capacity(observations.len());
+    for (position, (index, belief)) in beliefs(&streamed)?.into_iter().enumerate() {
+        anyhow::ensure!(
+            index == position,
+            "the posterior at the position {position}: observed the index {index}, expected {position}"
+        );
+        posteriors.push(belief);
+    }
+    Ok(posteriors)
+}
+
+/// PO1: a model of two hidden values with the start vector `p0 = (3/5, 2/5)`, over the observations `[0, 1, 0]`. With the prior `q = (4/5, 1/5)`, for which `q` times the transition is `p0`, posterior `t` of the stream is the belief of the last variable of `to_graph` over the observations `0..=t`. With the prior `p0`, posterior 2 is one transition away from that belief.
+#[tokio::test(flavor = "current_thread")]
+async fn orders_are_one_transition_apart() -> anyhow::Result<()> {
+    let executor = Arc::new(Executor::with_num_threads(2)?);
+    let host = Host::new(Arc::clone(&executor));
+    let model = HmmModel::new(
+        2,
+        2,
+        vec![q(3, 5), q(2, 5)],
+        vec![q(7, 10), q(3, 10), q(1, 5), q(4, 5)],
+        vec![q(9, 10), q(1, 10), q(3, 10), q(7, 10)],
+    )?;
+    let observations = [0, 1, 0];
+    let before = vec![q(4, 5), q(1, 5)];
+    let mut failures = Failures::default();
+    let stepped: Vec<Exact> = (0..2)
+        .map(|x| &before[0] * &model.transition()[x] + &before[1] * &model.transition()[2 + x])
+        .collect();
+    failures.same(
+        "PO1 the prior (4/5, 1/5) times the transition, against the start vector",
+        &stepped.as_slice(),
+        &model.start(),
+    );
+    let shifted = filtered(&host, &model, before, &observations).await?;
+    failures.same(
+        "PO1 the posteriors of the prior (4/5, 1/5)",
+        &shifted,
+        &vec![
+            vec![q(9, 11), q(2, 11)],
+            vec![q(67, 368), q(301, 368)],
+            vec![q(3213, 5822), q(2609, 5822)],
+        ],
+    );
+    let mut last = None;
+    for t in 0..observations.len() {
+        let graph = Arc::new(model.to_graph(&observations[..=t])?);
+        let outcome = timeout(
+            LIMIT,
+            run_normalized(
+                Arc::clone(&executor),
+                graph,
+                StaticScheduler,
+                CancellationToken::new(),
+            ),
+        )
+        .await??;
+        last = outcome.beliefs().last().cloned();
+        failures.same(
+            &format!(
+                "PO1 posterior {t} of the prior (4/5, 1/5) against the belief of the last of the {} variable(s) of to_graph",
+                t + 1
+            ),
+            &shifted.get(t).cloned(),
+            &last,
+        );
+    }
+    failures.same(
+        "PO1 the belief of the last variable of to_graph over the three observations",
+        &last,
+        &Some(vec![q(3213, 5822), q(2609, 5822)]),
+    );
+    let unshifted = filtered(&host, &model, model.start().to_vec(), &observations).await?;
+    failures.same(
+        "PO1 posterior 2 of the prior (3/5, 2/5)",
+        &unshifted.get(2).cloned(),
+        &Some(vec![q(1197, 2218), q(1021, 2218)]),
+    );
+    drained(&mut failures, "PO1", &host).await?;
     failures.finish()
 }
 
