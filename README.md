@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.6.7` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.8` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -58,7 +58,7 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.7`, the Lean library holds 83 theorems in seven modules, and
+At `v0.6.8`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
@@ -263,7 +263,7 @@ how many jobs run at once.
 
 ## The dependency on peluang
 
-tendrel takes `sustia-llc/peluang` at the tag `v0.5.14`, for Lake and for
+tendrel takes `sustia-llc/peluang` at the tag `v0.5.16`, for Lake and for
 Cargo. peluang states and proves almost-sure equality, the conditional
 `cond` of `FinStoch` and the uniqueness of a conditional up to almost-sure
 equality. Its `THEOREM_MAP.md` at that tag pairs each one with a Rust test.
@@ -367,7 +367,8 @@ take the Cargo dependency.
 - `scripts/check_fingerprints.py`: the lines of the closure, computed from
   the built library, against `THEOREM_MAP.lock`. A difference is one
   failure line in the state `no tracked line`, `changed`, `stale`,
-  `no statement` or `malformed`. `--init`, `--accept <id>[,<id>…]` and
+  `no statement` or `malformed`. A Mathlib tag of `lean/lakefile.lean` that
+  is not the `inputRev` of `lean/lake-manifest.json` is a failure. `--init`, `--accept <id>[,<id>…]` and
   `--refresh` write the file; `--show <id>[,<id>…]` prints a statement.
   Its hash functions are from CausalSmith, under Apache-2.0
   (`THIRD-PARTY.md`).
@@ -463,7 +464,7 @@ theorem.
 
 `tendrel-core`, `tendrel-rules` and the Lake project depend on
 [`sustia-llc/peluang`](https://github.com/sustia-llc/peluang) (MIT) at the
-tag `v0.5.14`. The Lake project files, the trait shape of `Semiring`, the
+tag `v0.5.16`. The Lake project files, the trait shape of `Semiring`, the
 signature of `div_checked` and the type `Executor` are adapted from it. The
 gate scripts, the lint, the test shell and the `lean` and `theorem-map`
 workflows come from the plugin `lean-bridge` (MIT). See `THIRD-PARTY.md`.

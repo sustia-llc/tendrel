@@ -373,6 +373,63 @@ class KindWords(unittest.TestCase):
                 line = src.count("\n", 0, src.index(kind)) + 1
                 self.assert_scan(src, [(line, kind)])
 
+    def test_implemented_by_in_guillemets_is_a_hit_in_each_position(self) -> None:
+        for src in (
+            "@[«implemented_by» f]\ndef s (n : Nat) : Nat := n\n",
+            "@[simp,«implemented_by» f] def s (n : Nat) : Nat := n\n",
+            "attribute [«implemented_by» f] s\n",
+            "attribute [local «implemented_by» f] s\n",
+            "def «implemented_by» : Nat := 3\n",
+            "def f («implemented_by» : Nat) : Nat := 0\n",
+        ):
+            with self.subTest(src=src):
+                self.assert_scan(src, [(1, "implemented_by")])
+        self.assert_scan("@[«implemented_by» f, extern \"c\", implemented_by f] def s := sorry\n", [
+            (1, "implemented_by"), (1, "extern"), (1, "implemented_by"), (1, "sorry"),
+        ])
+
+    def test_guillemet_form_with_a_character_directly_before_or_after_it_is_a_hit(self) -> None:
+        for src, kind in (
+            ("@[«implemented_by»f]\ndef s (n : Nat) : Nat := n\n", "implemented_by"),
+            ("attribute [«implemented_by»f] g\n", "implemented_by"),
+            ("attribute [local«implemented_by» f] g\n", "implemented_by"),
+            ("def f'«implemented_by»' := 1\n", "implemented_by"),
+            ("def y : False := by exact«sorryAx» _\n", "sorryAx"),
+            ("def y : False := by exact«sorryAx»x\n", "sorryAx"),
+            ("def y : False := f'«sorryAx»' _\n", "sorryAx"),
+            ("def y : False := f «sorryAx»«x»\n", "sorryAx"),
+            ("def y : False := f «sorryAx»» _\n", "sorryAx"),
+            ("def y : False := _root_.«sorryAx»x\n", "sorryAx"),
+        ):
+            with self.subTest(src=src):
+                self.assert_scan(src, [(1, kind)])
+
+    def test_guillemet_form_after_a_dot_a_backtick_or_a_guillemet_is_no_hit(self) -> None:
+        for word in ("sorryAx", "implemented_by"):
+            for before in ("Foo.", "`", "``", "«", "x_root_.", "Foo._root_."):
+                src = f"def a := {before}«{word}»x\n"
+                with self.subTest(src=src):
+                    self.assert_scan(src, [])
+
+    def test_bare_word_with_a_character_directly_before_or_after_it_is_no_hit(self) -> None:
+        for word in ("sorryAx", "implemented_by"):
+            for text in (f"x{word}", f"{word}x", f"'{word}", f"{word}'", f"{word}»"):
+                src = f"def a := {text}\n"
+                with self.subTest(src=src):
+                    self.assert_scan(src, [])
+
+    def test_other_name_with_implemented_by_in_guillemets_is_no_hit(self) -> None:
+        for src in (
+            "def a := Attr.«implemented_by»\n",
+            "def a := _root_.«implemented_by»\n",
+            "def n : Lean.Name := `«implemented_by»\n",
+            "def «implemented_by_x» := 1\n",
+            "def «not implemented_by» := 1\n",
+            "-- «implemented_by»\ndef a := 1\n",
+        ):
+            with self.subTest(src=src):
+                self.assert_scan(src, [])
+
     def test_longer_identifier_that_starts_or_ends_with_a_word_is_no_hit(self) -> None:
         for src in (
             "def f (n : Nat) : Nat := n\npartial_fixpoint\n",

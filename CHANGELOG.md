@@ -4,6 +4,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-22
+
+### Changed
+
+- The Lean and Mathlib pair moves to `v4.37.1`. The three pin files and
+  the header of `THEOREM_MAP.lock` name it, and no statement line of the
+  lock changed.
+- The pin of peluang moves to `v0.5.16`, for Lake and for Cargo.
+- The listed files are those of lean-bridge `0.10.0`.
+  `check_fingerprints.py` fails when the Mathlib tag of
+  `lean/lakefile.lean` is not the `inputRev` of `lean/lake-manifest.json`.
+  `check_lean_source.py` reports `«implemented_by»`.
+  `check_theorem_map.py` fails on a witness folder that is a symlink.
+
 ## [0.6.7] - 2026-12-16
 
 ### Changed

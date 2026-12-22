@@ -25,6 +25,7 @@ SCRIPT = "check_fingerprints.py"
 TABLE_HEAD = "| Lean id | Rust test | anchor |\n|---|---|---|\n"
 TABLE = TABLE_HEAD + "| Demo.t | x | y |\n| Demo.u | x | y |\n| mathlib:Nat.add_comm | — | — |\n"
 TOOLCHAIN = "leanprover/lean4:v4.36.0\n"
+REQUIRE = 'require "leanprover-community" / "mathlib" @ git "v4.36.0"\n'
 REV = "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"
 UPSTREAM_REV = "128f5276db44e5ca7faaa81fdea0a13c66752b02"
 HEADER = ["# lean-bridge fingerprints 1", "# lean leanprover/lean4:v4.36.0", f"# mathlib v4.36.0 {REV}"]
@@ -119,12 +120,14 @@ def build(
     manifest_text: str | None = None,
     toolchain: str | None = TOOLCHAIN,
     stack: tuple[str, ...] = (),
+    require: str = REQUIRE,
 ) -> None:
-    """The repo tree of one case: the lakefile of `Demo`, `lean/lean-toolchain` with `toolchain`,
-    `lean/lake-manifest.json` with `manifest_text`, `manifest()` by default, THEOREM_MAP.md with `table`,
+    """The repo tree of one case: the lakefile of `Demo` with the text `require` before it,
+    `lean/lean-toolchain` with `toolchain`, `lean/lake-manifest.json` with `manifest_text`, `manifest()` by default, THEOREM_MAP.md with `table`,
     lean-bridge.toml with `facts`, and for each name of `stack` the lakefile of that library in
     `lean/.lake/packages/<name>/lean`. `None` writes no such file."""
-    write_lakefile(root)
+    lakefile = write_lakefile(root)
+    lakefile.write_text(require + lakefile.read_text(encoding="utf-8"), encoding="utf-8")
     if toolchain is not None:
         (root / "lean" / "lean-toolchain").write_text(toolchain, encoding="utf-8")
     (root / "lean" / "lake-manifest.json").write_text(manifest() if manifest_text is None else manifest_text, encoding="utf-8")
@@ -947,6 +950,57 @@ class TreeFailures(unittest.TestCase):
                     expected = failed(f"lean/lake-manifest.json: {reason}", count=0)
                     self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
                 self.assertEqual(calls, [], f"expected no `lake` call, observed {calls}")
+
+    def test_lakefile_whose_one_mathlib_line_has_the_input_rev_of_the_manifest_passes(self) -> None:
+        for require in (
+            REQUIRE,
+            '  require  "leanprover-community"/"mathlib"  @  git  "v4.36.0" -- the pin\n',
+            "-- " + REQUIRE.replace("v4.36.0", "v4.35.0") + REQUIRE,
+            "/- " + REQUIRE + REQUIRE + "-/\n" + REQUIRE,
+            REQUIRE + 'require «Upstream» from git "https://example.org/mathlib" @ "v0.5.8" / "lean"\n',
+        ):
+            with self.subTest(require=require):
+                got = run_mode(GREEN, require=require)[0]
+                self.assertEqual(got, (0, OK, ""), f"expected {(0, OK, '')!r}, observed {got!r}")
+
+    def test_mathlib_tag_that_is_not_the_input_rev_of_the_manifest_is_one_failure(self) -> None:
+        entry = {"name": "mathlib", "subDir": None, "inputRev": "v4.35.0", "rev": REV}
+        for require, text, line, tag, rev in (
+            (REQUIRE.replace("v4.36.0", "v4.37.0"), None, 1, "v4.37.0", "v4.36.0"),
+            ("-- a\n\n" + REQUIRE, manifest(entry, mathlib=False), 3, "v4.36.0", "v4.35.0"),
+            (REQUIRE.replace("v4.36.0", ""), None, 1, "", "v4.36.0"),
+            (REQUIRE.replace("v4.36.0", "v4.36.0 "), None, 1, "v4.36.0 ", "v4.36.0"),
+            (REQUIRE.replace("v4.36.0", REV), None, 1, REV, "v4.36.0"),
+        ):
+            calls: list[list[str]] = []
+            with self.subTest(require=require, text=text):
+                failure = f"lean/lakefile.lean:{line}: the tag of `mathlib` is `{tag}`, and its `inputRev` in lean/lake-manifest.json is `{rev}`"
+                self.assert_tree([failure], lake(output(), calls=calls), calls, require=require, manifest_text=text)
+
+    def test_number_of_mathlib_lines_other_than_1_is_one_failure(self) -> None:
+        for require, count in (
+            ("", 0),
+            ("-- " + REQUIRE, 0),
+            ("/-\n" + REQUIRE + "-/\n", 0),
+            ('require mathlib from git "https://github.com/leanprover-community/mathlib4" @ "v4.36.0"\n', 0),
+            (REQUIRE.replace("git ", ""), 0),
+            (REQUIRE.replace('"mathlib"', '"batteries"'), 0),
+            (REQUIRE + REQUIRE, 2),
+            (REQUIRE + REQUIRE.replace("v4.36.0", "v4.35.0"), 2),
+        ):
+            calls: list[list[str]] = []
+            with self.subTest(require=require):
+                form = 'require "leanprover-community" / "mathlib" @ git "<tag>"'
+                failure = f"lean/lakefile.lean: {count} line(s) of the form `{form}`, expected exactly 1"
+                self.assert_tree([failure], lake(output(), calls=calls), calls, require=require)
+
+    def test_each_write_mode_and_show_write_nothing_on_a_mathlib_tag_that_is_not_the_input_rev(self) -> None:
+        failure = "lean/lakefile.lean:1: the tag of `mathlib` is `v4.37.0`, and its `inputRev` in lean/lake-manifest.json is `v4.36.0`"
+        for flags, text in (([cf.INIT], None), ([cf.ACCEPT, "Demo.e"], MIXED), ([cf.REFRESH], MIXED), ([cf.SHOW, "Demo.t"], MIXED)):
+            with self.subTest(flags=flags):
+                got, after, changed = run_mode(text, *flags, require=REQUIRE.replace("v4.36.0", "v4.37.0"))
+                expected = (failed(failure, count=0), None if text is None else text.encode("utf-8"), set())
+                self.assertEqual((got, after, changed), expected, f"expected {expected!r}, observed {(got, after, changed)!r}")
 
 
 class StackLibraries(unittest.TestCase):

@@ -80,6 +80,12 @@ be read, is not UTF-8 or is not one word; a lean/lake-manifest.json that
 cannot be read, is not UTF-8, is not valid JSON or holds no `packages` list;
 for `mathlib` and for each stack library, a number of packages of that name
 other than 1, and an `inputRev` or a `rev` that is not a string of one word;
+a number other than 1 of lines of lean/lakefile.lean that, with their comments
+replaced by spaces, have the form
+`require "leanprover-community" / "mathlib" @ git "<tag>"`
+(`<lakefile>: <n> line(s) of the form `<form>`, expected exactly 1`), and a
+`<tag>` of that line that is not the `inputRev` of `mathlib` (`<lakefile>:<line>:
+the tag of `mathlib` is `<tag>`, and its `inputRev` in <manifest> is `<inputRev>``);
 for a stack library, a name that is not one word, a `subDir` other than
 `lean`, and the failure line of `library_names` on its package folder. Then,
 when `lake build --no-build <L>` does not exit 0, the line
@@ -238,6 +244,8 @@ INIT, REFRESH, ACCEPT, SHOW = "--init", "--refresh", "--accept", "--show"
 FLAGS = {INIT: 0, REFRESH: 0, ACCEPT: 1, SHOW: 1}  # flag → the number of arguments that it takes
 OWN, MATHLIB = "own", "mathlib"
 MATHLIB_PACKAGE = "mathlib"
+REQUIRE_FORM = 'require "leanprover-community" / "mathlib" @ git "<tag>"'
+REQUIRE_RE = re.compile(r'\s*require\s+"leanprover-community"\s*/\s*"mathlib"\s*@\s*git\s+"(?P<tag>[^"]*)"\s*')
 PACKAGES = (".lake", "packages")
 STACK_SUBDIR = "lean"
 NO_LAKE = "could not run `lake` in {}: {}"
@@ -750,6 +758,23 @@ def pinned(path: Path, packages: list[dict[str, object]], name: str) -> tuple[di
     return found[0], None
 
 
+def mathlib_require(lakefile: Path) -> tuple[tuple[int, str] | None, str | None]:
+    """The line number, counted from 1, and the tag of the one `mathlib` line of the Lake configuration file
+    `lakefile`, and no failure; or `None` and one failure that starts with `lakefile`: the failure of
+    `lakefile_names.read`, or a number of such lines other than 1. A `mathlib` line is a line that, with its
+    comments replaced by spaces (`lakefile_names.strip_comments`), holds the text `REQUIRE_FORM` and no other
+    text, with one white space character or more after `require` and after `git`, and any number of them, none
+    included, between the other tokens and at the ends; its tag is the text between the last two `"`."""
+    text, unread = lakefile_names.read(str(lakefile))
+    if text is None:
+        return None, unread
+    lines = enumerate(lakefile_names.strip_comments(text).split("\n"), start=1)
+    found = [(number, m.group("tag")) for number, line in lines if (m := REQUIRE_RE.fullmatch(line))]
+    if len(found) != 1:
+        return None, f"{lakefile}: {len(found)} line(s) of the form `{REQUIRE_FORM}`, expected exactly 1"
+    return found[0], None
+
+
 def read_pins(root: Path, stack: Sequence[str]) -> tuple[list[str], list[str], list[str]]:
     """The header lines of the output for the repo at `root` with the stack libraries `stack`, the library
     names of the stack libraries, and the failures. The header lines are the format line, `# lean <t>` with
@@ -758,9 +783,12 @@ def read_pins(root: Path, stack: Sequence[str]) -> tuple[list[str], list[str], l
     two values of that package in `root/lean/lake-manifest.json`. The library name of a stack library is
     that of `lakefile_names.library_names` on `root/lean/.lake/packages/<name>`. The failures: a toolchain
     file that `read_source` does not read or whose stripped text is not one word (`WORD_RE`); the failure of
+    `mathlib_require` on `root/lean/lakefile.lean`; the failure of
     `manifest_packages`, and then no package is read; the failure of `pinned` for `mathlib` and for each
-    stack library; and for a stack library a name that is not one word, a `subDir` that is not `lean`, and
-    the failure line of `library_names`. A line or a library name with a failure is left out."""
+    stack library; a tag of `mathlib_require` that is not the `inputRev` of `mathlib`; and for a stack
+    library a name that is not one word, a `subDir` that is not `lean`, and
+    the failure line of `library_names`. A header line is left out with a failure of its file or of its
+    package and with a tag that is not the `inputRev`, and a library name with a failure of its package."""
     lean_dir = root / "lean"
     header = [FORMAT_HEAD + FORMAT]
     libs: list[str] = []
@@ -773,6 +801,9 @@ def read_pins(root: Path, stack: Sequence[str]) -> tuple[list[str], list[str], l
         failures.append(f"{toolchain}: is not one word")
     else:
         header.append(f"# lean {text.strip()}")
+    lakefile = lean_dir / "lakefile.lean"
+    require, require_failure = mathlib_require(lakefile)
+    failures.extend([require_failure] if require_failure else [])
     manifest = lean_dir / "lake-manifest.json"
     packages, unread = manifest_packages(manifest)
     if packages is None:
@@ -780,6 +811,11 @@ def read_pins(root: Path, stack: Sequence[str]) -> tuple[list[str], list[str], l
     package, failure = pinned(manifest, packages, MATHLIB_PACKAGE)
     if package is None:
         failures.append(failure)
+    elif require is not None and require[1] != package["inputRev"]:
+        failures.append(
+            f"{lakefile}:{require[0]}: the tag of `{MATHLIB_PACKAGE}` is `{require[1]}`, and its `inputRev` in "
+            f"{manifest} is `{package['inputRev']}`"
+        )
     else:
         header.append(f"# {MATHLIB_PACKAGE} {package['inputRev']} {package['rev']}")
     for name in sorted(set(stack)):
