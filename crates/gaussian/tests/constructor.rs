@@ -37,6 +37,11 @@ fn new_rejects_the_first_asymmetric_pair_in_row_major_order() {
         "two asymmetric pairs"
     );
     assert_eq!(
+        rejected(3, &ints(&[9, 0, 0, 0, 9, 1, 0, 2, 9])),
+        Some(GaussianError::NotSymmetric { row: 1, column: 2 }),
+        "an asymmetric pair below the row 0"
+    );
+    assert_eq!(
         rejected(2, &ints(&[-1, 1, 2, -1])),
         Some(GaussianError::NotSymmetric { row: 0, column: 1 }),
         "asymmetric and indefinite"
@@ -45,7 +50,13 @@ fn new_rejects_the_first_asymmetric_pair_in_row_major_order() {
 
 #[test]
 fn new_rejects_an_indefinite_covariance() {
-    let cases: [(usize, Vec<Exact>, usize); 7] = [
+    let cases: [(usize, Vec<Exact>, usize); 9] = [
+        (3, ints(&[0, 0, 1, 0, 1, 0, 1, 0, 1]), 0),
+        (
+            4,
+            ints(&[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1]),
+            3,
+        ),
         (1, ints(&[-1]), 0),
         (2, ints(&[0, 1, 1, 0]), 0),
         (2, ints(&[1, 2, 2, 1]), 1),

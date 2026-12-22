@@ -40,6 +40,15 @@ fn read_rejects_a_variance_of_zero_and_keeps_the_state() -> anyhow::Result<()> {
         );
         assert_eq!(gaussian, before, "the state after the value {value}");
     }
+
+    let mut gaussian = Gaussian::new(ints(&[5, 7]), ints(&[2, 0, 0, 0]))?;
+    let before = gaussian.clone();
+    assert_eq!(
+        gaussian.read(1, &q(9, 1)),
+        Err(GaussianError::ZeroVariance { index: 1 }),
+        "a reading of the coordinate 1, whose variance is 0"
+    );
+    assert_eq!(gaussian, before, "the state after the coordinate 1");
     Ok(())
 }
 

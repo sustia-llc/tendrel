@@ -77,7 +77,7 @@ Sixty-five theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and forty-seven are proof steps. Two are facts of `condMean`
 and `condCov` under a homomorphism of fields, and one is the measurability of
-`condMean`. `cargo nextest run` runs 342 tests.
+`condMean`. `cargo nextest run` runs 344 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 

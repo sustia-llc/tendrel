@@ -18,6 +18,12 @@ fn variance_after_is_the_variance_after_a_reading_of_any_value() -> anyhow::Resu
             "fixed model, coordinate {target} after a reading of 1"
         );
     }
+    let known = Gaussian::new(ints(&[1, 2, 3]), ints(&[0, 0, 0, 0, 2, 1, 0, 1, 2]))?;
+    assert_eq!(
+        known.variance_after(1, 2)?,
+        q(3, 2),
+        "a model whose coordinate 0 has variance 0, coordinate 2 after a reading of 1"
+    );
 
     let (mut checked, mut reduced) = (0, 0);
     for (k, model) in models(0).iter().enumerate() {

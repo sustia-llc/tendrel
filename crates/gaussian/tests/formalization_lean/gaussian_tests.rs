@@ -195,6 +195,20 @@ fn two_readings_give_the_block_conditional() -> anyhow::Result<()> {
         assert_eq!(gaussian.covariance(), covariance, "{what}, covariance");
     }
 
+    // The coordinate 2 is the sum of the other two, so the covariance is singular.
+    let singular = Model {
+        len: 3,
+        mean: ints(&[0, 0, 0]),
+        covariance: ints(&[1, 0, 1, 0, 1, 1, 1, 1, 2]),
+        values: ints(&[2, 3, 0]),
+    };
+    for (a, b) in [(0, 1), (1, 0)] {
+        let (gaussian, _) = read_two(&singular, a, b)?;
+        let what = format!("singular model, coordinates {a} and {b}");
+        assert_eq!(gaussian.mean(), ints(&[2, 3, 5]), "{what}, mean");
+        assert_eq!(gaussian.covariance(), ints(&[0; 9]), "{what}, covariance");
+    }
+
     let (mut checked, mut moved) = (0, 0);
     for (k, model) in models(1).iter().enumerate() {
         for (a, b) in pairs(model) {
