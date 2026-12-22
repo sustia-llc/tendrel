@@ -10,11 +10,14 @@ theorem with no row has the line `-- WITNESS: none (<reason>)` above it.
 Anchor of record: F. R. Kschischang, B. J. Frey and H.-A. Loeliger, *Factor
 graphs and the sum-product algorithm*, IEEE Trans. Inf. Theory 47(2), 2001,
 DOI 10.1109/18.910572. Citations use its equation, section, example and
-figure numbers.
+figure numbers. The anchor of the three Gaussian rows is T. Fritz, *A
+synthetic approach to Markov kernels, conditional independence and theorems
+on sufficient statistics*, Adv. Math. 370, 2020, arXiv 1908.07021v8, with its
+example and section numbers.
 
 ## Results
 
-Release `v0.6.8` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.9` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -48,6 +51,15 @@ The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
   gives the zero messages. `triangleK` is a triangle over `ℕ`. Its belief at
   the variable `0` is not the marginal, after each count of rounds from the
   unit messages (`belief_iterate_triangle_zero_ne`).
+- `condMean` and `condCov` are a mean and a covariance computed from a mean, a
+  covariance, a coordinate and a value of that coordinate. For a Gaussian
+  vector with a positive semidefinite covariance, they are the mean and the
+  covariance of its law given that coordinate
+  (`hasCondDistrib_multivariateGaussian`). The same holds for a vector whose
+  law given earlier readings is Gaussian, with a measurable mean and a constant
+  covariance (`hasCondDistrib_read`). A third theorem gives the density of one
+  coordinate whose variance is positive
+  (`map_eval_multivariateGaussian_eq_withDensity`).
 
 `THEOREM_MAP.md` has rows for the joint state of a factor graph over the
 nonnegative rationals, and for the normalised belief with evidence at one
@@ -58,12 +70,13 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.8`, the Lean library holds 83 theorems in seven modules, and
-`THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
-Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
+At `v0.6.9`, the Lean library holds 98 theorems in eight modules, and
+`THEOREM_MAP.md` has 33 rows. Each row pairs one theorem with a Rust test.
+Sixty-five theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
-a Lean fixture, and thirty-eight are proof steps. `cargo nextest run`
-runs 328 tests.
+a Lean fixture, and forty-seven are proof steps. Two are facts of `condMean`
+and `condCov` under a homomorphism of fields, and one is the measurability of
+`condMean`. `cargo nextest run` runs 341 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -186,6 +199,25 @@ belief entry is within `HMM_BOUND` of the posterior file and of the `f64`
 run. `to_f64` of `num_traits::ToPrimitive` gives the `f64` value of an
 `Exact` entry. `THEOREM_MAP.md` has no row for a test of `HmmModel`:
 `rg -i 'hmm' THEOREM_MAP.md` prints nothing.
+
+## A Gaussian on exact rationals
+
+`Gaussian` of `tendrel-gaussian` holds a mean and a covariance on `Exact`.
+`Gaussian::new` checks the length of the covariance, its symmetry and that it
+is positive semidefinite. `with_mean` gives a Gaussian with another mean and
+the same covariance.
+
+`read` conditions the vector on the value of one coordinate. It replaces the
+mean and the covariance by those of `condMean` and `condCov`, and returns a
+`Reading`: the residual and the variance of the coordinate before the reading.
+They are the two rational parts of the log-density of the value. The crate
+computes no logarithm. At a variance of 0, `read` returns `ZeroVariance` and
+leaves the state as it was.
+
+`variance_after` gives the variance of one coordinate after a reading of
+another one. That variance is the same for each value read. The three witness
+tests compare `read` with hand values and with the block formulas of two
+readings, on `Exact` with `==`. They compute no measure and no density.
 
 ## Scaling measurements
 
@@ -332,12 +364,18 @@ take the Cargo dependency.
   - `examples/host.rs`: a runtime of `<workers>` workers, a pool of
     `<pool>` threads, a filter stream of `<observations>` observations,
     the report of the shutdown, and `ctrl_c` with the argument `signal`.
-- `crates/rules/tests/formalization_lean/`: the witness tests, each with the
-  line `/// THEOREM_MAP: <id>`.
+- `crates/gaussian`: the package `tendrel-gaussian`.
+  - `Gaussian`: a mean and a covariance, with `new`, `with_mean`, `read` and
+    `variance_after`.
+  - `Reading`: the residual and the variance of one reading.
+  - The error type `GaussianError`.
+- `crates/rules/tests/formalization_lean/` and
+  `crates/gaussian/tests/formalization_lean/`: the witness tests, each with
+  the line `/// THEOREM_MAP: <id>`.
 - `lean/`: the Lake project, pinned by `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. `lean/Tendrel.lean` is
   the library root, and `lean/Tendrel/` holds the modules `Belief`,
-  `Conditional`, `Cycle`, `FactorGraph`, `Fixtures`, `Joint` and
+  `Conditional`, `Cycle`, `FactorGraph`, `Fixtures`, `Gaussian`, `Joint` and
   `SumProduct`.
   `lean/TendrelLint.lean` is a build-time linter for the test library
   `lean/TendrelTest/`.
@@ -390,7 +428,7 @@ take the Cargo dependency.
 ## WebAssembly
 
 CI checks the library of `tendrel-core` on `wasm32-unknown-unknown` and on
-`wasm32-wasip1`, with `cargo check --lib`. The other five crates have no
+`wasm32-wasip1`, with `cargo check --lib`. The other six crates have no
 wasm check.
 
 ## Requirements

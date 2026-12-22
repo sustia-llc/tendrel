@@ -4,6 +4,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-22
+
+### Added
+
+- The crate `tendrel-gaussian`. Its type `Gaussian` holds a mean and a
+  covariance on `Exact`. `Gaussian::new` checks the length, the symmetry and
+  the positive semidefiniteness of the covariance, and `GaussianError` names
+  each failure.
+- `Gaussian::read`: the mean and the covariance given the value of one
+  coordinate. It returns a `Reading` with the residual and the variance, and
+  `ZeroVariance` at a variance of 0.
+- `Gaussian::variance_after`: the variance of one coordinate after a reading
+  of another one. `Gaussian::with_mean`: another mean on the same covariance.
+- The Lean module `Tendrel.Gaussian`, with three theorems that have a row in
+  `THEOREM_MAP.md`: `hasCondDistrib_multivariateGaussian`,
+  `hasCondDistrib_read` and `map_eval_multivariateGaussian_eq_withDensity`.
+  The anchor is Fritz 2020, Example 11.8 and section 6.
+
+### Changed
+
+- The diagram of the Lean modules shows the module `Gaussian`.
+
 ## [0.6.8] - 2026-12-22
 
 ### Changed

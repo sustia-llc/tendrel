@@ -10,6 +10,7 @@ public import Tendrel.Conditional
 public import Tendrel.Cycle
 public import Tendrel.FactorGraph
 public import Tendrel.Fixtures
+public import Tendrel.Gaussian
 public import Tendrel.Joint
 public import Tendrel.SumProduct
 
