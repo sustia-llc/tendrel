@@ -32,3 +32,6 @@
 | Tendrel.FactorGraph.belief_iterate_clamp_div_eq_cond_mass | crates/rules/tests/formalization_lean/conditional_tests.rs::normalized_belief_is_the_conditional_column | Kschischang, Frey, Loeliger 2001, section III-B, Example 5 |
 | Tendrel.FactorGraph.belief_iterate_clamp_div_eq_cond_mass_of_isTree | crates/rules/tests/formalization_lean/conditional_tests.rs::normalized_belief_on_a_tree_is_the_conditional_column | Kschischang, Frey, Loeliger 2001, section III-B, Example 5 |
 | Tendrel.marginal_clamp_div_ne_cond_mass_pairHalf | crates/rules/tests/formalization_lean/conditional_tests.rs::evidence_of_zero_mass | no paper anchor |
+| Tendrel.hasCondDistrib_multivariateGaussian | crates/gaussian/tests/formalization_lean/gaussian_tests.rs::reading_gives_the_conditional_mean_and_covariance | Fritz 2020, Example 11.8 (p. 43) |
+| Tendrel.hasCondDistrib_read | crates/gaussian/tests/formalization_lean/gaussian_tests.rs::two_readings_give_the_block_conditional | Fritz 2020, Example 11.8 (p. 43) |
+| Tendrel.map_eval_multivariateGaussian_eq_withDensity | crates/gaussian/tests/formalization_lean/gaussian_tests.rs::residuals_and_variances_give_the_block_density | Fritz 2020, section 6 (p. 25) |

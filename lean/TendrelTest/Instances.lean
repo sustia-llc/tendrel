@@ -12,8 +12,9 @@ import TendrelLint
 
 One `example` for each instance of the `Tendrel` library: the `Fintype` and `DecidableEq`
 instances on the domains of `FactorGraph.eliminate`, of `FactorGraph.eliminateWith`, of
-`FactorGraph.erase`, of `FactorGraph.clamp`, of `pair`, of `chain`, of `apart` and of `triangle`.
-Each one is found by instance search. Two more examples are on `pairHalf.clamp false true`: one
+`FactorGraph.erase`, of `FactorGraph.clamp`, of `pair`, of `chain`, of `apart` and of `triangle`,
+and the `IsMarkovKernel` instances of `condKernel` and of `gaussianKernel`. Each one is found by
+instance search. Two more examples are on `pairHalf.clamp false true`: one
 where instance search fails, and one where it succeeds with
 `backward.isDefEq.respectTransparency.types` set to `false`.
 -/
@@ -102,4 +103,13 @@ example {R : Type w} {α β γ : Type x} (φ : α → β → R) (ψ : β → γ 
 example {R : Type w} {α β γ : Type x} (φ : α → β → R) (ψ : β → γ → R) (χ : γ → α → R)
     [DecidableEq α] [DecidableEq β] [DecidableEq γ] :
     ∀ i, DecidableEq ((triangle φ ψ χ).dom i) :=
+  inferInstance
+
+example {ι : Type u} [Fintype ι] [DecidableEq ι] (μ : ι → ℝ) (S : Matrix ι ι ℝ) (s : ι) :
+    ProbabilityTheory.IsMarkovKernel (condKernel μ S s) :=
+  inferInstance
+
+example {ι : Type u} {𝓧 : Type v} [Fintype ι] [DecidableEq ι] [MeasurableSpace 𝓧]
+    (m : 𝓧 → ι → ℝ) (hm : Measurable m) (C : Matrix ι ι ℝ) :
+    ProbabilityTheory.IsMarkovKernel (gaussianKernel m hm C) :=
   inferInstance
