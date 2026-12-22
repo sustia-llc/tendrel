@@ -3,8 +3,8 @@
 A message-passing inference engine in Rust, beside a Lean 4 library over
 Mathlib under `lean/`. The engine computes the beliefs of a factor graph with
 the sum-product rules, over a carrier of the trait `Semiring`. The Lean
-library states and proves what those rules give. `THEOREM_MAP.md` is the
-bridge: it pairs a Lean theorem of the library with a Rust witness test. A
+library states and proves what those rules give, and the conditional law of a
+Gaussian vector given one coordinate. `THEOREM_MAP.md` is the bridge: it pairs a Lean theorem of the library with a Rust witness test. A
 theorem with no row has the line `-- WITNESS: none (<reason>)` above it.
 
 Anchor of record: F. R. Kschischang, B. J. Frey and H.-A. Loeliger, *Factor
@@ -76,7 +76,7 @@ Sixty-five theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and forty-seven are proof steps. Two are facts of `condMean`
 and `condCov` under a homomorphism of fields, and one is the measurability of
-`condMean`. `cargo nextest run` runs 341 tests.
+`condMean`. `cargo nextest run` runs 342 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -494,9 +494,10 @@ cargo run --locked -p tendrel-engine --example factor_tree
 
 ## Documentation
 
-`cargo doc --no-deps --open`. The statements of the Lean library are the
-specification of the two rules. `THEOREM_MAP.md` says which test pins which
-theorem.
+`cargo doc --no-deps --open`. The statements of the Lean modules
+other than `Gaussian` are the specification of the two rules, and those of
+`Gaussian` are the specification of `Gaussian::read`. `THEOREM_MAP.md` says
+which test pins which theorem.
 
 ## Acknowledgments
 

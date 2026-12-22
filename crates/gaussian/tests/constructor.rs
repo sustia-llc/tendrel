@@ -1,4 +1,4 @@
-//! `Gaussian::new` and `Gaussian::with_mean`: the inputs that each one accepts, and the error of each input that it rejects.
+//! `Gaussian::new` and `Gaussian::with_mean`: inputs that each one accepts, and the errors `Length`, `NotSymmetric` and `NotPositiveSemidefinite`.
 
 mod common;
 

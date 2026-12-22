@@ -33,7 +33,7 @@ pub struct Model {
     pub values: Vec<Exact>,
 }
 
-/// `MODELS` models with the covariance `B Bᵀ + diagonal * 1`, where `B` has one column fewer than rows and its first column is positive. Each variance is positive. With `diagonal` 0 the covariance is singular, and with a positive `diagonal` it is positive definite.
+/// `MODELS` models with the covariance `B Bᵀ + diagonal * 1`, where `B` has one column fewer than rows and its first column is positive. For a `diagonal` that is not negative, each variance is positive. With `diagonal` 0 the covariance is singular, and with a positive `diagonal` it is positive definite.
 pub fn models(diagonal: i64) -> Vec<Model> {
     let mut stream = Stream(0x9E37_79B9_7F4A_7C15);
     (0..MODELS)
