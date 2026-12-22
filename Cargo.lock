@@ -243,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-bench"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "anyhow",
  "num-traits",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-core"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "num-bigint",
  "num-rational",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-engine"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "anyhow",
  "num-traits",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-graph"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "anyhow",
  "thiserror",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-host"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "anyhow",
  "num-traits",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "tendrel-rules"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "anyhow",
  "peluang",
