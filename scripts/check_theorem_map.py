@@ -87,7 +87,14 @@ starts with `.`, a second copy of the repo in a folder of another name
 included, and it does not read `.gitignore`. That search and the read of a
 witness folder each fail on a folder that they cannot list and on a symlink
 to a folder below their start folder (the repo root, the witness folder),
-which they do not follow. A `.rs`
+which they do not follow. A witness folder that is itself a symlink is one
+failure: with the text of such a symlink when its target is a folder, and with
+a text of its own when its target is a file and when its target does not exist
+or cannot be examined (`symlink_reason`). Neither the read of
+that witness folder nor the module tree of a test target of its member reads a
+file behind it, and it holds no tag, so a row that names a file behind it is a
+failure: with the number 0 of tags when the file exists, and as a file that
+does not exist or cannot be read otherwise. A `.rs`
 file of that search, of a witness folder or of the module tree of a test
 target that cannot be read or is not
 UTF-8 is a failure, printed once. And when, for each member, its Cargo.toml exists,
@@ -136,6 +143,7 @@ import bisect
 import itertools
 import os
 import re
+import stat
 import sys
 import tomllib
 from collections.abc import Callable, Sequence
@@ -192,6 +200,9 @@ ROOT_TEST_REF_RE = re.compile(r"^tests/formalization_lean/(?P<file>[\w/]+\.rs)::
 MEMBER_RE = re.compile(r"^crates/(?P<dir>[\w-]+|\*)$")
 DIR_RE = re.compile(r"[\w-]+")
 WITNESS_DIR = ("tests", "formalization_lean")
+SYMLINKED = "is a symlink to a folder, which the tag search does not follow"
+LINK_TO_FILE = "is a symlink to a file, and a witness folder is a folder"
+LINK_UNREAD = "is a symlink whose target cannot be read ({})"
 TAG_RE = re.compile(r"^\s*///\s*THEOREM_MAP:\s*(\S+)\s*$")
 TEST_FN_RE = re.compile(
     r"^\s*(?:pub(?:\s*\([^)]*\)\s*|\s+))?(?:const\s+)?(?:async\s+)?(?:extern(?:\s+\"[^\"]*\")?\s+)?"
@@ -487,9 +498,9 @@ def read_rust(path: Path, reported: set[Path] | None = None) -> tuple[str | None
     except OSError as error:
         failure = f"{path}: cannot be read ({type(error).__name__})"
     if reported is not None:
-        if path.resolve() in reported:
+        if resolved(path) in reported:
             return None, None
-        reported.add(path.resolve())
+        reported.add(resolved(path))
     return None, failure
 
 
@@ -566,12 +577,43 @@ def rust_files(top: Path, skipped: Callable[[Path], bool]) -> tuple[list[Path], 
             if skipped(here / d):
                 continue
             if (here / d).is_symlink():
-                failures.append(f"{here / d}: is a symlink to a folder, which the tag search does not follow")
+                failures.append(f"{here / d}: {SYMLINKED}")
             else:
                 entered.append(d)
         dirs[:] = entered
         found.extend(here / name for name in sorted(files) if name.endswith(".rs"))
     return found, failures
+
+
+def symlink_reason(path: Path) -> str | None:
+    """The failure text of the witness folder path `path` when it is a symlink, else `None`: `SYMLINKED` for a
+    symlink to a folder; `LINK_UNREAD` with the class of the `OSError` for a symlink whose target cannot be
+    examined, a target that does not exist included; `LINK_TO_FILE` for a symlink to anything else."""
+    if not path.is_symlink():
+        return None
+    try:
+        mode = path.stat().st_mode
+    except OSError as error:
+        return LINK_UNREAD.format(type(error).__name__)
+    return SYMLINKED if stat.S_ISDIR(mode) else LINK_TO_FILE
+
+
+def resolved(path: Path) -> Path:
+    """The absolute path of `path` with its symbolic links resolved, as far as they can be examined. It raises
+    no error for a link that is dangling, that is part of a loop or whose target cannot be examined."""
+    return Path(os.path.realpath(path))
+
+
+def examine(path: Path) -> tuple[bool, str | None]:
+    """Whether `path`, its symbolic links followed, is a file, and the class of the `OSError` when it cannot be
+    examined, else `None`. A path that does not exist or that goes through a file as through a folder is no
+    file and has no class."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode), None
+    except (FileNotFoundError, NotADirectoryError):
+        return False, None
+    except OSError as error:
+        return False, type(error).__name__
 
 
 def tagged_tests(
@@ -587,10 +629,16 @@ def tagged_tests(
     inside a block comment or a string literal (`inert_lines`); the lines of a placement do not start inside
     one either. A tag whose test carries `#[ignore…]` or `#[should_panic…]` is a failure: among the attributes
     (`line_attributes`) that hold a character of a line between `#[test]` and the `fn`, or of a line in the run
-    directly above the tag of lines that hold only whitespace, comments and attributes, up to the nearest tag."""
+    directly above the tag of lines that hold only whitespace, comments and attributes, up to the nearest tag.
+    A `tests_root` that is itself a symlink gives no tag, no file and the one failure
+    `<tests_root>: <reason>` with the reason of `symlink_reason`, and no file is read. A `tests_root` that is
+    neither a symlink nor a folder gives nothing."""
     tags: dict[str, list[tuple[Path, str, int]]] = {}
     tagged: set[Path] = set()
     failures: list[str] = []
+    linked = symlink_reason(tests_root)
+    if linked is not None:
+        return tags, tagged, [f"{tests_root}: {linked}"]
     if not tests_root.is_dir():
         return tags, tagged, failures
     found, walk_failures = rust_files(tests_root, lambda _: False)
@@ -762,15 +810,15 @@ def stray_tag_failures(
 
 def target_root(root: Path, table: dict[str, object]) -> Path | None:
     """The root file of a `[[test]]` table of the package folder `root`: `path`, else `tests/<name>.rs` when it
-    exists, else `tests/<name>/main.rs`."""
+    is a file or cannot be examined (`examine`), else `tests/<name>/main.rs`."""
     path = table.get("path")
     if isinstance(path, str):
-        return (root / path).resolve()
+        return resolved(root / path)
     name = table.get("name")
     if not isinstance(name, str):
         return None
     flat = root / "tests" / f"{name}.rs"
-    return (flat if flat.is_file() else root / "tests" / name / "main.rs").resolve()
+    return resolved(flat if any(examine(flat)) else root / "tests" / name / "main.rs")
 
 
 @dataclass(frozen=True)
@@ -802,8 +850,8 @@ def test_targets(root: Path, manifest: dict[str, object]) -> tuple[list[Target],
         roots = {t.root for t in targets}
         for path in sorted(tests_dir.glob("*.rs")) + sorted(tests_dir.glob("*/main.rs")):
             name = path.stem if path.parent == tests_dir else path.parent.name
-            if name not in names and path.resolve() not in roots:
-                targets.append(Target(name, path.resolve(), None))
+            if name not in names and resolved(path) not in roots:
+                targets.append(Target(name, resolved(path), None))
     return targets, autotests
 
 
@@ -951,19 +999,20 @@ def mod_decls(text: str) -> list[ModDecl]:
 
 def mod_children(path: Path, base: Path, text: str) -> list[tuple[Path, Path]]:
     """The (file, base) pairs of the `mod x;` declarations (`mod_decls`) of the file `path` with the source
-    `text`, whose `mod x;` children resolve under `base`. Under the inline `mod` blocks `a`, …, `b`, a declaration resolves to `x.rs`,
-    else `x/mod.rs`, under `base/a/…/b`; with `#[path = "p"]` it resolves to `p` under the directory of `path`
+    `text`, whose `mod x;` children resolve under `base`. Under the inline `mod` blocks `a`, …, `b`, a
+    declaration resolves to `x.rs` when that path is a file or cannot be examined (`examine`),
+    else to `x/mod.rs`, under `base/a/…/b`; with `#[path = "p"]` it resolves to `p` under the directory of `path`
     outside any inline block and under `base/a/…/b` inside one. The base of a resolved `mod.rs` or `#[path]` file
     is its directory and that of any other file `foo.rs` is `foo/`."""
     children: list[tuple[Path, Path]] = []
     for d in mod_decls(text):
         scope = base.joinpath(*d.scopes)
         if d.path is not None:
-            child = ((scope if d.scopes else path.parent) / d.path).resolve()
+            child = resolved((scope if d.scopes else path.parent) / d.path)
             children.append((child, child.parent))
         else:
             flat = scope / f"{d.name}.rs"
-            child = (flat if flat.is_file() else scope / d.name / "mod.rs").resolve()
+            child = resolved(flat if any(examine(flat)) else scope / d.name / "mod.rs")
             children.append((child, child.parent if child.name == "mod.rs" else child.with_suffix("")))
     return children
 
@@ -973,18 +1022,30 @@ def module_tree(
     cache: dict[tuple[Path, Path], list[tuple[Path, Path]]] | None = None,
     unread: list[str] | None = None,
     reported: set[Path] | None = None,
+    skipped: Path | None = None,
 ) -> set[Path]:
     """The resolved files of the module tree rooted at the crate root `target`, whose `mod x;` children resolve
     under the directory of `target` and each file's under the base `mod_children` gives it. `cache` maps each
     (file, base) pair already parsed to its `mod_children`, shared across calls that pass the same dict. A file
     of the tree that `read_rust` with `reported` does not read has no children, and its failure, when it has
-    one, is added to `unread`."""
+    one, is added to `unread`. The resolved path `skipped` and each path under it are not in the tree, and they
+    are neither examined nor read. Another path that is no file is not in the tree. A path that cannot be
+    examined (`examine`) is not in the tree either, and it is one failure `<path>: cannot be read (<class>)`,
+    which is added to `unread` when `reported` does not hold the path, and the path is added to `reported`."""
     cache = {} if cache is None else cache
+    reported = set() if reported is None else reported
     reached: set[Path] = set()
     stack: list[tuple[Path, Path]] = [(target, target.parent)]
     while stack:
         path, base = stack.pop()
-        if path in reached or not path.is_file():
+        if path in reached or path == skipped or skipped in path.parents:
+            continue
+        is_file, error = examine(path)
+        if error is not None and path not in reported:
+            reported.add(path)
+            if unread is not None:
+                unread.append(f"{path}: cannot be read ({error})")
+        if not is_file:
             continue
         reached.add(path)
         if (path, base) not in cache:
@@ -1002,7 +1063,11 @@ def witness_target_failures(root: Path, tagged: set[Path], reported: set[Path] |
     Cargo.toml; a target whose module tree holds a tagged file and that has a non-empty `required-features`,
     `test = false` or `harness = false`; `autotests = false` with no `[[test]]` table whose tree holds a tagged
     file; each tagged file that no target's module tree holds; each file of a target's module tree that
-    `read_rust` with `reported` does not read."""
+    `read_rust` with `reported` does not read. When the `tests/formalization_lean/` folder of `root` is itself
+    a symlink, the module trees hold no file under the path that it resolves to (`resolved`), and no such file
+    is read."""
+    witness = root.joinpath(*WITNESS_DIR)
+    skipped = resolved(witness) if witness.is_symlink() else None
     cargo = root / "Cargo.toml"
     manifest, unread_manifest = read_manifest(cargo)
     if manifest is None:
@@ -1013,7 +1078,7 @@ def witness_target_failures(root: Path, tagged: set[Path], reported: set[Path] |
     table_holds = False
     cache: dict[tuple[Path, Path], list[tuple[Path, Path]]] = {}
     for t in targets:
-        held = module_tree(t.root, cache, failures, reported) & tagged
+        held = module_tree(t.root, cache, failures, reported, skipped) & tagged
         if not held:
             continue
         reached |= held
@@ -1118,7 +1183,12 @@ def report(root: Path) -> tuple[list[str], int, int, int]:
         if member not in members:
             failures.append(f"THEOREM_MAP.md:{row_line}: `crates/{m.group('dir')}` is not a workspace member")
             continue
-        if not test_path.is_file():
+        try:
+            exists = test_path.is_file()
+        except OSError as error:
+            failures.append(f"THEOREM_MAP.md:{row_line}: `{test_path}` cannot be read ({type(error).__name__})")
+            continue
+        if not exists:
             failures.append(f"THEOREM_MAP.md:{row_line}: `{test_path}` does not exist")
             continue
         found = [fn for (p, fn, _) in tags.get(lean_id, []) if p == test_path]

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -40,6 +41,13 @@ ROOT_CARGO = '[package]\nname = "r"\n'
 ROOT_ROW = "| Sample.Scope.unique_as | tests/formalization_lean/sample_tests.rs::unique_as | — |\n"
 NO_ROW = "`/// THEOREM_MAP: Sample.Scope.unique_as` has no row in THEOREM_MAP.md"
 OTHER_FILE = "`/// THEOREM_MAP: Sample.Scope.unique_as` is in a file that its row, THEOREM_MAP.md:5, does not name"
+LINKED = "crates/x/tests/formalization_lean"
+LINK_REASONS = (
+    ("dangling", "is a symlink whose target cannot be read (FileNotFoundError)"),
+    ("loop", "is a symlink whose target cannot be read (OSError)"),
+    ("file", "is a symlink to a file, and a witness folder is a folder"),
+    ("denied", "is a symlink whose target cannot be read (PermissionError)"),
+)
 FACTS = "lean-bridge.toml"
 FACTS_ONE = 'witness_forbidden_text = ["lane-y"]\n'
 KEYS = "the keys are `witness_forbidden_text` and `stack_libraries`"
@@ -93,6 +101,32 @@ def write_tree(root: Path, files: dict[str, str]) -> None:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+
+
+def linked_witness_failures(root: Path, witness: str, other: Path) -> tuple[list[str], list[str]]:
+    """Moves the folder `witness` of the repo tree `root` into the folder `other`, puts a symlink to it at its
+    old path, and returns the failures of `ctm.check(root)`, with the path of the root and a `/` cut from
+    each, and the names of the files under `other` that `Path.read_text` or `Path.read_bytes` reads in that
+    run."""
+    target = other.resolve() / "target"
+    shutil.move(root / witness, target)
+    os.symlink(target, root / witness, target_is_directory=True)
+    reads: list[str] = []
+
+    def recorded(real: Callable[..., object]) -> Callable[..., object]:
+        def read(self: Path, *args: object, **kw: object) -> object:
+            if target in self.resolve().parents:
+                reads.append(self.name)
+            return real(self, *args, **kw)
+
+        return read
+
+    with (
+        mock.patch.object(Path, "read_text", recorded(Path.read_text)),
+        mock.patch.object(Path, "read_bytes", recorded(Path.read_bytes)),
+    ):
+        failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+    return failures, reads
 
 
 class CheckTheoremMap(unittest.TestCase):
@@ -1509,6 +1543,163 @@ class CheckTheoremMap(unittest.TestCase):
         expected = ["docs: cannot be read (PermissionError)"]
         self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
 
+    def test_folder_inside_a_witness_folder_that_cannot_be_listed_fails_once(self) -> None:
+        """`os.scandir` is patched to raise `PermissionError` on the one folder `closed` of the witness
+        folder."""
+        real = os.scandir
+        closed = "crates/x/tests/formalization_lean/closed"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root, lean=LEAN_FILE, row=ROW, test=TEST_FILE, others={"closed/w.rs": WITNESS})
+            denied = str(root / closed)
+
+            def scandir(path: object = ".") -> object:
+                if str(path) == denied:
+                    raise PermissionError(13, "Permission denied", denied)
+                return real(path)
+
+            with mock.patch.object(ctm.os, "scandir", scandir):
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = [f"{closed}: cannot be read (PermissionError)"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_witness_folder_of_a_member_that_is_a_symlink_fails_once_and_no_file_behind_it_is_read(self) -> None:
+        witness = "crates/x/tests/formalization_lean"
+        gone = f"| Sample.Scope.gone | {witness}/gone.rs::gone | — |\n"
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = Path(tmp)
+            build(root, lean=LEAN_FILE, row=ROW + gone, test=TEST_FILE, others={"stray.rs": "// cfg\n" + WITNESS})
+            write_tree(root, {"crates/x/tests/other.rs": '#[path = "formalization_lean/sample_tests.rs"]\nmod t;\n'})
+            failures, reads = linked_witness_failures(root, witness, Path(other))
+        expected = [
+            f"{witness}: is a symlink to a folder, which the tag search does not follow",
+            f"THEOREM_MAP.md:5: `{witness}/sample_tests.rs` carries 0 `/// THEOREM_MAP: Sample.Scope.unique_as` tags; expected exactly 1",
+            f"THEOREM_MAP.md:6: `{witness}/gone.rs` does not exist",
+        ]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+        self.assertEqual(reads, [], f"expected no read of a file behind the symlink, observed {reads}")
+
+    def broken_witness_failures(
+        self, kind: str, row: str | None = None, cargo: str = CARGO, files: dict[str, str] | None = None
+    ) -> list[str]:
+        """The failures of the tree of `build` with the row `row`, or no row, the member Cargo.toml `cargo`
+        and each text of `files`, with no theorem, whose witness folder is a symlink of the kind `kind`:
+        `dangling`, `loop` (to itself), `file` (to a file that holds a tag) or `denied`. For `denied`,
+        `os.stat` is patched to raise `PermissionError` on each path below the folder that holds the target.
+        A `src/lib.rs` of the member holds a tag, so each run has one failure of another rule."""
+        real = os.stat
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = Path(tmp).resolve()
+            closed = Path(other).resolve() / "closed"
+            build(root, lean=None, row=row, test=None, cargo=cargo)
+            write_tree(root, {"crates/x/src/lib.rs": WITNESS} | (files or {}))
+            write_tree(closed, {"w/main.rs": WITNESS, "file": WITNESS})
+            witness = root / LINKED
+            witness.parent.mkdir(exist_ok=True)
+            targets = {"dangling": "missing", "loop": "formalization_lean", "file": closed / "file", "denied": closed / "w"}
+            os.symlink(targets[kind], witness)
+
+            def denied(path: object, *args: object, **kw: object) -> os.stat_result:
+                if isinstance(path, (str, Path)) and kw.get("follow_symlinks", True):
+                    if closed in Path(os.path.realpath(path)).parents:
+                        raise PermissionError(13, "Permission denied", str(path))
+                return real(path, *args, **kw)
+
+            with mock.patch.object(os, "stat", denied if kind == "denied" else real):
+                return [f.replace(f"{root}/", "") for f in ctm.check(root)]
+
+    def test_witness_folder_that_is_a_symlink_to_no_folder_fails_once_and_the_other_failures_are_printed(self) -> None:
+        table = CARGO + '\n[[test]]\nname = "formalization_lean"\n'
+        for kind, reason in LINK_REASONS:
+            for cargo in (CARGO, table):
+                with self.subTest(kind=kind, cargo=cargo):
+                    failures = self.broken_witness_failures(kind, cargo=cargo)
+                    expected = [f"{LINKED}: {reason}", f"crates/x/src/lib.rs: {STRAY}"]
+                    self.assertEqual(failures, expected, f"{kind}: expected {expected}, observed {failures}")
+
+    def test_row_that_names_a_file_behind_a_symlink_to_no_folder_adds_one_line_to_the_line_of_the_symlink(self) -> None:
+        for kind, reason in LINK_REASONS:
+            with self.subTest(kind=kind):
+                failures = self.broken_witness_failures(kind, row=f"| Sample.w | {LINKED}/main.rs::w | — |\n")
+                what = "cannot be read (PermissionError)" if kind == "denied" else "does not exist"
+                expected = [
+                    f"{LINKED}: {reason}",
+                    f"crates/x/src/lib.rs: {STRAY}",
+                    f"THEOREM_MAP.md:5: `{LINKED}/main.rs` {what}",
+                ]
+                self.assertEqual(failures, expected, f"{kind}: expected {expected}, observed {failures}")
+
+    def test_module_of_another_test_target_behind_a_symlink_that_cannot_be_examined_is_not_read(self) -> None:
+        for source in ("mod formalization_lean { mod main; }\n", '#[path = "formalization_lean/main.rs"]\nmod b;\n'):
+            with self.subTest(source=source):
+                failures = self.broken_witness_failures("denied", files={"crates/x/tests/other.rs": source})
+                reason = "is a symlink whose target cannot be read (PermissionError)"
+                expected = [f"{LINKED}: {reason}", f"crates/x/src/lib.rs: {STRAY}"]
+                self.assertEqual(failures, expected, f"{source!r}: expected {expected}, observed {failures}")
+
+    def test_module_path_that_names_a_witness_folder_that_is_a_symlink_to_a_file_is_not_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = Path(tmp).resolve()
+            build(root, lean=None, row=None, test=None)
+            write_tree(root, {"crates/x/tests/other.rs": '#[path = "formalization_lean"]\nmod b;\n'})
+            target = Path(other).resolve() / "file"
+            target.write_bytes(b"\xff")
+            os.symlink(target, root / LINKED)
+            failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = [f"{LINKED}: is a symlink to a file, and a witness folder is a folder"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_module_or_target_path_that_cannot_be_examined_fails_once(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on each path under the folder `closed`, which is
+        outside the root. `OUT` stands for its path in the sources and in the expected lines."""
+        real = os.stat
+        denied_line, loop_line = "OUT/m.rs: cannot be read (PermissionError)", "{}: cannot be read (OSError)"
+        table = '\n[[test]]\nname = "{}"\npath = "OUT/m.rs"\n'
+        module = '#[path = "OUT/m.rs"]\nmod b;\n'
+        tests = "crates/x/tests"
+        for what, files, cargo, link, expected in (
+            ("module path", {f"{tests}/other.rs": module}, CARGO, None, [denied_line]),
+            ("target path", {}, CARGO + table.format("z"), None, [denied_line]),
+            ("two targets and a module", {f"{tests}/other.rs": module}, CARGO + table.format("z") + table.format("y"), None, [denied_line]),
+            ("module in a linked folder", {f"{tests}/other.rs": "mod a { mod m; }\n"}, CARGO, "a", [f"{tests}/a: {ctm.SYMLINKED}", denied_line]),
+            ("loop as a module path", {f"{tests}/other.rs": '#[path = "l"]\nmod b;\n'}, CARGO, "l", [loop_line.format(f"{tests}/l")]),
+            ("loop as a module", {f"{tests}/deep/main.rs": "mod l;\n"}, CARGO, "deep/l.rs", [loop_line.format(f"{tests}/deep/l.rs")]),
+            ("loop as a target", {}, CARGO, "l.rs", [loop_line.format(f"{tests}/l.rs")]),
+            ("loop as a named target", {}, CARGO + '\n[[test]]\nname = "l"\n', "l.rs", [loop_line.format(f"{tests}/l.rs")]),
+            ("path that does not exist", {f"{tests}/other.rs": '#[path = "gone.rs"]\nmod b;\n#[path = "other.rs/c.rs"]\nmod c;\n'}, CARGO, None, []),
+        ):
+            with self.subTest(what=what), tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+                root = Path(tmp).resolve()
+                closed = Path(other).resolve() / "closed"
+                write_tree(closed, {"m.rs": ""})
+                build(root, lean=None, row=None, test=None, cargo=cargo.replace("OUT", str(closed)))
+                write_tree(root, {name: text.replace("OUT", str(closed)) for name, text in files.items()})
+                if link is not None:
+                    (root / tests / link).parent.mkdir(parents=True, exist_ok=True)
+                    os.symlink(closed if link == "a" else Path(link).name, root / tests / link)
+
+                def denied(path: object, *args: object, **kw: object) -> os.stat_result:
+                    if isinstance(path, (str, Path)) and kw.get("follow_symlinks", True):
+                        if closed in Path(os.path.realpath(path)).parents:
+                            raise PermissionError(13, "Permission denied", str(path))
+                    return real(path, *args, **kw)
+
+                with mock.patch.object(os, "stat", denied):
+                    failures = [f.replace(f"{root}/", "").replace(str(closed), "OUT") for f in ctm.check(root)]
+                self.assertEqual(sorted(failures), sorted(expected), f"{what}: expected {expected}, observed {failures}")
+
+    def test_member_whose_witness_folder_links_to_that_of_another_member_does_not_change_the_other_member(self) -> None:
+        witness = "crates/y/tests/formalization_lean"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            workspace = '[workspace]\nmembers = ["crates/x", "crates/y"]\n'
+            build(root, lean=LEAN_FILE, row=ROW, test=TEST_FILE, workspace=workspace)
+            write_tree(root, {"crates/y/Cargo.toml": CARGO, "crates/y/tests/other.rs": ""})
+            os.symlink(root / "crates/x/tests/formalization_lean", root / witness, target_is_directory=True)
+            failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = [f"{witness}: is a symlink to a folder, which the tag search does not follow"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
     def gated_failures(self, cargo: str) -> list[str]:
         main = {"main.rs": "mod sample_tests;\n"}
         failures = self.run_case(lean=LEAN_FILE, row=ROW, test=TEST_FILE, others=main, cargo=cargo)
@@ -1903,6 +2094,19 @@ class RootMode(unittest.TestCase):
         failures = self.failures(cargo=gated)
         expected = ["Cargo.toml: [[test]] `formalization_lean` holds THEOREM_MAP witnesses and has required-features ['f']"]
         self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_witness_folder_of_the_root_that_is_a_symlink_fails_once_and_no_file_behind_it_is_read(self) -> None:
+        witness = "tests/formalization_lean"
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = Path(tmp)
+            root_tree(root, {f"{witness}/stray.rs": "// cfg\n" + WITNESS})
+            failures, reads = linked_witness_failures(root, witness, Path(other))
+        expected = [
+            f"{witness}: is a symlink to a folder, which the tag search does not follow",
+            f"THEOREM_MAP.md:5: `{witness}/sample_tests.rs` carries 0 `/// THEOREM_MAP: Sample.Scope.unique_as` tags; expected exactly 1",
+        ]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+        self.assertEqual(reads, [], f"expected no read of a file behind the symlink, observed {reads}")
 
     def test_forbidden_text_rule_runs_in_the_witness_folder_of_the_root(self) -> None:
         failures = self.failures({"tests/formalization_lean/sample_tests.rs": "// cfg lane-y\n" + TEST_FILE, FACTS: FACTS_ONE})

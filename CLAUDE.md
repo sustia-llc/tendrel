@@ -88,7 +88,9 @@ Run each command in its own shell call, with its output in a log file.
      and its print), with the constants of `Tendrel` and of the package
      `Peluang` (`stack_libraries` of `lean-bridge.toml`) in scope, and
      compares the lines with the tracked file `THEOREM_MAP.lock`. Its ok
-     line is `check_fingerprints: ok (<n> line(s))`. The second plants a
+     line is `check_fingerprints: ok (<n> line(s))`. It fails when the
+     Mathlib tag of `lean/lakefile.lean` is not the `inputRev` of `mathlib`
+     in `lean/lake-manifest.json`. The second plants a
      module with a changed hypothesis, binder kind and definition value,
      which give three `changed` lines, and a changed binder name, which
      gives none. It restores the tree afterwards. `THEOREM_MAP.lock` is not
@@ -96,15 +98,15 @@ Run each command in its own shell call, with its output in a log file.
      `python3 -I scripts/check_fingerprints.py --accept <id>[,<id>…]` after
      its row is read against its anchor and its witness is falsified.
      `--refresh` rewrites the stale lines and the header.
-- Pin: `lean/lean-toolchain` is `leanprover/lean4:v4.37.0`.
-  `lean/lakefile.lean` requires Mathlib at `v4.37.0`.
+- Pin: `lean/lean-toolchain` is `leanprover/lean4:v4.37.1`.
+  `lean/lakefile.lean` requires Mathlib at `v4.37.1`.
   `lean/lake-manifest.json` holds the Mathlib rev
-  `b19a33db3379b26e9dd8e640ee93c4f0548fca0a`. The header of
+  `58f6e1abecd1dd1ec62c854c5c1d0aa266502bcf`. The header of
   `THEOREM_MAP.lock` holds the same pins (gate 6).
 - Pin of peluang: `lean/lakefile.lean` requires `Peluang` from
-  `sustia-llc/peluang` at the tag `v0.5.14`, subfolder `lean`. The root
+  `sustia-llc/peluang` at the tag `v0.5.16`, subfolder `lean`. The root
   `Cargo.toml` takes `peluang` at the same tag. The commit is
-  `1833ae3b38859d6c57bb5f8b7ece5cd24ff7da75`. The `inputRev` of `Peluang`
+  `a846cfd2af60e75352c830823b8e01f2d0e63138`. The `inputRev` of `Peluang`
   in `lean/lake-manifest.json` is the tag. Two commands print the commit, and
   the two outputs must hold the same commit:
   `jq -r '.packages[] | select(.name == "Peluang") | .rev' lean/lake-manifest.json`

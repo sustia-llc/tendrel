@@ -15,9 +15,14 @@ before it and no word character, `'` or `»` directly after it: inside a
 bracket, inside an attribute `@[…]`, and as the name of a definition, a field
 or a variable. So `unsafe (f x)`, `@[extern "c"]`, `@[implemented_by f]` and
 `def extern : Nat := 1` are hits, and `partial_fixpoint` and `unsafeCast` are
-not. The kind of such a hit is the word. The word `sorryAx` is also a hit
-when written
-`«sorryAx»`, `_root_.sorryAx` or `_root_.«sorryAx»`. The keyword `axiom` is a
+not. The kind of such a hit is the word. The word `implemented_by` is also a
+hit, of the same kind, when written `«implemented_by»`, inside an attribute
+and in each other position with no `.`, backtick or `«` directly before the
+`«`. The word `sorryAx` is also a hit when written `«sorryAx»`, with the same
+condition, and when written `_root_.sorryAx` or `_root_.«sorryAx»`, with the
+condition of a word before the `_root_`. A form that ends in `»` is a hit with
+each character after it, so `exact«sorryAx»x` and `@[«implemented_by»f]` hold
+a hit. The keyword `axiom` is a
 hit where it starts a command (`command_scan`): outside each `«…»`, with no
 bracket `(`, `[`, `{` or `⟨` open before it in the file, and not directly after
 a word of `NAME_BEFORE`. The keyword scan reads a file to the bracket that
@@ -81,10 +86,13 @@ USAGE = "Usage: check_lean_source.py [REPO_ROOT]"
 
 WORD_START = r"(?<![\w.'`«])"
 WORD_END = r"(?![\w'»])"
+QUOTED_START = r"(?<![.`«])"
 SORRY_AX = "sorryAx"
 SORRY_RE = re.compile(
-    rf"{WORD_START}(?:(sorry|admit|native_decide|opaque|unsafe|partial|implemented_by|extern)"
-    rf"|(?:_root_\.)?(?:«{SORRY_AX}»|{SORRY_AX})){WORD_END}"
+    rf"{WORD_START}(sorry|admit|native_decide|opaque|unsafe|partial|implemented_by|extern){WORD_END}"
+    rf"|{QUOTED_START}«(implemented_by)»"
+    rf"|(?:{WORD_START}_root_\.|{QUOTED_START})«{SORRY_AX}»"
+    rf"|{WORD_START}(?:_root_\.)?{SORRY_AX}{WORD_END}"
 )
 NATIVE_RE = re.compile(rf"{WORD_START}native{WORD_END}")
 CHAR_RE = re.compile(r"'(?:\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)|[^\\'\n])'")
@@ -93,7 +101,7 @@ PLANT = "Plant"
 PLANT_EXEMPT = SORRY_AX
 LINT_EXEMPT = "partial"
 
-# The characters of a Lean identifier, from the Lean 4.37.0 source `src/lean/Init/Meta/Defs.lean`: `isLetterLike`
+# The characters of a Lean identifier, from the Lean 4.37.1 source `src/lean/Init/Meta/Defs.lean`: `isLetterLike`
 # (line 101), `isSubScriptAlnum` (line 114), `isIdFirst` (line 120) and `isIdRest` (line 133). `Char.isAlpha` and
 # `Char.isAlphanum` are the ASCII letters and digits (`src/lean/Init/Data/Char/Basic.lean`, lines 121 and 146).
 LETTER_LIKE = (
@@ -300,15 +308,17 @@ def code_hits(code: str) -> list[tuple[int, str]]:
     texts between its `"\\n"` characters, numbered from 1. A word stands with no word character, `.`, `'`,
     backtick or `«` directly before it and no word character, `'` or `»` directly after it. Per line the hits
     are: each word `sorry`, `admit`, `native_decide`, `opaque`, `unsafe`, `partial`, `implemented_by` and
-    `extern`, with the word as the kind, and each word `sorryAx`,
-    `«sorryAx»`, `_root_.sorryAx` and `_root_.«sorryAx»`, with the kind `sorryAx`, in the order of the line;
+    `extern`, with the word as the kind, each word `«implemented_by»`, with the kind `implemented_by`, and
+    each word `sorryAx`, `«sorryAx»`, `_root_.sorryAx` and `_root_.«sorryAx»`, with the kind `sorryAx`, in the
+    order of the line. A form that starts with `«` has the one condition that no `.`, backtick or `«` stands
+    directly before it, and a form that ends in `»` has no condition on the character after it;
     then each word `native`, with the kind `native`; then each `axiom` among `command_words(code, AXIOM_RE)`,
     with the kind `axiom declaration`."""
     hits: list[tuple[int, str]] = []
     axioms = [code.count("\n", 0, start) + 1 for start, _ in command_words(code, AXIOM_RE)]
     for lineno, line in enumerate(code.split("\n"), start=1):
         for m in SORRY_RE.finditer(line):
-            hits.append((lineno, m.group(1) or SORRY_AX))
+            hits.append((lineno, m.group(1) or m.group(2) or SORRY_AX))
         for _ in NATIVE_RE.finditer(line):
             hits.append((lineno, "native"))
         hits.extend((lineno, "axiom declaration") for _ in range(axioms.count(lineno)))

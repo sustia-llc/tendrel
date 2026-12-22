@@ -161,8 +161,8 @@ dependencies = [
 
 [[package]]
 name = "peluang"
-version = "0.5.14"
-source = "git+https://github.com/sustia-llc/peluang?tag=v0.5.14#1833ae3b38859d6c57bb5f8b7ece5cd24ff7da75"
+version = "0.5.16"
+source = "git+https://github.com/sustia-llc/peluang?tag=v0.5.16#a846cfd2af60e75352c830823b8e01f2d0e63138"
 dependencies = [
  "num-bigint",
  "num-rational",

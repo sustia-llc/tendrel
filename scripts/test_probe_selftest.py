@@ -21,7 +21,8 @@ from test_lakefile_names import ascii_stdout, linked_lean, linked_script, tree_b
 
 LIB = "Demo"
 IMPORT = ps.IMPORT.replace("@L@", LIB)
-PLANTED = sorted(name.replace("@L@", LIB) for name in ps.PLANTED)
+AXIOM_NAMES = ("defSorry", "instInhabitedBox", "nativeThm", "outsideSorry", "privSorry", "pubSorry")
+PLANTED = [f"{LIB}.ProbeSelfTest.{name}" for name in AXIOM_NAMES]
 ROOT_SOURCE = "module\n\npublic import Demo.Sub.Leaf\n"
 AXIOM_FAILURES = [f"`{name}`: depends on sorryAx (allowed: propext)" for name in PLANTED]
 NO_KIND = "module has none of: opaque, unsafe, partial, implemented_by, extern)"
@@ -45,7 +46,6 @@ CONTROL_ROWS = (
     ("PubTree.ctorIdx._impl", "unsafe"),
     ("instBEqPubTree.beq._unsafe_rec", "partial"),
 )
-AXIOM_NAMES = ("defSorry", "instInhabitedBox", "nativeThm", "outsideSorry", "privSorry", "pubSorry")
 KIND_NAMES = ("plantExtern", "plantOpaque", "plantPartial", "plantSpec", "plantUnsafe", "pubPartial")
 KIND_TEXTS = {
     "plantExtern": "extern",
@@ -212,6 +212,10 @@ class ReplaceText(unittest.TestCase):
 
 
 class Flagged(unittest.TestCase):
+    def test_axiom_plants_of_the_module_are_the_six_declarations(self) -> None:
+        got = {name.replace("@L@", LIB) for name in ps.PLANTED}
+        self.assertEqual(got, set(PLANTED), f"expected {sorted(PLANTED)}, observed {sorted(got)}")
+
     def test_names_of_disallowed_axiom_failures(self) -> None:
         failures = [
             "`Demo.a`: depends on sorryAx (allowed: propext)",
