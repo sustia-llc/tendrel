@@ -4,11 +4,13 @@ use std::io::{BufRead, Write};
 use std::num::NonZeroUsize;
 
 use crate::data::io_error;
+use crate::number::finite;
 use crate::pins::is_same_set;
 use crate::{
-    Accuracy, Belief, Design, DistanceModel, Ensemble, HourMeans, Layout, Part, Prediction, READS,
-    Request, Row, SensorsError, Source, Verdict, accuracy, check_reference, check_same_set,
-    controls, day_errors, distance_models, parallel, passed_days, pooled_covariance, verdict,
+    Accuracy, Belief, Design, DistanceModel, Ensemble, HourMeans, Layout, LineCounts, Part,
+    Prediction, READS, Request, Row, SensorsError, Source, Verdict, accuracy, check_reference,
+    check_same_set, controls, day_errors, distance_models, parallel, passed_days,
+    pooled_covariance, verdict,
 };
 
 /// The index in `LENGTHS` of the model that the second implementation computes: the length 8 m.
@@ -91,10 +93,35 @@ fn check_one_model(fit: &Fit, rows: &[Row], threads: NonZeroUsize) -> Result<(),
     Ok(())
 }
 
-/// The accuracy of the beliefs `beliefs`, one for each row of `rows`.
-fn accuracy_of(rows: &[&Row], beliefs: &[&Belief], layout: &Layout) -> Accuracy {
+/// The accuracy of the beliefs `beliefs`, one for each row of `rows`, or `NotFinite` when R² or the coverage is not finite.
+fn accuracy_of(
+    rows: &[&Row],
+    beliefs: &[&Belief],
+    layout: &Layout,
+) -> Result<Accuracy, SensorsError> {
     let tables: Vec<&[Prediction]> = beliefs.iter().map(|b| &b.predictions[..]).collect();
-    accuracy(rows, &tables, &layout.targets)
+    let Accuracy { r2, coverage } = accuracy(rows, &tables, &layout.targets);
+    Ok(Accuracy {
+        r2: finite(r2, "R²")?,
+        coverage: finite(coverage, "coverage")?,
+    })
+}
+
+/// The line with the counts of `lines`.
+fn count_line(lines: &LineCounts) -> String {
+    let LineCounts {
+        read,
+        fields,
+        id,
+        temperature,
+        voltage,
+        unreadable_date,
+        outside,
+        kept,
+    } = lines;
+    format!(
+        "lines read={read} fields_bad={fields} id_bad={id} temperature_bad={temperature} voltage_bad={voltage} date_unreadable={unreadable_date} date_outside={outside} kept={kept}"
+    )
 }
 
 /// The share `count / total`.
@@ -102,7 +129,7 @@ fn share(count: usize, total: usize) -> f64 {
     count as f64 / total as f64
 }
 
-/// Leaves each day of the fit part out in turn, fits the models on the other days, and writes to `out` one line for each day: the count of its rows, the count of the rows where the rule `adapt` and the plan `fixed` read different sets, and the count where the rule `bound` and the plan `worst` do. The last line holds R² and the coverage of `fixed` over the rows of all days, the two shares, the count of the rows, and the count of the dropped rows, whose hour no row of the other days has. It reads the values of the fit part only. It returns `Pin` when a count of the layout is not the one of `design`.
+/// Leaves each day of the fit part out in turn, fits the models on the other days, and writes to `out` the counts of the lines of the whole sensor file and then one line for each day: the count of its rows, the count of the rows where the rule `adapt` and the plan `fixed` read different sets, and the count where the rule `bound` and the plan `worst` do. The last line holds R² and the coverage of `fixed` over the rows of all days, the two shares, the count of the rows, and the count of the dropped rows, whose hour no row of the other days has. It reads the values of the fit part only. It returns `Pin` when a count of the layout is not the one of `design`.
 pub fn folds(
     design: &Design,
     source: &impl Source,
@@ -115,6 +142,7 @@ pub fn folds(
     controls()?.check()?;
     let positions = crate::positions(positions, &layout.ids)?;
     let rows = source.values(Part::Fit, &layout)?;
+    writeln!(out, "{}", count_line(&layout.lines)).map_err(output)?;
     let mut scored: Vec<&Row> = Vec::new();
     let mut beliefs = Vec::new();
     let (mut different, mut moved, mut dropped) = (0, 0, 0);
@@ -149,7 +177,7 @@ pub fn folds(
         beliefs.extend(read.into_iter().map(|(belief, _, _)| belief));
     }
     let beliefs: Vec<&Belief> = beliefs.iter().collect();
-    let Accuracy { r2, coverage } = accuracy_of(&scored, &beliefs, &layout);
+    let Accuracy { r2, coverage } = accuracy_of(&scored, &beliefs, &layout)?;
     writeln!(
         out,
         "R2={r2:.6} coverage90={coverage:.6} share_different={:.6} share_moved={:.6} rows={} dropped={dropped}",
@@ -280,12 +308,12 @@ fn adequacy(
         fit.read(&fit.ensemble, Request::Plan(fixed), row)
     })?;
     let beliefs: Vec<&Belief> = beliefs.iter().collect();
-    let accuracy = accuracy_of(&rows, &beliefs, layout);
+    let accuracy = accuracy_of(&rows, &beliefs, layout)?;
     let passed = accuracy.is_adequate().then_some(Adequate(()));
     Ok((accuracy, passed))
 }
 
-/// The experiment. It checks the pins: the counts of `design`, the controls, the equal sets of each model alone on the rows of the fit part and of the adequacy part, and the file `check` of the second implementation, in the form of `check_reference`, for the model of the length 8 m on the first three adequacy rows after the readings of `pooled`. It then writes to `out` the counts of the first two parts, the plans, and the adequacy line: R² and the coverage of the plan `fixed` on the adequacy part. When the adequacy bar is missed, it writes one more line and ends, and it asks `source` for no value of the decision part. When the bar is passed, it reads the decision part, checks the equal sets on its rows, and writes the count of the rows of each day and the three hypotheses, each with its count of passed days: `H-C`, `adapt` against `spread`; `H-B`, `adapt` against `fixed` and `pooled`; `H-A`, `bound` against `worst`. When `H-C` misses, the lines of `H-B` and `H-A` say `NOT READABLE`. The last lines are the error of each rule on each day, and the shares of the rows where `adapt` and `fixed`, and `bound` and `worst`, read different sets. A failed pin is an error, and no bar is written after it.
+/// The experiment. It checks the pins: the counts of `design`, the controls, the equal sets of each model alone on the rows of the fit part and of the adequacy part, and the file `check` of the second implementation, in the form of `check_reference`, for the model of the length 8 m on the first three adequacy rows after the readings of `pooled`. It then writes to `out` the counts of the lines of the whole sensor file, the counts of the first two parts, the plans, and the adequacy line: R² and the coverage of the plan `fixed` on the adequacy part. When the values of each target are constant over the adequacy part, R² is not finite, and the run returns `NotFinite` and writes no line. When the adequacy bar is missed, it writes one more line and ends, and it asks `source` for no value of the decision part. When the bar is passed, it reads the decision part, checks the equal sets on its rows, and writes the count of the rows of each day and the three hypotheses, each with its count of passed days: `H-C`, `adapt` against `spread`; `H-B`, `adapt` against `fixed` and `pooled`; `H-A`, `bound` against `worst`. When `H-C` misses, the lines of `H-B` and `H-A` say `NOT READABLE`. The last lines are the error of each rule on each day, and the shares of the rows where `adapt` and `fixed`, and `bound` and `worst`, read different sets. A failed pin is an error, and no bar is written after it.
 pub fn run(
     design: &Design,
     source: &impl Source,
@@ -307,14 +335,17 @@ pub fn run(
     check_one_model(fit, &prepared.adequacy_rows, threads)?;
     let (Accuracy { r2, coverage }, adequate) = adequacy(&prepared, &plans.fixed, threads)?;
 
-    let mut lines = vec![format!(
-        "sensors={} targets={} readable={} fit_rows={} adequacy_rows={}",
-        layout.ids.len(),
-        layout.targets.len(),
-        layout.readable.len(),
-        prepared.fit_rows.len(),
-        prepared.adequacy_rows.len()
-    )];
+    let mut lines = vec![
+        count_line(&layout.lines),
+        format!(
+            "sensors={} targets={} readable={} fit_rows={} adequacy_rows={}",
+            layout.ids.len(),
+            layout.targets.len(),
+            layout.readable.len(),
+            prepared.fit_rows.len(),
+            prepared.adequacy_rows.len()
+        ),
+    ];
     for (name, plan) in [
         ("fixed", &plans.fixed),
         ("pooled", &plans.pooled),
@@ -329,16 +360,15 @@ pub fn run(
         "adequacy R2={r2:.6} coverage90={coverage:.6} {}",
         if adequate.is_some() { "PASS" } else { "MISS" }
     ));
-    let decided = match adequate {
-        Some(adequate) => decide(&adequate, source, &prepared, &plans, threads),
-        None => Ok(vec![
-            "the adequacy bar is missed, and the run ends here".to_owned(),
-        ]),
-    };
     for line in &lines {
         writeln!(out, "{line}").map_err(output)?;
     }
-    for line in decided? {
+    out.flush().map_err(output)?;
+    let decided = match adequate {
+        Some(adequate) => decide(&adequate, source, &prepared, &plans, threads)?,
+        None => vec!["the adequacy bar is missed, and the run ends here".to_owned()],
+    };
+    for line in decided {
         writeln!(out, "{line}").map_err(output)?;
     }
     Ok(())
@@ -382,6 +412,9 @@ fn decide(
         let tables: Vec<&[Prediction]> = beliefs.iter().map(|b| &b[rule].predictions[..]).collect();
         day_errors(Part::Decision.days(), &references, &tables, &layout.targets)
     });
+    for error in errors.iter().flatten().flatten() {
+        finite(*error, "error of a day")?;
+    }
     let [adapt, fixed, pooled, spread, bound, worst] = &errors;
 
     let mut lines = vec!["the pins on the decision rows pass".to_owned()];

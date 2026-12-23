@@ -3,7 +3,7 @@
 use anyhow::Context;
 use num_traits::ToPrimitive;
 use tendrel_core::Exact;
-use tendrel_sensors::{Design, Ensemble, Layout, Request, SensorsError};
+use tendrel_sensors::{Design, Ensemble, Layout, LineCounts, Request, SensorsError};
 
 const READABLE: [usize; 7] = [0, 1, 2, 3, 4, 5, 6];
 
@@ -165,6 +165,19 @@ fn a_prediction_of_one_model_is_that_of_gaussian_read() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The square of the residual 20 divided by the variance 1e-310 is above each finite `f64`.
+#[test]
+fn a_weight_that_is_not_finite_is_an_error() -> anyhow::Result<()> {
+    let model = Ensemble::gaussian(&[1e-310, 0.0, 0.0, 1.0], 2)?;
+    let alone = Ensemble::new(vec![model], &[0], &[1])?;
+    let observed = alone.read_row(Request::Plan(&[0]), &[0.0, 0.0], &[20.0, 0.0]);
+    assert!(
+        matches!(observed, Err(SensorsError::NotFinite { .. })),
+        "observed {observed:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn spread_takes_the_places_3_8_13_18_and_23() -> anyhow::Result<()> {
     let (targets, readable) = (0..37).partition(|position| position % 3 == 2);
@@ -173,6 +186,7 @@ fn spread_takes_the_places_3_8_13_18_and_23() -> anyhow::Result<()> {
         targets,
         readable,
         complete: [vec![], vec![], vec![]],
+        lines: LineCounts::default(),
     };
     assert_eq!(
         Design::INTEL_LAB.spread_plan(&layout)?,

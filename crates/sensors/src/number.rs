@@ -23,6 +23,15 @@ pub(crate) fn float(value: &Exact, what: &'static str) -> Result<f64, SensorsErr
         .ok_or(SensorsError::NotFinite { what })
 }
 
+/// `value` when it is finite, or `NotFinite` with `what`.
+pub(crate) fn finite(value: f64, what: &'static str) -> Result<f64, SensorsError> {
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(SensorsError::NotFinite { what })
+    }
+}
+
 /// The sum of the products of the entries of `a` and `b` at equal positions.
 pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()

@@ -43,6 +43,27 @@ impl Part {
     }
 }
 
+/// The counts of the lines of a sensor file. Each line is in one count beside `read`: the first test that it fails, in the order of the fields below, or `kept`. A line with a date outside the 22 days passes over the test of an id, a temperature or a voltage that is no number.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LineCounts {
+    /// The lines of the file.
+    pub read: usize,
+    /// The lines without 8 fields.
+    pub fields: usize,
+    /// The lines with an id outside 1 to 54.
+    pub id: usize,
+    /// The lines with a temperature that is not from 0 to 45 °C.
+    pub temperature: usize,
+    /// The lines with a voltage that is not at least 2.3 V.
+    pub voltage: usize,
+    /// The lines whose date is outside the 22 days and is no date of the calendar in the form `YYYY-MM-DD`.
+    pub unreadable_date: usize,
+    /// The lines with another date outside the 22 days.
+    pub outside: usize,
+    /// The lines that give a cleaned reading.
+    pub kept: usize,
+}
+
 /// The sensors and the bins that the presence of cleaned readings fixes. A position is a place in `ids`, from 0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
@@ -54,6 +75,8 @@ pub struct Layout {
     pub readable: Vec<usize>,
     /// For each part of `Part::ALL`, the bins where each kept sensor has a cleaned reading, in ascending order. The bin of a time is 144 times its day, plus the count of the whole spans of 10 minutes since midnight.
     pub complete: [Vec<usize>; 3],
+    /// The counts of the lines of the whole file.
+    pub lines: LineCounts,
 }
 
 impl Layout {
@@ -119,8 +142,23 @@ struct Reading {
 /// The layout of the sensor file `file`. A line has the 8 fields date, time, epoch, id, temperature, humidity, light and voltage. A line with another count of fields is dropped, and so is a line with a date outside the three parts, an id outside 1 to 54, a temperature outside 0 to 45 °C, or a voltage below 2.3 V.
 pub fn presence(file: impl BufRead) -> Result<Layout, SensorsError> {
     let mut seen = vec![[false; SENSORS]; DAYS * BINS];
-    for_each_reading(file, 0..DAYS, |reading| {
-        seen[reading.bin][reading.id - 1] = true;
+    let mut lines = LineCounts::default();
+    for_each_line(file, |line, number| {
+        lines.read += 1;
+        let count = match sort(line, number)? {
+            Sorted::Kept(reading) => {
+                seen[reading.bin][reading.id - 1] = true;
+                &mut lines.kept
+            }
+            Sorted::Fields => &mut lines.fields,
+            Sorted::Id => &mut lines.id,
+            Sorted::Temperature => &mut lines.temperature,
+            Sorted::Voltage => &mut lines.voltage,
+            Sorted::UnreadableDate => &mut lines.unreadable_date,
+            Sorted::Outside => &mut lines.outside,
+        };
+        *count += 1;
+        Ok(())
     })?;
     let mut sensors: Vec<usize> = (0..SENSORS).collect();
     for part in Part::ALL {
@@ -141,6 +179,7 @@ pub fn presence(file: impl BufRead) -> Result<Layout, SensorsError> {
         targets,
         readable,
         complete,
+        lines,
     })
 }
 
@@ -148,10 +187,16 @@ pub fn presence(file: impl BufRead) -> Result<Layout, SensorsError> {
 pub fn values(file: impl BufRead, part: Part, layout: &Layout) -> Result<Vec<Row>, SensorsError> {
     let first = bins(part).start;
     let mut sums = vec![[(0.0f64, 0u32); SENSORS]; bins(part).len()];
-    for_each_reading(file, part.days(), |reading| {
-        let (sum, count) = &mut sums[reading.bin - first][reading.id - 1];
-        *sum += reading.temperature;
-        *count += 1;
+    for_each_line(file, |line, number| {
+        if let Some(fields) = Fields::new(line)
+            && let Some(day) = day_index(fields.date).filter(|day| part.days().contains(day))
+            && let Sorted::Kept(reading) = clean(&fields, day, number)?
+        {
+            let (sum, count) = &mut sums[reading.bin - first][reading.id - 1];
+            *sum += reading.temperature;
+            *count += 1;
+        }
+        Ok(())
     })?;
     layout
         .complete_bins(part)
@@ -208,47 +253,137 @@ fn bins(part: Part) -> Range<usize> {
     part.days().start * BINS..part.days().end * BINS
 }
 
-/// Calls `f` with each cleaned reading of `file` whose day is in `days`, in the order of the lines.
-fn for_each_reading(
+/// Calls `f` with each line of `file` and its number, counted from 1, up to the first error.
+fn for_each_line(
     file: impl BufRead,
-    days: Range<usize>,
-    mut f: impl FnMut(Reading),
+    mut f: impl FnMut(&str, usize) -> Result<(), SensorsError>,
 ) -> Result<(), SensorsError> {
     for (index, line) in file.lines().enumerate() {
-        let line = line.map_err(|e| io_error(SENSOR_FILE, e))?;
-        if let Some(reading) = clean(&line, index + 1, &days)? {
-            f(reading);
-        }
+        f(&line.map_err(|e| io_error(SENSOR_FILE, e))?, index + 1)?;
     }
     Ok(())
 }
 
-/// The cleaned reading of the line `line` with the number `number`, or `None` when the line is dropped or its day is not in `days`.
-fn clean(line: &str, number: usize, days: &Range<usize>) -> Result<Option<Reading>, SensorsError> {
-    let fields: Vec<&str> = line.split_whitespace().collect();
-    let [date, time, _, id, temperature, _, _, voltage] = fields[..] else {
-        return Ok(None);
-    };
-    let Some(day) = day_index(date).filter(|day| days.contains(day)) else {
-        return Ok(None);
-    };
-    let id = integer(SENSOR_FILE, number, "id", id)?;
-    let temperature = float(SENSOR_FILE, number, "temperature", temperature)?;
-    let voltage = float(SENSOR_FILE, number, "voltage", voltage)?;
-    if !(1..=SENSORS).contains(&id) || !(0.0..=45.0).contains(&temperature) || !at_least(voltage) {
-        return Ok(None);
+/// The fields of a line of the sensor file that are read.
+struct Fields<'a> {
+    date: &'a str,
+    time: &'a str,
+    id: &'a str,
+    temperature: &'a str,
+    voltage: &'a str,
+}
+
+impl<'a> Fields<'a> {
+    /// The fields of `line`, or `None` when it does not have 8 fields.
+    fn new(line: &'a str) -> Option<Self> {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [date, time, _, id, temperature, _, _, voltage] = fields[..] else {
+            return None;
+        };
+        Some(Self {
+            date,
+            time,
+            id,
+            temperature,
+            voltage,
+        })
     }
-    let bin = bin_of_day(time).ok_or(SensorsError::Time { line: number })?;
-    Ok(Some(Reading {
+}
+
+/// The count of `LineCounts` that a line is in, with the reading of a kept line.
+enum Sorted {
+    Fields,
+    Id,
+    Temperature,
+    Voltage,
+    UnreadableDate,
+    Outside,
+    Kept(Reading),
+}
+
+/// The count of the line `line` with the number `number`, by the rule of `LineCounts`. A line with a date in the 22 days is an error when its id, temperature or voltage is no number, or when it passes each test and its time is no time of a day.
+fn sort(line: &str, number: usize) -> Result<Sorted, SensorsError> {
+    let Some(fields) = Fields::new(line) else {
+        return Ok(Sorted::Fields);
+    };
+    if let Some(day) = day_index(fields.date).filter(|day| *day < DAYS) {
+        return clean(&fields, day, number);
+    }
+    let failed = first_failed(
+        fields.id.parse().ok(),
+        fields.temperature.parse().ok(),
+        fields.voltage.parse().ok(),
+    );
+    Ok(failed.unwrap_or(if is_calendar_date(fields.date) {
+        Sorted::Outside
+    } else {
+        Sorted::UnreadableDate
+    }))
+}
+
+/// The count of the line with the number `number`, the fields `fields` and the day `day` of the 22 days.
+fn clean(fields: &Fields<'_>, day: usize, number: usize) -> Result<Sorted, SensorsError> {
+    let id = integer(SENSOR_FILE, number, "id", fields.id)?;
+    let temperature = float(SENSOR_FILE, number, "temperature", fields.temperature)?;
+    let voltage = float(SENSOR_FILE, number, "voltage", fields.voltage)?;
+    if let Some(failed) = first_failed(Some(id), Some(temperature), Some(voltage)) {
+        return Ok(failed);
+    }
+    let bin = bin_of_day(fields.time).ok_or(SensorsError::Time { line: number })?;
+    Ok(Sorted::Kept(Reading {
         bin: day * BINS + bin,
         id,
         temperature,
     }))
 }
 
+/// The first of the tests of the id, the temperature and the voltage that fails. A test without a number is passed over.
+fn first_failed(
+    id: Option<usize>,
+    temperature: Option<f64>,
+    voltage: Option<f64>,
+) -> Option<Sorted> {
+    if id.is_some_and(|id| !(1..=SENSORS).contains(&id)) {
+        Some(Sorted::Id)
+    } else if temperature.is_some_and(|temperature| !(0.0..=45.0).contains(&temperature)) {
+        Some(Sorted::Temperature)
+    } else if voltage.is_some_and(|voltage| !at_least(voltage)) {
+        Some(Sorted::Voltage)
+    } else {
+        None
+    }
+}
+
 /// Whether `voltage` is a number of at least 2.3.
 fn at_least(voltage: f64) -> bool {
     voltage >= 2.3
+}
+
+/// Whether `date` is a date of the Gregorian calendar in the form `YYYY-MM-DD`.
+fn is_calendar_date(date: &str) -> bool {
+    let has_form = date.len() == 10
+        && date.bytes().enumerate().all(|(place, byte)| match place {
+            4 | 7 => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        });
+    if !has_form {
+        return false;
+    }
+    let number = |places: Range<usize>| -> u32 {
+        date[places]
+            .parse()
+            .expect("invariant: at most 4 ASCII digits are a u32")
+    };
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    (1..=days).contains(&day)
 }
 
 /// The day of `date`, in the form `YYYY-MM-DD`, counted from 2004-02-28, for a date from 2004-02-28 to 2004-03-31.

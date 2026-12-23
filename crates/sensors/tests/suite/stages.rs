@@ -1,10 +1,14 @@
 //! The stages `folds`, `export` and `run` on the synthetic network, against the lines that a second implementation gives. It takes the fitted models from the crate and computes each condition from the joint covariance of the readings.
 
+use std::cell::RefCell;
+use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use anyhow::{Context, ensure};
 
 use crate::common::{
-    FAR, NEAR, PLACES, Text, condition, date, design, entries, network, places, reference, solve,
-    threads,
+    FAR, NEAR, PLACES, Text, condition, count_line, date, design, entries, line, network, places,
+    reference, solve, threads,
 };
 use tendrel_sensors::{
     Design, DistanceModel, Ensemble, HourMeans, Layout, Part, Prediction, Row, SensorsError,
@@ -138,7 +142,7 @@ impl Second {
             .collect())
     }
 
-    /// The squared errors, the sum of the squared distances from the target means, and the count of the values in the 90 % interval.
+    /// R² and the coverage of the 90 % interval over the rows and the predictions of `pairs`.
     fn scores(&self, pairs: &[(&Row, Vec<Prediction>)]) -> (f64, f64) {
         let (mut errors, mut total, mut inside) = (0.0, 0.0, 0.0);
         for (place, &target) in self.layout.targets.iter().enumerate() {
@@ -229,7 +233,7 @@ fn folds_leaves_each_day_out_in_turn() -> anyhow::Result<()> {
 
     let layout = source.presence()?;
     let rows = source.values(Part::Fit, &layout)?;
-    let mut lines = Vec::new();
+    let mut lines = vec![count_line(&source.data)];
     let mut pairs = Vec::new();
     let (mut different, mut moved) = (0, 0);
     let mut last = None;
@@ -342,7 +346,10 @@ fn expected_run(source: &Text, spread: [usize; 5]) -> anyhow::Result<(Vec<String
     let pooled = single.choose(Rule::Fixed, &zero, &zero)?;
     let spread = spread.map(|place| layout.readable[place - 1]).to_vec();
     let worst = second.choose(Rule::Worst, &zero, &zero)?;
-    let mut lines = vec!["sensors=12 targets=4 readable=8 fit_rows=72 adequacy_rows=12".to_owned()];
+    let mut lines = vec![
+        count_line(&source.data),
+        "sensors=12 targets=4 readable=8 fit_rows=72 adequacy_rows=12".to_owned(),
+    ];
     for (name, plan) in [
         ("fixed", &fixed),
         ("pooled", &pooled),
@@ -467,6 +474,102 @@ fn run_gives_the_lines_of_the_second_implementation() -> anyhow::Result<()> {
     let (parallel, result) = run_text(&design, &source, &check, 7)?;
     result?;
     assert_eq!(parallel, observed, "on 7 threads");
+    Ok(())
+}
+
+/// Each target has the value 20 in each row of the adequacy day, so the sum of the squared distances from the target means is 0.
+#[test]
+fn an_adequacy_part_with_constant_targets_is_an_error() -> anyhow::Result<()> {
+    let data: String = network(SEED, 0.2, &DAYS)
+        .lines()
+        .map(|text| {
+            let fields: Vec<&str> = text.split(' ').collect();
+            match fields[..] {
+                [day, time, _, id @ ("3" | "6" | "9" | "12"), ..] if day == date(11) => {
+                    Ok(line(11, time, id.parse()?, 20.0, 2.5))
+                }
+                _ => Ok(format!("{text}\n")),
+            }
+        })
+        .collect::<anyhow::Result<_>>()?;
+    let source = Text::new(data);
+    let design = design(FAR, 24);
+    let check = reference(&export_text(&design, &source)?)?;
+    source.calls.borrow_mut().clear();
+    let (observed, result) = run_text(&design, &source, &check, 4)?;
+    assert!(
+        matches!(result, Err(SensorsError::NotFinite { what: "R²" })),
+        "observed {result:?} after the output {observed:?}"
+    );
+    assert_eq!(observed, "", "the output");
+    assert_eq!(
+        *source.calls.borrow(),
+        [Part::Fit, Part::Adequacy],
+        "the parts whose values are read"
+    );
+    Ok(())
+}
+
+/// A source whose values of the decision part panic.
+struct Panicking(Text);
+
+impl Source for Panicking {
+    fn presence(&self) -> Result<Layout, SensorsError> {
+        self.0.presence()
+    }
+
+    fn values(&self, part: Part, layout: &Layout) -> Result<Vec<Row>, SensorsError> {
+        assert_ne!(part, Part::Decision, "the decision part is asked for");
+        self.0.values(part, layout)
+    }
+}
+
+/// A writer whose bytes reach `shared` at a flush.
+struct Flushed<'a> {
+    pending: Vec<u8>,
+    shared: &'a RefCell<Vec<u8>>,
+}
+
+impl Write for Flushed<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.pending.write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.shared.borrow_mut().append(&mut self.pending);
+        Ok(())
+    }
+}
+
+#[test]
+fn the_adequacy_line_is_flushed_before_the_decision_part_is_read() -> anyhow::Result<()> {
+    let text = Text::new(network(SEED, 0.2, &DAYS));
+    let design = design(FAR, 24);
+    let check = reference(&export_text(&design, &text)?)?;
+    let source = Panicking(text);
+    let shared = RefCell::new(Vec::new());
+    let (places, threads) = (places(), threads(4)?);
+    let caught = catch_unwind(AssertUnwindSafe(|| {
+        let out = Flushed {
+            pending: Vec::new(),
+            shared: &shared,
+        };
+        run(
+            &design,
+            &source,
+            places.as_bytes(),
+            check.as_bytes(),
+            threads,
+            out,
+        )
+    }));
+    ensure!(caught.is_err(), "no panic: observed {caught:?}");
+    let observed = String::from_utf8(shared.into_inner())?;
+    let last = observed.lines().last().unwrap_or_default();
+    assert!(
+        last.starts_with("adequacy R2=") && last.ends_with(" PASS"),
+        "the last flushed line: observed {last:?}, expected the adequacy line"
+    );
     Ok(())
 }
 

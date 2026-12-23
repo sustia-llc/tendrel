@@ -123,7 +123,7 @@ pub struct Controls {
     pub bound_corner: f64,
 }
 
-/// The controls, computed by `Ensemble::read_row` and `greatest_mixture_variance`.
+/// The controls: the first two are computed by `Ensemble::read_row`, `log_ratio` by `Ensemble::log_ratio`, and the last two by `greatest_mixture_variance`.
 pub fn controls() -> Result<Controls, SensorsError> {
     let pair = Ensemble::new(
         vec![Ensemble::gaussian(&[2.0, 1.0, 1.0, 2.0], 2)?],

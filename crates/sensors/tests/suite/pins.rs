@@ -2,8 +2,8 @@
 
 use anyhow::{Context, ensure};
 use tendrel_sensors::{
-    Controls, Counts, Design, Layout, Prediction, SensorsError, check_reference, check_same_set,
-    controls,
+    Controls, Counts, Design, Layout, LineCounts, Prediction, SensorsError, check_reference,
+    check_same_set, controls,
 };
 
 /// The name, the observed value and the expected value of the pin error `result`.
@@ -102,6 +102,7 @@ fn each_count_is_a_pin() -> anyhow::Result<()> {
         targets: vec![0; 12],
         readable: vec![0; 25],
         complete: [vec![0; 1273], vec![0; 400], vec![0; 395]],
+        lines: LineCounts::default(),
     };
     Design::INTEL_LAB.check_counts(&layout)?;
     type Tables = fn(&mut Layout) -> &mut Vec<usize>;

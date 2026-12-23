@@ -112,7 +112,31 @@ fn field_factor(length: f64) -> Vec<Vec<f64>> {
     lower
 }
 
-/// The sensor file of a network with 72 fit rows, 1 for each hour of the days 0, 1 and 2; 12 adequacy rows, on the day 11; and 4 rows on each decision day of `days`. A value is an hour mean plus a draw of a field of variance 4, whose length is 64 m and 4 m in turn, plus a noise of standard deviation 0.2, and of `noise` on the adequacy day.
+/// The last lines of the file of `network`: 1 line without 8 fields, 2 with a bad id, 3 with a bad temperature, 4 with a bad voltage, 5 with an unreadable date and 6 with a date outside the 22 days.
+fn dropped_lines() -> String {
+    [
+        (1, "2004-02-28 01:00:00 1 1 20 40 100"),
+        (2, "2004-02-28 01:00:00 1 55 20 40 100 2.5"),
+        (3, "2004-03-10 01:00:00 1 1 122.153 40 100 2.5"),
+        (4, "2004-03-15 01:00:00 1 1 20 40 100 2.1"),
+        (5, "2004-02-30 01:00:00 1 1 20 40 100 2.5"),
+        (6, "2004-04-05 01:00:00 1 1 20 40 100 2.5"),
+    ]
+    .into_iter()
+    .map(|(count, line)| format!("{line}\n").repeat(count))
+    .collect()
+}
+
+/// The line with the counts of the file `data`, which ends with `dropped_lines`.
+pub fn count_line(data: &str) -> String {
+    let read = data.lines().count();
+    format!(
+        "lines read={read} fields_bad=1 id_bad=2 temperature_bad=3 voltage_bad=4 date_unreadable=5 date_outside=6 kept={}",
+        read - 21
+    )
+}
+
+/// The sensor file of a network with 72 fit rows, 1 for each hour of the days 0, 1 and 2; 12 adequacy rows, on the day 11; and 4 rows on each decision day of `days`. A value is an hour mean plus a draw of a field of variance 4, whose length is 64 m and 4 m in turn, plus a noise of standard deviation 0.2, and of `noise` on the adequacy day. The file ends with `dropped_lines`.
 pub fn network(seed: u64, noise: f64, days: &[usize]) -> String {
     let factors = [4.0, 64.0].map(field_factor);
     let mut generator = Generator(seed);
@@ -141,7 +165,7 @@ pub fn network(seed: u64, noise: f64, days: &[usize]) -> String {
             add(day, 6 * hour, 50, 0.2);
         }
     }
-    text
+    text + &dropped_lines()
 }
 
 /// A source over a sensor file in memory. `calls` holds the parts whose values were asked for, in order.

@@ -10,7 +10,7 @@ use tendrel_gaussian::{Gaussian, Reading};
 use crate::SensorsError;
 use crate::bound::greatest_mixture_variance;
 use crate::fit::check_size;
-use crate::number::{dot, exact, exact_table, float};
+use crate::number::{dot, exact, exact_table, finite, float};
 
 /// The count of the readings of a row.
 pub const READS: usize = 5;
@@ -28,7 +28,7 @@ pub enum Request<'a> {
     Plan(&'a [usize]),
 }
 
-/// A score of a readable sensor. The first two do not depend on the values read.
+/// A score of a readable sensor.
 #[derive(Clone, Copy)]
 enum Score<'a> {
     Mean(&'a [f64]),
@@ -72,8 +72,8 @@ impl<T> Default for Shared<T> {
     }
 }
 
-/// The invariant of each lock of this module: a panic of a thread is a panic of the whole map over the rows.
-const LOCK: &str = "invariant: no thread goes on after a panic of another one";
+/// The invariant of each lock of this module: a poisoned lock follows a panic of another thread, which ends the map over the rows.
+const LOCK: &str = "invariant: a poisoned lock follows a panic of another thread";
 
 impl<T> Shared<T> {
     /// The value, computed by `f` when no call has done it. An error of `f` is not kept.
@@ -188,7 +188,7 @@ impl Ensemble {
         for step in 0..count {
             let position = match request {
                 Request::Plan(plan) => plan[step],
-                Request::Adapt => self.choose(&state.read, Score::Mean(&state.weights()))?,
+                Request::Adapt => self.choose(&state.read, Score::Mean(&state.weights()?))?,
                 Request::Bound => self.choose(&state.read, Score::Bound(&state.target_means()?))?,
             };
             let value = values
@@ -227,7 +227,7 @@ impl Ensemble {
                 Score::Greatest => sums.iter().copied().fold(f64::NEG_INFINITY, f64::max),
                 Score::Bound(means) => greatest_mixture_variance(sums, means)?,
             };
-            scores.push((position, value));
+            scores.push((position, finite(value, "score of a sensor")?));
         }
         let least = scores.iter().map(|(_, x)| *x).fold(f64::INFINITY, f64::min);
         scores
@@ -422,7 +422,7 @@ impl<'a> State<'a> {
     }
 
     /// The weights: positive multiples of the exponentials of `log_weights`, with the sum 1.
-    fn weights(&self) -> Vec<f64> {
+    fn weights(&self) -> Result<Vec<f64>, SensorsError> {
         let top = self
             .log_weights
             .iter()
@@ -430,7 +430,9 @@ impl<'a> State<'a> {
             .fold(f64::NEG_INFINITY, f64::max);
         let raw: Vec<f64> = self.log_weights.iter().map(|l| (l - top).exp()).collect();
         let sum: f64 = raw.iter().sum();
-        raw.iter().map(|entry| entry / sum).collect()
+        raw.iter()
+            .map(|entry| finite(entry / sum, "weight of a model"))
+            .collect()
     }
 
     /// The means at the targets under each model.
@@ -468,7 +470,7 @@ impl<'a> State<'a> {
 
     /// The belief of the state.
     fn belief(self) -> Result<Belief, SensorsError> {
-        let weights = self.weights();
+        let weights = self.weights()?;
         let (means, variances) = (self.target_means()?, self.target_variances()?);
         let predictions = (0..self.ensemble.targets.len())
             .map(|target| {
@@ -478,9 +480,12 @@ impl<'a> State<'a> {
                     .zip(means.iter().zip(&variances))
                     .map(|(w, (m, v))| w * (v[target] + (m[target] - mean).powi(2)))
                     .sum();
-                Prediction { mean, variance }
+                Ok(Prediction {
+                    mean: finite(mean, "mean of a prediction")?,
+                    variance: finite(variance, "variance of a prediction")?,
+                })
             })
-            .collect();
+            .collect::<Result<_, SensorsError>>()?;
         Ok(Belief {
             read: self.read,
             weights,

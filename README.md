@@ -226,9 +226,9 @@ readings, on `Exact` with `==`. They compute no measure and no density.
 temperatures of the
 [Intel Berkeley Research Lab data](http://db.csail.mit.edu/labdata/labdata.html),
 in bins of 10 minutes. They are not in this repository. The kept sensors are
-12 targets, which no rule reads, and 25 readable ones. In each bin a rule
-names 5 readable sensors, one after the other, and a mixture of six Gaussian
-models predicts the targets.
+12 targets, which no rule reads, and 25 readable ones. In each bin where each
+kept sensor has a value, a rule names 5 readable sensors, one after the other,
+and a mixture of six Gaussian models predicts the targets.
 
 A model has a covariance `σ² exp(-d / ℓ)` of the distance `d`, plus noise, for
 one of six lengths `ℓ` from 2 m to 64 m. The first part of the days fits the

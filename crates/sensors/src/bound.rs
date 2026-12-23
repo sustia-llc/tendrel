@@ -9,7 +9,7 @@ const STEPS: usize = 100_000;
 /// The optimality gap at which the search ends, relative to the value.
 const GAP: f64 = 1e-9;
 
-/// The greatest value over all weight vectors `w` of the sum of `w[k] * variances[k]` plus the sum of `w[k]` times the squared distance from `means[k]` to the weighted mean of `means`, within a relative 1e-9. There is one variance and one mean vector for each model, at least one model, and the mean vectors have one size. The search moves weight between two models at a time with an exact step, and it returns `BoundSteps` when the optimality gap is above the relative 1e-9 after 100,000 steps.
+/// The greatest value over all weight vectors `w` of the sum of `w[k] * variances[k]` plus the sum of `w[k]` times the squared distance from `means[k]` to the weighted mean of `means`, within a relative 1e-9. There is one variance and one mean vector for each model, at least one model, and the mean vectors have one size. The search moves weight between two models at a time with an exact step, and it returns `BoundSteps` when none of the first 100,000 weight vectors has an optimality gap within the relative 1e-9.
 pub fn greatest_mixture_variance(
     variances: &[f64],
     means: &[Vec<f64>],

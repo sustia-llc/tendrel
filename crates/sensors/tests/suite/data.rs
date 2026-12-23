@@ -3,7 +3,7 @@
 use anyhow::Context;
 
 use crate::common::{date, line};
-use tendrel_sensors::{Part, Row, SensorsError, positions, presence, values};
+use tendrel_sensors::{LineCounts, Part, Row, SensorsError, positions, presence, values};
 
 /// One reading of the sensor 1 on each day of `days` at midnight.
 fn anchor(days: impl IntoIterator<Item = usize>) -> String {
@@ -62,6 +62,124 @@ fn a_line_that_cannot_be_read_is_an_error() {
             "{text}: observed {observed:?}, expected an error with {expected}"
         );
     }
+}
+
+/// The counts of the file `text`, and the sum of all counts beside `read`.
+fn counts(text: &str) -> anyhow::Result<(LineCounts, usize)> {
+    let lines = presence(text.as_bytes())?.lines;
+    let sum = lines.fields
+        + lines.id
+        + lines.temperature
+        + lines.voltage
+        + lines.unreadable_date
+        + lines.outside
+        + lines.kept;
+    Ok((lines, sum))
+}
+
+#[test]
+fn a_file_with_one_line_of_each_kind_gives_each_count() -> anyhow::Result<()> {
+    let text = "2004-02-28 00:00:00 1 1 20 40 100\n\
+        2004-02-28 00:00:00 1 55 20 40 100 2.5\n\
+        2004-02-28 00:00:00 1 1 46 40 100 2.5\n\
+        2004-02-28 00:00:00 1 1 20 40 100 2.2\n\
+        2004-02-30 00:00:00 1 1 20 40 100 2.5\n\
+        2004-04-05 00:00:00 1 1 20 40 100 2.5\n\
+        2004-02-28 00:00:00 1 1 20 40 100 2.5\n";
+    let expected = LineCounts {
+        read: 7,
+        fields: 1,
+        id: 1,
+        temperature: 1,
+        voltage: 1,
+        unreadable_date: 1,
+        outside: 1,
+        kept: 1,
+    };
+    assert_eq!(counts(text)?, (expected, 7), "the counts and their sum");
+    Ok(())
+}
+
+#[test]
+fn a_line_is_in_the_count_of_the_first_test_that_it_fails() -> anyhow::Result<()> {
+    type Count = fn(&LineCounts) -> usize;
+    let cases: [(&str, &str, Count); 20] = [
+        ("2004-02-28 00:00:00 1 55 46 40 100 2.2", "id", |c| c.id),
+        (
+            "2004-02-28 00:00:00 1 1 46 40 100 2.2",
+            "temperature",
+            |c| c.temperature,
+        ),
+        ("2004-04-05 00:00:00 1 55 46 40 100 2.2", "id", |c| c.id),
+        (
+            "2004-04-05 00:00:00 1 1 46 40 100 2.2",
+            "temperature",
+            |c| c.temperature,
+        ),
+        ("2004-04-05 00:00:00 1 1 20 40 100 2.2", "voltage", |c| {
+            c.voltage
+        }),
+        ("x 00:00:00 1 55 20 40 100 2.5", "id", |c| c.id),
+        ("x 00:00:00 1 1 20 40 100 2.2", "voltage", |c| c.voltage),
+        ("x 00:00:00 1 1 20 40 100 2.5", "unreadable date", |c| {
+            c.unreadable_date
+        }),
+        (
+            "2004-04-05 00:00:00 1 x 46 40 100 2.2",
+            "temperature",
+            |c| c.temperature,
+        ),
+        ("2004-04-05 00:00:00 1 x x 40 100 2.2", "voltage", |c| {
+            c.voltage
+        }),
+        ("2004-04-05 00:00:00 1 x x 40 100 x", "outside", |c| {
+            c.outside
+        }),
+        ("x 00:00:00 1 x x 40 100 x", "unreadable date", |c| {
+            c.unreadable_date
+        }),
+        ("2004-04-05 99:00:00 1 1 20 40 100 2.5", "outside", |c| {
+            c.outside
+        }),
+        ("2004-03-21 00:00:00 1 1 20 40 100 2.5", "outside", |c| {
+            c.outside
+        }),
+        ("2004-02-27 00:00:00 1 1 20 40 100 2.5", "outside", |c| {
+            c.outside
+        }),
+        ("2000-02-29 00:00:00 1 1 20 40 100 2.5", "outside", |c| {
+            c.outside
+        }),
+        (
+            "1900-02-29 00:00:00 1 1 20 40 100 2.5",
+            "unreadable date",
+            |c| c.unreadable_date,
+        ),
+        (
+            "2004-04-31 00:00:00 1 1 20 40 100 2.5",
+            "unreadable date",
+            |c| c.unreadable_date,
+        ),
+        (
+            "2004-13-01 00:00:00 1 1 20 40 100 2.5",
+            "unreadable date",
+            |c| c.unreadable_date,
+        ),
+        (
+            "2004/04/05 00:00:00 1 1 20 40 100 2.5",
+            "unreadable date",
+            |c| c.unreadable_date,
+        ),
+    ];
+    for (line, name, count) in cases {
+        let (lines, sum) = counts(line)?;
+        assert_eq!(
+            (count(&lines), lines.read, sum),
+            (1, 1, 1),
+            "the count {name}, the lines read and the sum for {line}: observed {lines:?}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
