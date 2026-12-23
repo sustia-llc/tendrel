@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/graph", "crates/rules", "crates/engine", "crates/bench", "crates/host", "crates/gaussian"]
+members = ["crates/core", "crates/graph", "crates/rules", "crates/engine", "crates/bench", "crates/host", "crates/gaussian", "crates/sensors"]
 
 [workspace.package]
 version = "0.6.9"
@@ -17,12 +17,16 @@ num-traits = "0.2.19"
 peluang = { git = "https://github.com/sustia-llc/peluang", tag = "v0.5.16" }
 tendrel-core = { path = "crates/core" }
 tendrel-engine = { path = "crates/engine" }
+tendrel-gaussian = { path = "crates/gaussian" }
 tendrel-graph = { path = "crates/graph" }
 tendrel-rules = { path = "crates/rules" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", default-features = false }
 tokio-rayon = "2.1"
 tokio-util = { version = "0.7.20", default-features = false }
+
+[profile.dev.package.num-bigint]
+opt-level = 3
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

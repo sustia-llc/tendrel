@@ -326,6 +326,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tendrel-sensors"
+version = "0.6.9"
+dependencies = [
+ "anyhow",
+ "num-traits",
+ "tendrel-core",
+ "tendrel-gaussian",
+ "thiserror",
+]
+
+[[package]]
 name = "thiserror"
 version = "2.0.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
