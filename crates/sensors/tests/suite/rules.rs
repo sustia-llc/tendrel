@@ -172,7 +172,12 @@ fn a_weight_that_is_not_finite_is_an_error() -> anyhow::Result<()> {
     let alone = Ensemble::new(vec![model], &[0], &[1])?;
     let observed = alone.read_row(Request::Plan(&[0]), &[0.0, 0.0], &[20.0, 0.0]);
     assert!(
-        matches!(observed, Err(SensorsError::NotFinite { .. })),
+        matches!(
+            observed,
+            Err(SensorsError::NotFinite {
+                what: "weight of a model"
+            })
+        ),
         "observed {observed:?}"
     );
     Ok(())

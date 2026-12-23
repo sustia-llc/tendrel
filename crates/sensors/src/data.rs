@@ -43,7 +43,7 @@ impl Part {
     }
 }
 
-/// The counts of the lines of a sensor file. Each line is in one count beside `read`: the first test that it fails, in the order of the fields below, or `kept`. A line with a date outside the 22 days passes over the test of an id, a temperature or a voltage that is no number.
+/// The counts of the lines of a sensor file. Each line is in one count beside `read`: the first test that it fails, in the order of the fields below, or `kept`. A line with a date outside the 22 days passes over the test of an id that is no unsigned integer, and of a temperature or a voltage that is no number.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LineCounts {
     /// The lines of the file.
