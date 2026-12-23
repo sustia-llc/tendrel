@@ -18,7 +18,7 @@ example and section numbers.
 
 ## Results
 
-Release `v0.6.9` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.10` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -71,13 +71,13 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.9`, the Lean library holds 98 theorems in eight modules, and
+At `v0.6.10`, the Lean library holds 98 theorems in eight modules, and
 `THEOREM_MAP.md` has 33 rows. Each row pairs one theorem with a Rust test.
 Sixty-five theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and forty-seven are proof steps. Two are facts of `condMean`
 and `condCov` under a homomorphism of fields, and one is the measurability of
-`condMean`. `cargo nextest run` runs 344 tests.
+`condMean`. `cargo nextest run` runs 391 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -219,6 +219,31 @@ leaves the state as it was.
 another one. That variance is the same for each value read. The three witness
 tests compare `read` with hand values and with the block formulas of two
 readings, on `Exact` with `==`. They compute no measure and no density.
+
+## An experiment on sensors
+
+`crates/sensors` holds the package `tendrel-sensors`. Its data are the
+temperatures of the
+[Intel Berkeley Research Lab data](http://db.csail.mit.edu/labdata/labdata.html),
+in bins of 10 minutes. They are not in this repository. The kept sensors are
+12 targets, which no rule reads, and 25 readable ones. In each bin where each
+kept sensor has a value, a rule names 5 readable sensors, one after the other,
+and a mixture of six Gaussian models predicts the targets.
+
+A model has a covariance `σ² exp(-d / ℓ)` of the distance `d`, plus noise, for
+one of six lengths `ℓ` from 2 m to 64 m. The first part of the days fits the
+models. The rule `adapt` names the next sensor at the current weights of the
+models. The plans `fixed`, `pooled`, `spread` and `worst` are chosen before the
+readings. The rule `bound` names the sensor with the least upper bound, over
+all weights, of the variance of the mixture at the targets.
+
+The example `run` has three stages. `folds` leaves out one day of the first
+part in turn. `export` writes the input of a second implementation of the
+conditioning. `run` compares the values of that implementation with its own,
+and reads the accuracy on the second part of the days. When R² is below 0.8,
+or the coverage of the 90 % interval is not from 0.85 to 0.95, it ends there.
+Otherwise it reads the last six days and compares the squared errors of the
+rules day by day. No row of `THEOREM_MAP.md` is on a test of this crate.
 
 ## Scaling measurements
 
@@ -370,6 +395,14 @@ take the Cargo dependency.
     `variance_after`.
   - `Reading`: the residual and the variance of one reading.
   - The error type `GaussianError`.
+- `crates/sensors`: the package `tendrel-sensors`.
+  - `folds`, `export` and `run`: the three stages.
+  - `Ensemble`, `Request` and `Belief`: the models, the rules, and the
+    weights and predictions after the readings of a row.
+  - `distance_models`, `presence`, `values`, `accuracy` and `verdict`: the
+    fit, the reads of the data file, the scores and the bars.
+  - The error type `SensorsError`.
+  - `examples/run.rs`: the stages on the files of the data.
 - `crates/rules/tests/formalization_lean/` and
   `crates/gaussian/tests/formalization_lean/`: the witness tests, each with
   the line `/// THEOREM_MAP: <id>`.
@@ -429,7 +462,7 @@ take the Cargo dependency.
 ## WebAssembly
 
 CI checks the library of `tendrel-core` on `wasm32-unknown-unknown` and on
-`wasm32-wasip1`, with `cargo check --lib`. The other six crates have no
+`wasm32-wasip1`, with `cargo check --lib`. The other seven crates have no
 wasm check.
 
 ## Requirements

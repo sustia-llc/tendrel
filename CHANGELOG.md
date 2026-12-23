@@ -4,6 +4,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-22
+
+### Added
+
+- The crate `tendrel-sensors`: an experiment on the choice of the next sensor
+  to read, on the temperatures of the Intel Berkeley Research Lab data. It
+  fits six Gaussian models of the distance between sensors. Each conditional
+  mean and variance is computed by `tendrel-gaussian`.
+- The example `run` of `tendrel-sensors`, with the stages `folds`, `export`
+  and `run`. The data are not in the repository.
+
+### Changed
+
+- The dev profile builds `num-bigint` with `opt-level = 3`.
+
 ## [0.6.9] - 2026-12-22
 
 ### Added
