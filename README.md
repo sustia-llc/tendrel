@@ -18,7 +18,7 @@ example and section numbers.
 
 ## Results
 
-Release `v0.6.9` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.10` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -71,13 +71,13 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.9`, the Lean library holds 98 theorems in eight modules, and
+At `v0.6.10`, the Lean library holds 98 theorems in eight modules, and
 `THEOREM_MAP.md` has 33 rows. Each row pairs one theorem with a Rust test.
 Sixty-five theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and forty-seven are proof steps. Two are facts of `condMean`
 and `condCov` under a homomorphism of fields, and one is the measurability of
-`condMean`. `cargo nextest run` runs 344 tests.
+`condMean`. `cargo nextest run` runs 391 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 

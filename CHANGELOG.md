@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-22
+
 ### Added
 
 - The crate `tendrel-sensors`: an experiment on the choice of the next sensor
