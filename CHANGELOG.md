@@ -4,6 +4,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `THEOREM_MAP.md`: each anchor in Kschischang, Frey, Loeliger 2001 has the
+  PDF page of its passage. The rows of `toVar_iterate_one_pair_false` and
+  `toVar_iterate_one_chain_two` cite eq. (6).
+- `docs/diagrams/bridge.svg`: the anchor of its row has the page.
+
 ## [0.6.10] - 2026-12-22
 
 ### Added
