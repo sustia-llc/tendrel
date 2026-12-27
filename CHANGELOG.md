@@ -13,10 +13,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - That pool job reads a child of the token of the run. A drop of the
   future while it awaits the job cancels the child and not the token. The
   job then calls no rule for a message or a belief that it starts after
-  the drop.
+  the drop, and its result is dropped.
 - The docstrings of `run`, `run_schedule` and `Session::update` state that,
-  on a pool of 2 or more threads, a run can end only after a job of
-  another run of the same executor returned.
+  on a pool of 2 or more threads, a run can end only after another job of
+  the same executor returned, such as the pool job of another run.
 - `tendrel-bench`: `Measurement` gains the field `rule_calls`, and
   `COLUMNS` gains the name `rule_calls` after `pool_calls`. The value is
   the count of the messages of the schedule that the kind runs plus the

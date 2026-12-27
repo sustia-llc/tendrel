@@ -266,11 +266,18 @@ async fn dropped_update_calls_no_later_rule() -> anyhow::Result<()> {
         let started = Session::start(Arc::clone(&executor), (*graph).clone(), token.clone());
         let mut session = timeout(LIMIT, started)
             .await
-            .context("DR3: the start of the session has no end")??;
+            .context("DR3: the start of the session has no end")?
+            .context("DR3: the start of the session returned an error")?;
         for (position, (_, table)) in star().factors.iter().enumerate() {
-            session.set_table(fac(&graph, position)?, table.iter().map(lift).collect())?;
+            session
+                .set_table(fac(&graph, position)?, table.iter().map(lift).collect())
+                .with_context(|| {
+                    format!("DR3: set_table of factor {position} returned an error")
+                })?;
         }
-        let observed = ReactiveScheduler.schedule(session.graph(), session.pending())?;
+        let observed = ReactiveScheduler
+            .schedule(session.graph(), session.pending())
+            .context("DR3: the reactive scheduler returned an error")?;
         let expected = star_levels(&graph)?;
         anyhow::ensure!(
             observed.levels() == expected,

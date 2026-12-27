@@ -77,7 +77,7 @@ Sixty-five theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and forty-seven are proof steps. Two are facts of `condMean`
 and `condCov` under a homomorphism of fields, and one is the measurability of
-`condMean`. `cargo nextest run` runs 413 tests.
+`condMean`. `cargo nextest run` runs 425 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -127,12 +127,12 @@ and calls no rule for one when it finds the child cancelled. If no rule of
 that level panicked or returned an error, the run then returns `Cancelled`.
 A drop of the future while it awaits the second job cancels the child and
 not the token. The job then calls no rule for a message or a belief that
-it starts after the drop.
+it starts after the drop, and its result is dropped.
 
-On a pool of 2 or more threads, a thread that waits for the messages of a
-level can run a job of another run on the same `Executor`. The first run
-then ends only after that job returns, and that job can be the second job
-of the other run. The test `a_run_waits_for_a_job_of_another_run` holds
+On a pool of 2 or more threads, a thread that waits for the rules of a
+level or of the beliefs can run another job of the same `Executor`. The
+run then ends only after that job returns, and that job can be the second
+job of another run. The test `a_run_waits_for_a_job_of_another_run` holds
 this case.
 
 `run` and `run_schedule` are async functions. The tests

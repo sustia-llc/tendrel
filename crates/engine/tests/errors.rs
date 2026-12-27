@@ -296,6 +296,32 @@ async fn message_outside_a_scope() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "current_thread")]
 async fn message_in_two_levels() -> anyhow::Result<()> {
+    static ENTRIES: AtomicUsize = AtomicUsize::new(0);
+
+    /// A carrier over `Exact` whose `zero` and `one` each add 1 to `ENTRIES`.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Counted(Exact);
+
+    impl Semiring for Counted {
+        fn zero() -> Self {
+            ENTRIES.fetch_add(1, Ordering::SeqCst);
+            Self(<Exact as Semiring>::zero())
+        }
+
+        fn one() -> Self {
+            ENTRIES.fetch_add(1, Ordering::SeqCst);
+            Self(<Exact as Semiring>::one())
+        }
+
+        fn add(&self, other: &Self) -> Self {
+            Self(<Exact as Semiring>::add(&self.0, &other.0))
+        }
+
+        fn mul(&self, other: &Self) -> Self {
+            Self(<Exact as Semiring>::mul(&self.0, &other.0))
+        }
+    }
+
     let model = star();
     let graph = model.graph(Exact::clone)?;
     let executor = Arc::new(Executor::with_num_threads(4)?);
@@ -325,6 +351,35 @@ async fn message_in_two_levels() -> anyhow::Result<()> {
         "star with the levels 0, 1, 1, 2, 3: submitted(), 1 job of the index + 1 job of the levels and the beliefs",
         &executor.submitted(),
         &2,
+    );
+    let counted = model.graph(|entry| Counted(entry.clone()))?;
+    let mut counted_levels = star_levels(&counted)?;
+    let again = counted_levels
+        .get(1)
+        .cloned()
+        .context("fixture: the star over the counting carrier has no level 1")?;
+    counted_levels.insert(2, again);
+    let before = ENTRIES.load(Ordering::SeqCst);
+    let counted_run = run_schedule(
+        Arc::new(Executor::with_num_threads(4)?),
+        counted,
+        Schedule::from_levels(counted_levels),
+        CancellationToken::new(),
+    );
+    let counted_result = timeout(LIMIT, counted_run)
+        .await
+        .context("star with level 1 twice, over the counting carrier: run_schedule has no end")?
+        .map(|outcome| outcome.message_count());
+    let entries = ENTRIES.load(Ordering::SeqCst) - before;
+    failures.same(
+        "star with the levels 0, 1, 1, 2, 3, over the counting carrier: message count",
+        &counted_result,
+        &Ok(12),
+    );
+    failures.same(
+        "star with the levels 0, 1, 1, 2, 3: calls of zero and one, 1 for each rule call: 3 messages in each of the 5 listed levels + 4 beliefs",
+        &entries,
+        &19,
     );
     failures.finish()
 }
