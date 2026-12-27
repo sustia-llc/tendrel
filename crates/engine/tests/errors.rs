@@ -48,7 +48,9 @@ configurations!(
                 &Err(EngineError::Cancelled),
             );
             failures.same(
-                &format!("E1 {config} submitted() after run"),
+                &format!(
+                    "E1 {config} submitted() after run: no job, the token is cancelled before the first job"
+                ),
                 &executor.submitted(),
                 &0,
             );
@@ -70,7 +72,9 @@ configurations!(
                 &Err(EngineError::Cancelled),
             );
             failures.same(
-                &format!("E1 {config} submitted() after run_schedule"),
+                &format!(
+                    "E1 {config} submitted() after run_schedule: no job, the token is cancelled before the first job"
+                ),
                 &executor.submitted(),
                 &0,
             );
@@ -81,7 +85,8 @@ configurations!(
             let handle = engine.spawn_run(Arc::clone(&graph), StaticScheduler);
             let spawned = timeout(LIMIT, handle)
                 .await
-                .context("E1: spawn_run has no end")??
+                .context("E1: spawn_run has no end")?
+                .context("E1: the task of the run did not end with a value")?
                 .map(|outcome| outcome.message_count());
             failures.same(
                 &format!("E1 {config} spawn_run under a cancelled token"),
@@ -89,7 +94,9 @@ configurations!(
                 &Err(EngineError::Cancelled),
             );
             failures.same(
-                &format!("E1 {config} submitted() after spawn_run"),
+                &format!(
+                    "E1 {config} submitted() after spawn_run: no job, the token is cancelled before the first job"
+                ),
                 &executor.submitted(),
                 &0,
             );
@@ -121,7 +128,8 @@ configurations!(
         let handle = engine.spawn_run(graph, StaticScheduler);
         let result = timeout(LIMIT, handle)
             .await
-            .context("E2: spawn_run has no end")??
+            .context("E2: spawn_run has no end")?
+            .context("E2: the task of the run did not end with a value")?
             .map(|outcome| outcome.message_count());
         let mut failures = Failures::default();
         failures.same(
@@ -131,10 +139,10 @@ configurations!(
         );
         failures.same(
             &format!(
-                "E2 {config} submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules cancel"
+                "E2 {config} submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, where the rules of level 1 cancel"
             ),
             &executor.submitted(),
-            &3,
+            &2,
         );
         failures.finish()
     }
@@ -176,7 +184,7 @@ async fn levels_in_the_wrong_order() -> anyhow::Result<()> {
         }),
     );
     failures.same(
-        "E3 submitted(): 1 job of the index + 1 job of level 0, before the read of level 1 fails",
+        "E3 submitted(): 1 job of the index + 1 job of the levels and the beliefs, where the read of level 1 fails",
         &executor.submitted(),
         &2,
     );
@@ -197,7 +205,6 @@ async fn message_left_out() -> anyhow::Result<()> {
         held == 11,
         "fixture: the levels hold {held} messages, expected 11"
     );
-    let level_count = levels.len();
     let result = scheduled("E4", &executor, &graph, levels).await?;
     let mut failures = Failures::default();
     failures.same(
@@ -209,9 +216,9 @@ async fn message_left_out() -> anyhow::Result<()> {
         }),
     );
     failures.same(
-        "E4 submitted(): 1 job of the index + 1 job for each level, before the read of the beliefs fails",
+        "E4 submitted(): 1 job of the index + 1 job of the levels and the beliefs, where the read of the beliefs fails",
         &executor.submitted(),
-        &(1 + level_count),
+        &2,
     );
     failures.finish()
 }
@@ -230,7 +237,11 @@ async fn schedule_of_another_graph() -> anyhow::Result<()> {
             message: vf(&star_graph, 3, 2)?,
         }),
     );
-    failures.same("E5 submitted()", &executor.submitted(), &1);
+    failures.same(
+        "E5 submitted(): 1 job of the index + 1 job of the levels and the beliefs, where the read of level 0 fails",
+        &executor.submitted(),
+        &2,
+    );
     failures.finish()
 }
 
@@ -264,9 +275,9 @@ async fn message_outside_a_scope() -> anyhow::Result<()> {
         }),
     );
     failures.same(
-        "submitted() after the level v0→f0, v0→f1",
+        "submitted() after the level v0→f0, v0→f1: 1 job of the index + 1 job of the levels and the beliefs, where the read of level 0 fails",
         &first.submitted(),
-        &1,
+        &2,
     );
     failures.same(
         "star with the levels v0→f0 and f1→v0, where the scope of factor 1 does not hold variable 0",
@@ -276,7 +287,7 @@ async fn message_outside_a_scope() -> anyhow::Result<()> {
         }),
     );
     failures.same(
-        "submitted() after the levels v0→f0 and f1→v0",
+        "submitted() after the levels v0→f0 and f1→v0: 1 job of the index + 1 job of the levels and the beliefs, where the read of level 1 fails",
         &second.submitted(),
         &2,
     );
@@ -285,6 +296,32 @@ async fn message_outside_a_scope() -> anyhow::Result<()> {
 
 #[tokio::test(flavor = "current_thread")]
 async fn message_in_two_levels() -> anyhow::Result<()> {
+    static ENTRIES: AtomicUsize = AtomicUsize::new(0);
+
+    /// A carrier over `Exact` whose `zero` and `one` each add 1 to `ENTRIES`.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Counted(Exact);
+
+    impl Semiring for Counted {
+        fn zero() -> Self {
+            ENTRIES.fetch_add(1, Ordering::SeqCst);
+            Self(<Exact as Semiring>::zero())
+        }
+
+        fn one() -> Self {
+            ENTRIES.fetch_add(1, Ordering::SeqCst);
+            Self(<Exact as Semiring>::one())
+        }
+
+        fn add(&self, other: &Self) -> Self {
+            Self(<Exact as Semiring>::add(&self.0, &other.0))
+        }
+
+        fn mul(&self, other: &Self) -> Self {
+            Self(<Exact as Semiring>::mul(&self.0, &other.0))
+        }
+    }
+
     let model = star();
     let graph = model.graph(Exact::clone)?;
     let executor = Arc::new(Executor::with_num_threads(4)?);
@@ -294,7 +331,6 @@ async fn message_in_two_levels() -> anyhow::Result<()> {
         .cloned()
         .context("fixture: the star has no level 1")?;
     levels.insert(2, again);
-    let level_count = levels.len();
     let result = run_schedule(
         Arc::clone(&executor),
         Arc::clone(&graph),
@@ -312,9 +348,38 @@ async fn message_in_two_levels() -> anyhow::Result<()> {
         &Ok((12, model.marginals.clone())),
     );
     failures.same(
-        "star with the levels 0, 1, 1, 2, 3: submitted(), levels + 2",
+        "star with the levels 0, 1, 1, 2, 3: submitted(), 1 job of the index + 1 job of the levels and the beliefs",
         &executor.submitted(),
-        &(level_count + 2),
+        &2,
+    );
+    let counted = model.graph(|entry| Counted(entry.clone()))?;
+    let mut counted_levels = star_levels(&counted)?;
+    let again = counted_levels
+        .get(1)
+        .cloned()
+        .context("fixture: the star over the counting carrier has no level 1")?;
+    counted_levels.insert(2, again);
+    let before = ENTRIES.load(Ordering::SeqCst);
+    let counted_run = run_schedule(
+        Arc::new(Executor::with_num_threads(4)?),
+        counted,
+        Schedule::from_levels(counted_levels),
+        CancellationToken::new(),
+    );
+    let counted_result = timeout(LIMIT, counted_run)
+        .await
+        .context("star with level 1 twice, over the counting carrier: run_schedule has no end")?
+        .map(|outcome| outcome.message_count());
+    let entries = ENTRIES.load(Ordering::SeqCst) - before;
+    failures.same(
+        "star with the levels 0, 1, 1, 2, 3, over the counting carrier: message count",
+        &counted_result,
+        &Ok(12),
+    );
+    failures.same(
+        "star with the levels 0, 1, 1, 2, 3: calls of zero and one, 1 for each rule call: 3 messages in each of the 5 listed levels + 4 beliefs",
+        &entries,
+        &19,
     );
     failures.finish()
 }
@@ -338,7 +403,8 @@ async fn rule_error_of_a_message_job() -> anyhow::Result<()> {
     let handle = engine.spawn_run(graph, StaticScheduler);
     let result = timeout(LIMIT, handle)
         .await
-        .context("cardinalities [usize::MAX, 0]: spawn_run has no end")??
+        .context("cardinalities [usize::MAX, 0]: spawn_run has no end")?
+        .context("cardinalities [usize::MAX, 0]: the task of the run did not end with a value")?
         .map(|outcome| outcome.message_count());
     let mut failures = Failures::default();
     failures.same(
@@ -359,7 +425,7 @@ async fn rule_error_of_a_message_job() -> anyhow::Result<()> {
         &Some("a rule or normalize returned an error in the job of the message v0→f0".to_owned()),
     );
     failures.same(
-        "cardinalities [usize::MAX, 0] with one factor on [0, 1]: submitted(), 1 job of the schedule and the index + 1 job of level 0, whose rule of v0→f0 returns Err",
+        "cardinalities [usize::MAX, 0] with one factor on [0, 1]: submitted(), 1 job of the schedule and the index + 1 job of the levels and the beliefs, where the rule of v0→f0 in level 0 returns Err",
         &executor.submitted(),
         &2,
     );
@@ -403,7 +469,7 @@ async fn rule_error_of_a_belief_job() -> anyhow::Result<()> {
         ),
     );
     failures.same(
-        "cardinalities [usize::MAX] with no factor and a schedule of 0 levels: submitted()",
+        "cardinalities [usize::MAX] with no factor and a schedule of 0 levels: submitted(), 1 job of the index + 1 job of the levels and the beliefs, where the rule of the belief returns Err",
         &executor.submitted(),
         &2,
     );
@@ -506,7 +572,9 @@ async fn level_awaits_a_job_at_the_gate_after_an_error() -> anyhow::Result<()> {
         tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(1)),
     )
     .await
-    .context("A1: the wait at the gate has no end")???;
+    .context("A1: the wait at the gate has no end")?
+    .context("A1: the task of the wait at the gate did not end with a value")?
+    .context("A1: the wait at the gate returned an error")?;
     let early = timeout(Duration::from_millis(50), &mut task).await;
     let mut failures = Failures::default();
     failures.same(
@@ -533,9 +601,9 @@ async fn level_awaits_a_job_at_the_gate_after_an_error() -> anyhow::Result<()> {
         &4,
     );
     failures.same(
-        "A1 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rule of f1→v0 returns Err",
+        "A1 submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, where the rule of f1→v0 in level 1 returns Err",
         &executor.submitted(),
-        &3,
+        &2,
     );
     failures.finish()
 }
@@ -567,9 +635,9 @@ async fn panic_of_a_later_job_comes_before_an_error() -> anyhow::Result<()> {
         &"JoinError with is_panic(), payload: planted panic in mul",
     );
     failures.same(
-        "A2 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules return Err and panic",
+        "A2 submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, where the rules of level 1 return Err and panic",
         &executor.submitted(),
-        &3,
+        &2,
     );
     failures.finish()
 }
@@ -692,7 +760,9 @@ async fn shutdown_awaits_a_job_at_the_gate_after_an_error() -> anyhow::Result<()
         tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(1)),
     )
     .await
-    .context("A3: the wait at the gate has no end")???;
+    .context("A3: the wait at the gate has no end")?
+    .context("A3: the task of the wait at the gate did not end with a value")?
+    .context("A3: the wait at the gate returned an error")?;
     let first = timeout(Duration::from_millis(50), engine.shutdown()).await;
     let mut failures = Failures::default();
     failures.same(
@@ -717,9 +787,9 @@ async fn shutdown_awaits_a_job_at_the_gate_after_an_error() -> anyhow::Result<()
     };
     failures.same("A3 run result", &result, &Err(expected));
     failures.same(
-        "A3 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rule of f1→v0 returns Err",
+        "A3 submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, where the rule of f1→v0 in level 1 returns Err",
         &executor.submitted(),
-        &3,
+        &2,
     );
     failures.finish()
 }
@@ -753,7 +823,8 @@ async fn cancel_in_a_level_stops_its_later_job() -> anyhow::Result<()> {
     let handle = engine.spawn_run(graph, StaticScheduler);
     let result = timeout(LIMIT, handle)
         .await
-        .context("B1: spawn_run has no end")??
+        .context("B1: spawn_run has no end")?
+        .context("B1: the task of the run did not end with a value")?
         .map(|outcome| outcome.message_count());
     let mut failures = Failures::default();
     failures.same(
@@ -767,9 +838,9 @@ async fn cancel_in_a_level_stops_its_later_job() -> anyhow::Result<()> {
         &4,
     );
     failures.same(
-        "B1 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose first rule cancels",
+        "B1 submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, where the first rule of level 1 cancels",
         &executor.submitted(),
-        &3,
+        &2,
     );
     failures.finish()
 }
@@ -797,7 +868,8 @@ async fn cancel_in_the_beliefs_stops_a_later_job() -> anyhow::Result<()> {
     let handle = engine.spawn_run(graph, StaticScheduler);
     let result = timeout(LIMIT, handle)
         .await
-        .context("B2: spawn_run has no end")??
+        .context("B2: spawn_run has no end")?
+        .context("B2: the task of the run did not end with a value")?
         .map(|outcome| outcome.message_count());
     let mut failures = Failures::default();
     failures.same(
@@ -811,9 +883,9 @@ async fn cancel_in_the_beliefs_stops_a_later_job() -> anyhow::Result<()> {
         &2,
     );
     failures.same(
-        "B2 submitted(): 1 job of the schedule and the index + 1 job for each of the 2 levels + 1 job of the beliefs, whose first rule cancels",
+        "B2 submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, where the first rule of the beliefs cancels",
         &executor.submitted(),
-        &4,
+        &2,
     );
     failures.finish()
 }
@@ -830,7 +902,6 @@ async fn cancel_in_the_last_level_stops_before_the_beliefs() -> anyhow::Result<(
     });
     let graph = pair(|entry| GateThenCancelOnMul(entry.clone()))?;
     let schedule = tendrel_graph::levels(&graph)?;
-    let level_count = schedule.levels().len();
     let executor = Arc::new(Executor::with_num_threads(4)?);
     let token = CancellationToken::new();
     anyhow::ensure!(
@@ -843,11 +914,14 @@ async fn cancel_in_the_last_level_stops_before_the_beliefs() -> anyhow::Result<(
         tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(2)),
     )
     .await
-    .context("B3: the wait at the gate has no end")???;
+    .context("B3: the wait at the gate has no end")?
+    .context("B3: the task of the wait at the gate did not end with a value")?
+    .context("B3: the wait at the gate returned an error")?;
     GATE.open();
     let result = timeout(LIMIT, task)
         .await
-        .context("B3: run_schedule has no end after the gate opened")??
+        .context("B3: run_schedule has no end after the gate opened")?
+        .context("B3: the task of the run did not end with a value")?
         .map(|outcome| outcome.message_count());
     let mut failures = Failures::default();
     failures.same(
@@ -861,9 +935,9 @@ async fn cancel_in_the_last_level_stops_before_the_beliefs() -> anyhow::Result<(
         &Err(EngineError::Cancelled),
     );
     failures.same(
-        "B3 submitted(): 1 job of the index + 1 job for each level, the last of which cancels before the beliefs",
+        "B3 submitted(): 1 job of the index + 1 job of the levels and the beliefs, where the rules of the last level cancel",
         &executor.submitted(),
-        &(1 + level_count),
+        &2,
     );
     failures.finish()
 }
@@ -891,11 +965,14 @@ async fn cancel_in_a_level_stops_before_the_next_level() -> anyhow::Result<()> {
         tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(3)),
     )
     .await
-    .context("B4: the wait at the gate has no end")???;
+    .context("B4: the wait at the gate has no end")?
+    .context("B4: the task of the wait at the gate did not end with a value")?
+    .context("B4: the wait at the gate returned an error")?;
     GATE.open();
     let result = timeout(LIMIT, task)
         .await
-        .context("B4: run has no end after the gate opened")??
+        .context("B4: run has no end after the gate opened")?
+        .context("B4: the task of the run did not end with a value")?
         .map(|outcome| outcome.message_count());
     let mut failures = Failures::default();
     failures.same(
@@ -909,9 +986,9 @@ async fn cancel_in_a_level_stops_before_the_next_level() -> anyhow::Result<()> {
         &Err(EngineError::Cancelled),
     );
     failures.same(
-        "B4 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules cancel",
+        "B4 submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, where the rules of level 1 cancel",
         &executor.submitted(),
-        &3,
+        &2,
     );
     failures.finish()
 }
@@ -930,7 +1007,6 @@ async fn last_belief_input_left_out() -> anyhow::Result<()> {
         held == 11,
         "fixture: the levels hold {held} messages, expected 11"
     );
-    let level_count = levels.len();
     let result = scheduled("E4b", &executor, &graph, levels).await?;
     let mut failures = Failures::default();
     failures.same(
@@ -942,9 +1018,9 @@ async fn last_belief_input_left_out() -> anyhow::Result<()> {
         }),
     );
     failures.same(
-        "E4b submitted(): 1 job of the index + 1 job for each level, before the read of the beliefs fails",
+        "E4b submitted(): 1 job of the index + 1 job of the levels and the beliefs, where the read of the beliefs fails",
         &executor.submitted(),
-        &(1 + level_count),
+        &2,
     );
     failures.finish()
 }
@@ -984,7 +1060,7 @@ async fn run_schedule_on_a_graph_that_is_not_a_tree() -> anyhow::Result<()> {
         &Err(EngineError::Schedule(ScheduleError::NotATree)),
     );
     failures.same(
-        "submitted() after run_schedule on the triangle K",
+        "submitted() after run_schedule on the triangle K: 1 job of the index, where the run ends at the is_tree() check",
         &after_triangle,
         &1,
     );
@@ -999,7 +1075,7 @@ async fn run_schedule_on_a_graph_that_is_not_a_tree() -> anyhow::Result<()> {
         &Err(EngineError::Schedule(ScheduleError::NotATree)),
     );
     failures.same(
-        "submitted() after run_schedule on the cardinalities [2, 2] with factors on [0] and on [1]",
+        "submitted() after run_schedule on the cardinalities [2, 2] with factors on [0] and on [1]: 1 job of the index, where the run ends at the is_tree() check",
         &second.submitted(),
         &1,
     );
@@ -1042,9 +1118,9 @@ async fn panic_in_mul_reaches_the_join_handle() -> anyhow::Result<()> {
         &"JoinError with is_panic(), payload: planted panic in mul",
     );
     failures.same(
-        "E6 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules panic",
+        "E6 submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, where the rules of level 1 panic",
         &executor.submitted(),
-        &3,
+        &2,
     );
     failures.finish()
 }
@@ -1073,9 +1149,9 @@ fn panic_in_mul_reaches_the_calling_thread() -> anyhow::Result<()> {
         &"panic: planted panic in mul",
     );
     failures.same(
-        "E7 submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, whose rules panic",
+        "E7 submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, where the rules of level 1 panic",
         &executor.submitted(),
-        &3,
+        &2,
     );
     failures.finish()
 }
@@ -1088,7 +1164,8 @@ async fn triangle_is_not_a_tree() -> anyhow::Result<()> {
     let handle = engine.spawn_run(graph, StaticScheduler);
     let result = timeout(LIMIT, handle)
         .await
-        .context("E8: spawn_run has no end")??
+        .context("E8: spawn_run has no end")?
+        .context("E8: the task of the run did not end with a value")?
         .map(|outcome| outcome.message_count());
     let mut failures = Failures::default();
     failures.same(
@@ -1096,6 +1173,10 @@ async fn triangle_is_not_a_tree() -> anyhow::Result<()> {
         &result,
         &Err(EngineError::Schedule(ScheduleError::NotATree)),
     );
-    failures.same("E8 submitted()", &executor.submitted(), &1);
+    failures.same(
+        "E8 submitted(): 1 job of the schedule and the index, where the scheduler returns Err",
+        &executor.submitted(),
+        &1,
+    );
     failures.finish()
 }

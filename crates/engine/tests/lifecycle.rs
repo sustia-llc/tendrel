@@ -32,7 +32,11 @@ async fn shutdown_with_no_run() -> anyhow::Result<()> {
     );
     let second = timeout(LIMIT, engine.shutdown()).await;
     failures.same("L1 second shutdown returns", &second.is_ok(), &true);
-    failures.same("L1 submitted()", &executor.submitted(), &0);
+    failures.same(
+        "L1 submitted() after two shutdowns: no run, no job",
+        &executor.submitted(),
+        &0,
+    );
     failures.finish()
 }
 
@@ -47,7 +51,8 @@ async fn spawn_run_after_shutdown() -> anyhow::Result<()> {
     let handle = engine.spawn_run(graph, StaticScheduler);
     let result = timeout(LIMIT, handle)
         .await
-        .context("L2: spawn_run has no end")??
+        .context("L2: spawn_run has no end")?
+        .context("L2: the task of the run did not end with a value")?
         .map(|outcome| outcome.message_count());
     let mut failures = Failures::default();
     failures.same(
@@ -55,7 +60,11 @@ async fn spawn_run_after_shutdown() -> anyhow::Result<()> {
         &result,
         &Err(EngineError::Cancelled),
     );
-    failures.same("L2 submitted() after spawn_run", &executor.submitted(), &0);
+    failures.same(
+        "L2 submitted() after spawn_run: no job, the token is cancelled before the first job",
+        &executor.submitted(),
+        &0,
+    );
     failures.finish()
 }
 
@@ -77,7 +86,9 @@ configurations!(
             tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(1)),
         )
         .await
-        .context("L3: the wait at the gate has no end")???;
+        .context("L3: the wait at the gate has no end")?
+        .context("L3: the task of the wait at the gate did not end with a value")?
+        .context("L3: no job came to the gate")?;
         let mut failures = Failures::default();
         failures.same(
             &format!("L3 {config} a job is at the gate before shutdown"),
@@ -117,10 +128,10 @@ configurations!(
         );
         failures.same(
             &format!(
-                "L3 {config} submitted(): 1 job of the schedule and the index + 1 job of level 0 + 1 job of level 1, at the gate across the cancel"
+                "L3 {config} submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, at the gate across the cancel"
             ),
             &executor.submitted(),
-            &3,
+            &2,
         );
         failures.finish()
     }
@@ -148,7 +159,9 @@ async fn running_and_is_closed() -> anyhow::Result<()> {
         tokio::task::spawn_blocking(|| GATE.highest_after_wait_for(1)),
     )
     .await
-    .context("L5: the wait at the gate has no end")???;
+    .context("L5: the wait at the gate has no end")?
+    .context("L5: the task of the wait at the gate did not end with a value")?
+    .context("L5: no job came to the gate")?;
     failures.same(
         "L5 a job is at the gate before the reads",
         &(at_gate >= 1),

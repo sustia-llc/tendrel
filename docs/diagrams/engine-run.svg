@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 1280 664" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="engine-run-title engine-run-desc" id="engine-run-root">
         <title id="engine-run-title">The four crates and the steps of one engine run</title>
-        <desc id="engine-run-desc">tendrel-rules depends on tendrel-core and tendrel-graph, and tendrel-engine depends on the three of them. One run of the engine submits one job for the schedule, then one job for each level in order, which runs the rule of each message of the level, then one job that runs the rule of each belief, and returns an Outcome.</desc>
+        <desc id="engine-run-desc">tendrel-rules depends on tendrel-core and tendrel-graph, and tendrel-engine depends on the three of them. One run of the engine submits one job for the schedule, then one job that runs the rule of each message of each level in order and then the rule of each belief, and returns an Outcome.</desc>
         <defs>
           <marker id="engine-run-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
         </defs>
@@ -68,7 +68,7 @@
         <rect x="64" y="410" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
         <text x="84" y="419" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STEP 1</text>
         <text x="184" y="442" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Schedule</text>
-        <text x="184" y="457" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1 job: scheduler.schedule,</text>
+        <text x="184" y="457" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">job 1: scheduler.schedule,</text>
         <text x="184" y="469" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">then graph.incidence()</text>
         <text x="184" y="481" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">StaticScheduler: levels(graph)</text>
 
@@ -78,8 +78,8 @@
         <rect x="376" y="410" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
         <text x="396" y="419" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STEP 2</text>
         <text x="496" y="442" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Each level, in order</text>
-        <text x="496" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">read the inputs of the level</text>
-        <text x="496" y="474" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1 job: the rule of each message</text>
+        <text x="496" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">job 2: read the inputs of the level,</text>
+        <text x="496" y="474" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">run the rule of each message</text>
 
         <!-- Step: beliefs -->
         <rect x="680" y="404" width="256" height="88" rx="6" fill="#f5f5f5"/>
@@ -87,8 +87,8 @@
         <rect x="688" y="410" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
         <text x="708" y="419" fill="#2d3142" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STEP 3</text>
         <text x="808" y="442" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Beliefs</text>
-        <text x="808" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">read the inputs of each belief</text>
-        <text x="808" y="474" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1 job: the rule of each variable</text>
+        <text x="808" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">job 2: read the inputs of each belief,</text>
+        <text x="808" y="474" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">run the rule of each variable</text>
 
         <!-- Value: Outcome -->
         <rect x="992" y="404" width="232" height="88" rx="6" fill="#f5f5f5"/>
@@ -101,7 +101,7 @@
 
         <!-- Caption -->
         <text x="40" y="552" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">A job runs on the rayon pool of the Executor. Engine::spawn_run spawns one run as a tokio task.</text>
-        <text x="40" y="572" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">The run reads the token before step 1, before each level and before step 3; a cancelled token returns Cancelled.</text>
+        <text x="40" y="572" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">The run reads the token before step 1. Job 2 reads a child of it before each level, each rule and step 3; a cancelled token returns Cancelled.</text>
 
         <!-- Legend strip -->
         <line x1="40" y1="604" x2="1240" y2="604" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>

@@ -1,4 +1,4 @@
-//! Runs of the engine with the static scheduler. On the chain, the star and T3 in each configuration: the beliefs against the hand marginals and against `brute_force_marginal`, the count of pool calls, and each message against the rounds from the unit messages. On the chain and the star in each configuration: each message against its hand value. Also the runtime and the pool of each configuration, a `run` and a `run_schedule` of the star with no tokio runtime, `spawn_run` with no tokio runtime, the count of jobs at a gate together, one variable with no factor, a variable of cardinality 0, and the rows that pin the shared helpers.
+//! Runs of the engine with the static scheduler. On the chain, the star and T3 in each configuration: the beliefs against the hand marginals and against `brute_force_marginal`, the count of pool calls, the rule entries of one run over a carrier that counts its calls of `zero` and of `one`, and each message against the rounds from the unit messages. On the chain and the star in each configuration: each message against its hand value. Also the runtime and the pool of each configuration, a `run` and a `run_schedule` of the star with no tokio runtime, `spawn_run` with no tokio runtime, the count of jobs at a gate together, one variable with no factor, a variable of cardinality 0, the rule entries of one direct call of each rule on that carrier, and the rows that pin the shared helpers.
 
 #[macro_use]
 mod common;
@@ -6,28 +6,63 @@ mod common;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use anyhow::Context;
 use common::{
-    Failures, Gate, LIMIT, Model, block_on, block_on_within, chain, check_configuration, fv, ints,
-    payload_text, q, rounds, show, star, star_levels, t3, var, vf,
+    Failures, Gate, LIMIT, Model, block_on, block_on_within, chain, check_configuration, fac, fv,
+    ints, payload_text, q, rounds, show, star, star_levels, t3, var, vf,
 };
-use tendrel_core::Exact;
+use tendrel_core::{Exact, Semiring};
 use tendrel_engine::{Engine, Executor, Outcome, StaticScheduler, run, run_schedule};
 use tendrel_graph::{FactorGraph, MessageId, Schedule, levels};
-use tendrel_rules::brute_force_marginal;
+use tendrel_rules::{
+    RulesError, belief, brute_force_marginal, factor_to_variable, variable_to_factor,
+};
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
+/// Defines the carrier `$name` over `Exact`. Its `add` and its `mul` give the `Exact` result, and its `zero` and its `one` each add 1 to the count `$count` first.
+macro_rules! carrier_with_entry_count {
+    ($name:ident, $count:ident) => {
+        #[derive(Debug, Clone, PartialEq)]
+        struct $name(tendrel_core::Exact);
+
+        impl tendrel_core::Semiring for $name {
+            fn zero() -> Self {
+                $count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Self(<tendrel_core::Exact as tendrel_core::Semiring>::zero())
+            }
+
+            fn one() -> Self {
+                $count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Self(<tendrel_core::Exact as tendrel_core::Semiring>::one())
+            }
+
+            fn add(&self, other: &Self) -> Self {
+                Self(<tendrel_core::Exact as tendrel_core::Semiring>::add(
+                    &self.0, &other.0,
+                ))
+            }
+
+            fn mul(&self, other: &Self) -> Self {
+                Self(<tendrel_core::Exact as tendrel_core::Semiring>::mul(
+                    &self.0, &other.0,
+                ))
+            }
+        }
+    };
+}
+
 /// One run of `graph` through `Engine::spawn_run` with the static scheduler, on a new pool of `pool` threads. The result is the executor and the outcome. It is `Err` when the task has no end within `LIMIT`, when the task panics, and when the run returns an error.
-async fn spawned(
+async fn spawned<R: Semiring + 'static>(
     what: &str,
-    graph: &Arc<FactorGraph<Exact>>,
+    graph: &Arc<FactorGraph<R>>,
     pool: usize,
-) -> anyhow::Result<(Arc<Executor>, Outcome<Exact>)> {
+) -> anyhow::Result<(Arc<Executor>, Outcome<R>)> {
     let executor = Arc::new(Executor::with_num_threads(pool)?);
     let engine = Engine::new(Arc::clone(&executor));
     let handle = engine.spawn_run(Arc::clone(graph), StaticScheduler);
@@ -112,28 +147,52 @@ configurations!(t3_ct_pool1, t3_ct_pool4, t3_mt_pool4, |config, pool| {
     marginals(&t3(), config, pool).await
 });
 
-async fn submitted(
+/// The rows of R2 for `model` on a pool of `pool` threads. One run over `Exact`: `submitted()`, and the sum of 1, the message count and the belief count against `sum`. One run of the graph of `model` with the lift `lift` to a carrier that adds 1 to `entries` in each call of its `zero` and of its `one`: the growth of `entries` over the run against `rule_entries`, and the message count plus the belief count of that run against `rule_entries`.
+async fn submitted<R: Semiring + 'static>(
     model: &Model,
     config: &str,
     pool: usize,
-    levels: usize,
     sum: usize,
+    lift: impl Fn(&Exact) -> R,
+    entries: &AtomicUsize,
+    rule_entries: usize,
 ) -> anyhow::Result<()> {
     let what = format!("R2 {} {config}", model.name);
     let graph = model.graph(Exact::clone)?;
     let (executor, outcome) = spawned(&what, &graph, pool).await?;
+    let counting = model.graph(lift)?;
+    let before = entries.load(Ordering::SeqCst);
+    let (_, counted) = spawned(
+        &format!("{what}, the run over the counting carrier"),
+        &counting,
+        pool,
+    )
+    .await?;
+    let grown = entries.load(Ordering::SeqCst) - before;
     let mut failures = Failures::default();
     failures.same(
         &format!(
-            "{what} submitted() after one run: 1 job of the schedule and the index + 1 job for each of the {levels} levels of the static schedule + 1 job of the beliefs"
+            "{what} submitted() after one run: 1 job of the schedule and the index + 1 job of the levels and the beliefs"
         ),
         &executor.submitted(),
-        &(levels + 2),
+        &2,
     );
     failures.same(
         &format!("{what} sum of 1, message_count() and the belief count"),
         &(1 + outcome.message_count() + outcome.beliefs().len()),
         &sum,
+    );
+    failures.same(
+        &format!(
+            "{what} rule entries of one run over the counting carrier: 1 call of zero or of one in the rule of each message and of each belief"
+        ),
+        &grown,
+        &rule_entries,
+    );
+    failures.same(
+        &format!("{what} message_count() + the belief count of the run over the counting carrier"),
+        &(counted.message_count() + counted.beliefs().len()),
+        &rule_entries,
     );
     failures.finish()
 }
@@ -142,21 +201,36 @@ configurations!(
     submitted_chain_ct_pool1,
     submitted_chain_ct_pool4,
     submitted_chain_mt_pool4,
-    |config, pool| submitted(&chain(), config, pool, 4, 12).await
+    |config, pool| {
+        static ENTRIES: AtomicUsize = AtomicUsize::new(0);
+        carrier_with_entry_count!(Entered, ENTRIES);
+        let lift = |entry: &Exact| Entered(entry.clone());
+        submitted(&chain(), config, pool, 12, lift, &ENTRIES, 8 + 3).await
+    }
 );
 
 configurations!(
     submitted_star_ct_pool1,
     submitted_star_ct_pool4,
     submitted_star_mt_pool4,
-    |config, pool| submitted(&star(), config, pool, 4, 17).await
+    |config, pool| {
+        static ENTRIES: AtomicUsize = AtomicUsize::new(0);
+        carrier_with_entry_count!(Entered, ENTRIES);
+        let lift = |entry: &Exact| Entered(entry.clone());
+        submitted(&star(), config, pool, 17, lift, &ENTRIES, 12 + 4).await
+    }
 );
 
 configurations!(
     submitted_t3_ct_pool1,
     submitted_t3_ct_pool4,
     submitted_t3_mt_pool4,
-    |config, pool| submitted(&t3(), config, pool, 5, 17).await
+    |config, pool| {
+        static ENTRIES: AtomicUsize = AtomicUsize::new(0);
+        carrier_with_entry_count!(Entered, ENTRIES);
+        let lift = |entry: &Exact| Entered(entry.clone());
+        submitted(&t3(), config, pool, 17, lift, &ENTRIES, 12 + 4).await
+    }
 );
 
 /// Messages with their hand values.
@@ -298,9 +372,9 @@ fn star_with_no_runtime() -> anyhow::Result<()> {
         outcome.beliefs(),
     );
     failures.same(
-        "R5 star, run under a hand block_on, submitted(): 1 job of the schedule and the index + 4 levels of the static schedule of the star + 1 job of the beliefs",
+        "R5 star, run under a hand block_on, submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs",
         &executor.submitted(),
-        &6,
+        &2,
     );
     failures.finish()
 }
@@ -310,12 +384,10 @@ fn star_schedule_with_no_runtime() -> anyhow::Result<()> {
     let model = star();
     let graph = model.graph(Exact::clone)?;
     let executor = Arc::new(Executor::with_num_threads(4)?);
-    let levels = star_levels(&graph)?;
-    let level_count = levels.len();
     let future = run_schedule(
         Arc::clone(&executor),
         Arc::clone(&graph),
-        Schedule::from_levels(levels),
+        Schedule::from_levels(star_levels(&graph)?),
         CancellationToken::new(),
     );
     let outcome = match catch_unwind(AssertUnwindSafe(|| block_on(future))) {
@@ -337,9 +409,9 @@ fn star_schedule_with_no_runtime() -> anyhow::Result<()> {
         outcome.beliefs(),
     );
     failures.same(
-        "R5b star, run_schedule under a hand block_on, submitted(), levels + 2",
+        "R5b star, run_schedule under a hand block_on, submitted(): 1 job of the index + 1 job of the levels and the beliefs",
         &executor.submitted(),
-        &(level_count + 2),
+        &2,
     );
     failures.finish()
 }
@@ -362,7 +434,11 @@ fn spawn_run_with_no_runtime_panics() -> anyhow::Result<()> {
         "R6 spawn_run with no tokio runtime: observed `{observed}`, expected a panic whose text holds `there is no reactor running`"
     );
     let mut failures = Failures::default();
-    failures.same("R6 submitted()", &executor.submitted(), &0);
+    failures.same(
+        "R6 submitted() after the panic of spawn_run: no run, no job",
+        &executor.submitted(),
+        &0,
+    );
     failures.finish()
 }
 
@@ -430,7 +506,11 @@ async fn one_variable_with_no_factor() -> anyhow::Result<()> {
         &brute,
     );
     failures.same("R8 message count", &outcome.message_count(), &0);
-    failures.same("R8 submitted()", &executor.submitted(), &2);
+    failures.same(
+        "R8 submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs, with a schedule of no level",
+        &executor.submitted(),
+        &2,
+    );
     failures.finish()
 }
 
@@ -463,10 +543,71 @@ async fn variable_of_cardinality_zero() -> anyhow::Result<()> {
     }
     failures.same("R9 message count", &outcome.message_count(), &4);
     failures.same(
-        "R9 submitted(): 1 job of the schedule and the index + 2 levels of the static schedule + 1 job of the beliefs",
+        "R9 submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs",
         &executor.submitted(),
-        &4,
+        &2,
     );
+    failures.finish()
+}
+
+#[test]
+fn helper_rows_of_the_rule_entries() -> anyhow::Result<()> {
+    static ENTRIES: AtomicUsize = AtomicUsize::new(0);
+    carrier_with_entry_count!(Entered, ENTRIES);
+    /// The growth of `ENTRIES` over one call of `rule`, or `Err` with `what` when the rule returns an error.
+    fn grown(
+        what: &str,
+        rule: impl FnOnce() -> Result<Vec<Entered>, RulesError>,
+    ) -> anyhow::Result<usize> {
+        let before = ENTRIES.load(Ordering::SeqCst);
+        let entries = rule().with_context(|| format!("{what}: the rule returned an error"))?;
+        let after = ENTRIES.load(Ordering::SeqCst);
+        anyhow::ensure!(
+            entries.len() == 2,
+            "{what}: observed a result of {} entries, expected 2",
+            entries.len()
+        );
+        Ok(after - before)
+    }
+    let graph = chain().graph(|entry| Entered(entry.clone()))?;
+    let incidence = graph.incidence()?;
+    let (v0, v1) = (var(&graph, 0)?, var(&graph, 1)?);
+    let f0 = fac(&graph, 0)?;
+    let unit = [Entered(q(1, 1)), Entered(q(1, 1))];
+    let rows = [
+        (
+            "variable_to_factor on v0→f0 of the chain, with no incoming message",
+            grown("variable_to_factor on v0→f0", || {
+                variable_to_factor(&graph, &incidence, v0, f0, &[])
+            })?,
+        ),
+        (
+            "variable_to_factor on v1→f0 of the chain, with one incoming message",
+            grown("variable_to_factor on v1→f0", || {
+                variable_to_factor(&graph, &incidence, v1, f0, &[&unit])
+            })?,
+        ),
+        (
+            "factor_to_variable on f0→v1 of the chain, with one incoming message",
+            grown("factor_to_variable on f0→v1", || {
+                factor_to_variable(&graph, f0, v1, &[&unit])
+            })?,
+        ),
+        (
+            "belief of variable 1 of the chain, with two incoming messages",
+            grown("belief of variable 1", || {
+                belief(&graph, &incidence, v1, &[&unit, &unit])
+            })?,
+        ),
+    ];
+    let mut failures = Failures::default();
+    for (name, observed) in &rows {
+        failures.same(
+            &format!("rule entries of one call of {name}: its one call of zero or of one"),
+            observed,
+            &1,
+        );
+    }
     failures.finish()
 }
 

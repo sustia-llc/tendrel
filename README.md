@@ -18,7 +18,7 @@ example and section numbers.
 
 ## Results
 
-Release `v0.6.12` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.13` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -71,13 +71,13 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.12`, the Lean library holds 98 theorems in eight modules, and
+At `v0.6.13`, the Lean library holds 98 theorems in eight modules, and
 `THEOREM_MAP.md` has 33 rows. Each row pairs one theorem with a Rust test.
 Sixty-five theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and forty-seven are proof steps. Two are facts of `condMean`
 and `condCov` under a homomorphism of fields, and one is the measurability of
-`condMean`. `cargo nextest run` runs 413 tests.
+`condMean`. `cargo nextest run` runs 425 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -91,39 +91,49 @@ schedule. A schedule is a list of levels, and a level is a list of messages.
 input is in level 0, and each other message is one level after the highest
 level of its inputs.
 
-The function `run` has three steps. It submits one job that asks the
-scheduler for the schedule. For each level in order, it reads the inputs of
-the level and submits one job for the level. That job runs the rule of each
-message of the level on the pool. After the last level, it submits one job
-that runs the rule of each belief. A job runs on the rayon thread pool of an
-`Executor`. A run that returns an `Outcome` submits the count of the levels
-plus 2 jobs. The run returns an `Outcome`, with the beliefs and with each
-message.
+The function `run` submits two jobs. The first job asks the scheduler for
+the schedule. The second job does the levels and the beliefs. For each
+level in order, it reads the inputs of the level and runs the rule of each
+message of the level on the pool. After the last level, it runs the rule
+of each belief. A job runs on the rayon thread pool of an `Executor`. A
+run that returns an `Outcome` submits 2 jobs. The run returns an
+`Outcome`, with the beliefs and with each message.
 
 The first job of `run` also builds an `Incidence`, an index of the graph.
 The index lists the factors of each variable and holds the result of the
-tree test. A run reads the inputs of each job from it. The rules
-`variable_to_factor` and `belief` read from it the count of their inputs.
+tree test. A run reads the inputs of each message and of each belief from
+it. The rules `variable_to_factor` and `belief` read from it the count of
+their inputs.
 
 The function `run_schedule` takes a schedule from its caller. It submits
-one job that builds the index, and then does the last two steps. It returns
+one job that builds the index, and then the second job of `run`. It returns
 `NotATree` for a graph that is not a tree. The tree test reserves one list,
 and a refused reservation is `GraphError::Allocation`: `run_schedule`
 returns it in `EngineError::Graph`, and a scheduler returns it in
 `ScheduleError::Graph`.
 
-A run whose future is polled to its end awaits the job of a level before it
-goes on or returns. That job ends after the rule of each message ended.
-Then the first panic of a rule, in list order, resumes in the run. If no
-rule panicked, the first error of a rule returns as `EngineError::Rule`,
-with the message or the variable that failed. A task that is aborted, and a
-future that is dropped, leave their submitted jobs on the pool.
+A run whose future is polled to its end awaits its second job. That job
+goes on to the next level after the rule of each message of a level ended.
+Then the first panic of a rule of the level, in list order, resumes in the
+run. If no rule panicked, the first error of a rule returns as
+`EngineError::Rule`, with the message or the variable that failed. A task
+that is aborted, and a future that is dropped, leave their submitted jobs
+on the pool.
 
-A run reads its cancellation token before the schedule, before each level
-and before the beliefs. The job of a level also reads the token before the
-rule of each message, and calls no rule for a message when it finds the
-token cancelled. If no rule of that level panicked or returned an error,
-the run then returns `Cancelled`.
+A run reads its cancellation token before the schedule. The second job
+reads a child of that token before each level and before the beliefs. It
+also reads the child before the rule of each message and of each belief,
+and calls no rule for one when it finds the child cancelled. If no rule of
+that level panicked or returned an error, the run then returns `Cancelled`.
+A drop of the future while it awaits the second job cancels the child and
+not the token. The job then calls no rule for a message or a belief that
+it starts after the drop, and its result is dropped.
+
+On a pool of 2 or more threads, a thread that waits for the rules of a
+level or of the beliefs can run another job of the same `Executor`. The
+run then ends only after that job returns, and that job can be the second
+job of another run. The test `a_run_waits_for_a_job_of_another_run` holds
+this case.
 
 `run` and `run_schedule` are async functions. The tests
 `star_with_no_runtime` and `star_schedule_with_no_runtime` drive them with

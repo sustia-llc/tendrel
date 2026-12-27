@@ -42,18 +42,31 @@ impl Failures {
     }
 }
 
-/// The counts (variables, levels, messages, pool_calls) of a measurement, or the `Debug` text of the error.
+/// The counts (variables, levels, messages, pool_calls, rule_calls) of a measurement, or the `Debug` text of the error.
 fn counts(
     observed: Result<Measurement, BenchError>,
-) -> Result<(usize, usize, usize, usize), String> {
+) -> Result<(usize, usize, usize, usize, usize), String> {
     observed
-        .map(|m| (m.variables, m.levels, m.messages, m.pool_calls))
+        .map(|m| {
+            (
+                m.variables,
+                m.levels,
+                m.messages,
+                m.pool_calls,
+                m.rule_calls,
+            )
+        })
         .map_err(|error| format!("Err({error:?})"))
 }
 
-/// The hand counts (variables, levels, messages, pool_calls) of a run with `levels` levels, where pool_calls is levels + 2.
-const fn hand(variables: usize, levels: usize, messages: usize) -> (usize, usize, usize, usize) {
-    (variables, levels, messages, levels + 2)
+/// The hand counts (variables, levels, messages, pool_calls, rule_calls) of a run, where pool_calls is 2: 1 job of the schedule and the index + 1 job of the levels and the beliefs.
+const fn hand(
+    variables: usize,
+    levels: usize,
+    messages: usize,
+    rule_calls: usize,
+) -> (usize, usize, usize, usize, usize) {
+    (variables, levels, messages, 2, rule_calls)
 }
 
 /// For an `HmmRead`, its path and whether its source is `NotFound`, and the `Debug` text of each other result.
@@ -93,10 +106,11 @@ fn hmm_cells_give_the_hand_counts() -> anyhow::Result<()> {
             for pool in [1, 2] {
                 failures.same(
                     &format!(
-                        "hmm T 8, K 4, {kind}, {drive}, pool {pool}: the counts (variables, levels, messages, pool_calls = levels + 2) of a measurement whose beliefs are within HMM_BOUND of the posterior file"
+                        "hmm T 8, K 4, {kind}, {drive}, pool {pool}: the counts (variables, levels, messages, pool_calls = 1 job of the schedule and the index + 1 job of the levels and the beliefs, rule_calls = the 46 messages of the schedule + the 8 variables) of a measurement whose beliefs are within HMM_BOUND of the posterior file"
                     ),
                     &counts(measure(&cell(Family::Hmm, 8, 4, kind, drive, pool), 1, 2)),
-                    &Ok(hand(8, 16, 46)),
+                    // The graph has 23 pairs of a factor and a variable of its scope: 1 of the factor of `p0`, 2 of each of the 7 factors of `Tr` and 1 of each of the 8 factors of `Em`. The schedule holds 2 messages for each pair.
+                    &Ok(hand(8, 16, 46, 46 + 8)),
                 );
             }
         }
@@ -515,17 +529,18 @@ fn a_model_error_has_its_text_and_its_source() -> anyhow::Result<()> {
 #[test]
 fn build_run_normalized_gives_the_counts_of_run_normalized() -> anyhow::Result<()> {
     let mut failures = Failures::default();
+    // rule_calls is the messages of the schedule, 2 for each pair of a factor and a variable of its scope, + the variables: 14 pairs in the chain, 28 in the tree and 16 in the star.
     let models = [
-        (Family::Chain, 8, hand(8, 14, 28)),
-        (Family::Tree, 3, hand(15, 12, 56)),
-        (Family::Star, 9, hand(9, 4, 32)),
+        (Family::Chain, 8, hand(8, 14, 28, 28 + 8)),
+        (Family::Tree, 3, hand(15, 12, 56, 56 + 15)),
+        (Family::Star, 9, hand(9, 4, 32, 32 + 9)),
     ];
     for (family, size, expected) in models {
         for drive in [Drive::Spawned, Drive::Direct] {
             for kind in [Kind::RunNormalized, Kind::BuildRunNormalized] {
                 failures.same(
                     &format!(
-                        "uniform_{family}({size}, 2), {kind}, {drive}, pool 2: the counts (variables, levels, messages, pool_calls = levels + 2) of a measurement whose beliefs hold the hand value"
+                        "uniform_{family}({size}, 2), {kind}, {drive}, pool 2: the counts (variables, levels, messages, pool_calls = 1 job of the schedule and the index + 1 job of the levels and the beliefs, rule_calls = messages of the schedule + variables) of a measurement whose beliefs hold the hand value"
                     ),
                     &counts(measure(&cell(family, size, 2, kind, drive, 2), 1, 2)),
                     &Ok(expected),

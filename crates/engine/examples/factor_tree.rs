@@ -43,8 +43,8 @@ const MARGINALS: [[i64; 2]; 5] = [
 /// The expected count of the messages of the run: 2 for each of the 9 pairs of a factor and a variable of its scope.
 const MESSAGES: usize = 18;
 
-/// The expected count of the pool calls of the run: 1 job for the schedule and the index, 1 job for each of the 5 levels and 1 job for the beliefs.
-const POOL_CALLS: usize = LEVELS.len() + 2;
+/// The expected count of the pool calls of the run: 1 job for the schedule and the index, and 1 job for the levels and the beliefs.
+const POOL_CALLS: usize = 2;
 
 /// The integers `values` as `Exact` values.
 fn exact(values: &[i64]) -> Vec<Exact> {

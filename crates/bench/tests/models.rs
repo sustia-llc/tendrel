@@ -144,7 +144,7 @@ fn uniform_models_have_the_hand_counts() -> anyhow::Result<()> {
     let mut failures = Failures::default();
     let u = 0.5_f64;
     failures.same(
-        "uniform_chain(8, 2) counts, pool_calls = levels + 2",
+        "uniform_chain(8, 2) counts, pool_calls = 1 job of the schedule and the index + 1 job of the levels and the beliefs",
         &counts("uniform_chain(8, 2)", uniform_chain(8, 2, &u)?)?,
         &Counts {
             variables: 8,
@@ -153,11 +153,11 @@ fn uniform_models_have_the_hand_counts() -> anyhow::Result<()> {
             schedule_messages: 28,
             run_messages: 28,
             levels: 14,
-            pool_calls: 14 + 2,
+            pool_calls: 2,
         },
     );
     failures.same(
-        "uniform_tree(3, 2) counts, pool_calls = levels + 2",
+        "uniform_tree(3, 2) counts, pool_calls = 1 job of the schedule and the index + 1 job of the levels and the beliefs",
         &counts("uniform_tree(3, 2)", uniform_tree(3, 2, &u)?)?,
         &Counts {
             variables: 15,
@@ -166,11 +166,11 @@ fn uniform_models_have_the_hand_counts() -> anyhow::Result<()> {
             schedule_messages: 56,
             run_messages: 56,
             levels: 12,
-            pool_calls: 12 + 2,
+            pool_calls: 2,
         },
     );
     failures.same(
-        "uniform_star(9, 2) counts, pool_calls = levels + 2",
+        "uniform_star(9, 2) counts, pool_calls = 1 job of the schedule and the index + 1 job of the levels and the beliefs",
         &counts("uniform_star(9, 2)", uniform_star(9, 2, &u)?)?,
         &Counts {
             variables: 9,
@@ -179,7 +179,7 @@ fn uniform_models_have_the_hand_counts() -> anyhow::Result<()> {
             schedule_messages: 32,
             run_messages: 32,
             levels: 4,
-            pool_calls: 4 + 2,
+            pool_calls: 2,
         },
     );
     let tree = uniform_tree(3, 2, &u)?;
@@ -465,14 +465,15 @@ fn a_cell_returns_its_samples() -> anyhow::Result<()> {
         &true,
     );
     failures.same(
-        "the counts (variables, levels, messages, pool_calls = levels + 2)",
+        "the counts (variables, levels, messages, pool_calls = 1 job of the schedule and the index + 1 job of the levels and the beliefs, rule_calls = the 56 messages of the schedule + the 15 variables)",
         &(
             measured.variables,
             measured.levels,
             measured.messages,
             measured.pool_calls,
+            measured.rule_calls,
         ),
-        &(15, 12, 56, 12 + 2),
+        &(15, 12, 56, 2, 56 + 15),
     );
     failures.finish()
 }
@@ -481,10 +482,30 @@ fn a_cell_returns_its_samples() -> anyhow::Result<()> {
 fn changed_and_update_cells_give_the_hand_values() -> anyhow::Result<()> {
     let mut failures = Failures::default();
     let models = [
-        // (family, size, the counts of a static run, the counts of an update), where pool_calls is 2 + the levels of the static schedule for a run, and 2 + the levels of the reactive schedule of factor 0 for an update
-        (Family::Chain, 8, (8, 14, 28, 14 + 2), (8, 14, 28, 14 + 2)),
-        (Family::Tree, 3, (15, 12, 56, 12 + 2), (15, 12, 56, 7 + 2)),
-        (Family::Star, 9, (9, 4, 32, 4 + 2), (9, 4, 32, 4 + 2)),
+        // (family, size, the counts of a static run, the counts of an update), each (variables, levels, messages, pool_calls, rule_calls). pool_calls is 2: 1 job of the schedule and the index + 1 job of the levels and the beliefs. rule_calls is the messages of the schedule of the kind + the variables.
+        // The static schedule holds each message of the graph, 2 for each pair of a factor and a variable of its scope: 28 in the chain, 56 in the tree and 32 in the star.
+        // The reactive schedule of factor 0, by the rule of `ReactiveScheduler`, holds the 2 messages from factor 0, each message that reads an affected one, and the message to factor 0 from a variable of its scope that is in no other scope.
+        // uniform_chain(8, 2): factor 0 is on [0, 1]. The messages from factor 0 to the variables 0 and 1, the message from variable 0, which is in no other scope, and from there the 12 messages along the chain, from variable 1 to factor 1 up to factor 6 to variable 7: 2 + 1 + 12 = 15.
+        // uniform_tree(3, 2): factor 0 is on [0, 1], and each of the two variables is in another scope. The messages from factor 0 to the variables 0 and 1, and the message that points away from factor 0 in each of the 26 pairs of the other 13 factors: 2 + 26 = 28.
+        // uniform_star(9, 2): factor 0 is on [0, 1]. The messages from factor 0 to the variables 0 and 1, the message from variable 1, which is in no other scope, the 7 messages from variable 0 to the factors 1 to 7, and the 7 messages from those factors to the variables 2 to 8: 2 + 1 + 7 + 7 = 17.
+        (
+            Family::Chain,
+            8,
+            (8, 14, 28, 2, 28 + 8),
+            (8, 14, 28, 2, 15 + 8),
+        ),
+        (
+            Family::Tree,
+            3,
+            (15, 12, 56, 2, 56 + 15),
+            (15, 12, 56, 2, 28 + 15),
+        ),
+        (
+            Family::Star,
+            9,
+            (9, 4, 32, 2, 32 + 9),
+            (9, 4, 32, 2, 17 + 9),
+        ),
     ];
     let lanes = [
         (Carrier::F64, Drive::Spawned, Flavor::MultiThread, 2),
@@ -510,7 +531,7 @@ fn changed_and_update_cells_give_the_hand_values() -> anyhow::Result<()> {
                     pool: 2,
                 };
                 let what = format!(
-                    "{kind} of uniform_{family}({size}, 2) on {carrier}, {drive}, {flavor}, the counts (variables, levels, messages, pool_calls = levels of the schedule of the kind + 2) of a measurement whose beliefs hold the hand values"
+                    "{kind} of uniform_{family}({size}, 2) on {carrier}, {drive}, {flavor}, the counts (variables, levels, messages, pool_calls = 1 job of the schedule and the index + 1 job of the levels and the beliefs, rule_calls = messages of the schedule of the kind + variables) of a measurement whose beliefs hold the hand values"
                 );
                 match measure(&cell, 1, 2) {
                     Ok(measured) => failures.same(
@@ -520,6 +541,7 @@ fn changed_and_update_cells_give_the_hand_values() -> anyhow::Result<()> {
                             measured.levels,
                             measured.messages,
                             measured.pool_calls,
+                            measured.rule_calls,
                         ),
                         &expected,
                     ),
@@ -669,17 +691,17 @@ fn a_grid_stops_at_its_first_failing_row() -> anyhow::Result<()> {
             .collect::<Vec<&str>>()
     });
     failures.same(
-        "the second line, with the columns min_ns, median_ns and max_ns cut, where pool_calls is the 6 levels + 2",
+        "the second line, with the columns min_ns, median_ns and max_ns cut, where pool_calls is 1 job of the schedule and the index + 1 job of the levels and the beliefs, and rule_calls is the 12 messages of the schedule + the 4 variables",
         &untimed,
         &Some(vec![
             "chain", "4", "4", "2", "f64", "run", "direct", "ct", "1", "1", "0", "1", "6", "12",
-            "8",
+            "2", "16",
         ]),
     );
     failures.same(
         "the count of the columns of the second line",
         &data.as_ref().map(Vec::len),
-        &Some(18),
+        &Some(19),
     );
     failures.same(
         "whether the text ends with a newline",
