@@ -1,6 +1,6 @@
 //! Factor graphs: variables, factors, scopes and tables, with the tree test on the incidence graph, the identifiers of the messages of a graph, the index `Incidence` of the factors of each variable with the messages that a rule and a belief read, the schedule of a tree by levels, and the hidden Markov model `HmmModel` with the graph `HmmModel::to_graph` of the model over a list of symbols.
 
-use std::collections::VecDeque;
+use std::collections::{TryReserveError, VecDeque};
 use std::fmt;
 
 use thiserror::Error;
@@ -27,7 +27,7 @@ impl FactorId {
     }
 }
 
-/// The reason for which `FactorGraph::new` or `FactorGraph::with_table` rejects its input.
+/// The reason for which `FactorGraph::new` or `FactorGraph::with_table` rejects its input, or for which `FactorGraph::incidence`, `FactorGraph::is_tree`, `FactorGraph::inputs` or `FactorGraph::belief_inputs` builds no index.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum GraphError {
     /// The graph of `FactorGraph::with_table` has no factor at position `factor`.
@@ -48,6 +48,13 @@ pub enum GraphError {
         factor: usize,
         expected: usize,
         found: usize,
+    },
+    /// The tree test of `FactorGraph::incidence` reserved a list of `count` entries, one for each variable and one for each factor of the graph, and the reservation failed with `source`.
+    #[error("no memory for a list of {count} entries")]
+    Allocation {
+        count: usize,
+        #[source]
+        source: TryReserveError,
     },
 }
 
@@ -193,8 +200,8 @@ impl<R> FactorGraph<R> {
         table.get(index)
     }
 
-    /// The index of the graph: for each variable, the identifier of each factor whose scope holds it, from one pass over the scopes, and the result of the tree test on the incidence graph.
-    pub fn incidence(&self) -> Incidence {
+    /// The index of the graph: for each variable, the identifier of each factor whose scope holds it, from one pass over the scopes, and the result of the tree test on the incidence graph. The result is `Ok` of the index, or `Err(Allocation)` when the tree test does not reserve its list, which has one entry for each variable and one for each factor of the graph. The tree test reserves that list when the edge count of the incidence graph is its node count minus 1.
+    pub fn incidence(&self) -> Result<Incidence, GraphError> {
         let mut factors_at: Vec<Vec<FactorId>> = vec![Vec::new(); self.cardinalities.len()];
         for (position, scope) in self.scopes.iter().enumerate() {
             for &at in scope {
@@ -202,26 +209,33 @@ impl<R> FactorGraph<R> {
                 factors_at[at].push(FactorId(position));
             }
         }
-        Incidence {
+        Ok(Incidence {
             factors_at,
-            tree: self.tree_test(),
-        }
+            tree: self.tree_test()?,
+        })
     }
 
-    /// Whether the incidence graph is a tree: the value of `is_tree()` of `incidence()`. The incidence graph has one node for each variable, one node for each factor, and one edge for each pair of a factor and a variable of its scope. The result is `true` exactly when the incidence graph has one or more nodes, is connected, and has an edge count of its node count minus 1.
-    pub fn is_tree(&self) -> bool {
-        self.incidence().is_tree()
+    /// Whether the incidence graph is a tree: `Ok` of the value of `is_tree()` of the index of `incidence()`, or the `Err` of `incidence()`. The incidence graph has one node for each variable, one node for each factor, and one edge for each pair of a factor and a variable of its scope. The value is `true` exactly when the incidence graph has one or more nodes, is connected, and has an edge count of its node count minus 1.
+    pub fn is_tree(&self) -> Result<bool, GraphError> {
+        Ok(self.incidence()?.is_tree())
     }
 
-    /// The tree test on the incidence graph: `true` exactly when the incidence graph has one or more nodes, is connected, and has an edge count of its node count minus 1.
-    fn tree_test(&self) -> bool {
+    /// The tree test on the incidence graph. When the edge count of the incidence graph is not its node count minus 1, the result is `Ok(false)`. In other cases it reserves a list of one entry for each node, and the result is `Allocation` with the node count when that reservation fails, and else `Ok` of whether the incidence graph is connected.
+    fn tree_test(&self) -> Result<bool, GraphError> {
         let variable_count = self.cardinalities.len();
         let node_count = variable_count + self.scopes.len();
         let edge_count: usize = self.scopes.iter().map(Vec::len).sum();
         if edge_count + 1 != node_count {
-            return false;
+            return Ok(false);
         }
-        let mut parent: Vec<usize> = (0..node_count).collect();
+        let mut parent: Vec<usize> = Vec::new();
+        parent
+            .try_reserve_exact(node_count)
+            .map_err(|source| GraphError::Allocation {
+                count: node_count,
+                source,
+            })?;
+        parent.extend(0..node_count);
         let mut component_count = node_count;
         for (factor, scope) in self.scopes.iter().enumerate() {
             for &variable in scope {
@@ -233,17 +247,17 @@ impl<R> FactorGraph<R> {
                 }
             }
         }
-        component_count == 1
+        Ok(component_count == 1)
     }
 
-    /// The messages that the rule of `message` reads: the value of `Incidence::inputs` of `incidence()` on this graph. For a message from a variable to a factor, they are the messages to that variable from each other factor with the variable in its scope, in the order of the factor positions. For a message from a factor to a variable, they are the messages to that factor from each other variable of its scope, in the order of the scope. The result is `None` when the graph has no variable at the position of the variable of `message`, when it has no factor at the position of the factor of `message`, and when the scope of that factor does not hold that variable.
-    pub fn inputs(&self, message: MessageId) -> Option<Vec<MessageId>> {
-        self.incidence().inputs(self, message)
+    /// The messages that the rule of `message` reads: `Ok` of the value of `Incidence::inputs` of the index of `incidence()` on this graph, or the `Err` of `incidence()`. For a message from a variable to a factor, they are the messages to that variable from each other factor with the variable in its scope, in the order of the factor positions. For a message from a factor to a variable, they are the messages to that factor from each other variable of its scope, in the order of the scope. The value is `None` when the graph has no variable at the position of the variable of `message`, when it has no factor at the position of the factor of `message`, and when the scope of that factor does not hold that variable.
+    pub fn inputs(&self, message: MessageId) -> Result<Option<Vec<MessageId>>, GraphError> {
+        Ok(self.incidence()?.inputs(self, message))
     }
 
-    /// The messages that the belief of `variable` reads: the value of `Incidence::belief_inputs` of `incidence()`. They are the message to `variable` from each factor with `variable` in its scope, in the order of the factor positions. The result is `None` when the graph has no variable at the position of `variable`.
-    pub fn belief_inputs(&self, variable: VarId) -> Option<Vec<MessageId>> {
-        self.incidence().belief_inputs(variable)
+    /// The messages that the belief of `variable` reads: `Ok` of the value of `Incidence::belief_inputs` of the index of `incidence()`, or the `Err` of `incidence()`. They are the message to `variable` from each factor with `variable` in its scope, in the order of the factor positions. The value is `None` when the graph has no variable at the position of `variable`.
+    pub fn belief_inputs(&self, variable: VarId) -> Result<Option<Vec<MessageId>>, GraphError> {
+        Ok(self.incidence()?.belief_inputs(variable))
     }
 }
 
@@ -358,17 +372,20 @@ impl Schedule {
 /// The reason for which a graph, or a graph with a list of changed factors, has no schedule by levels.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ScheduleError {
-    /// `is_tree()` of the graph is `false`.
+    /// `is_tree()` of the graph is `Ok(false)`.
     #[error("the incidence graph is not a tree")]
     NotATree,
     /// The list of changed factors of a scheduler names the position `factor`, and the graph has no factor at that position.
     #[error("the graph has no factor {factor}")]
     UnknownFactor { factor: usize },
+    /// `is_tree()` of the graph returned this error.
+    #[error("the index of the graph was not built")]
+    Graph(#[from] GraphError),
 }
 
-/// The schedule of `graph` by levels, or `NotATree` when `is_tree()` of the graph is `false`. The schedule holds two messages for each pair of a factor and a variable of its scope: one from the variable to the factor, and one from the factor to the variable. The level of a message is 0 when `FactorGraph::inputs` gives it no message, and 1 plus the highest level of its inputs in other cases. The levels are in order from level 0, and the messages of one level are in the order of `MessageId`.
+/// The schedule of `graph` by levels, or `Graph` when `is_tree()` of the graph is an `Err`, or `NotATree` when it is `Ok(false)`. The schedule holds two messages for each pair of a factor and a variable of its scope: one from the variable to the factor, and one from the factor to the variable. The level of a message is 0 when the list that `FactorGraph::inputs` returns for it as `Ok(Some(_))` is empty, and 1 plus the highest level of the messages of that list in other cases. The levels are in order from level 0, and the messages of one level are in the order of `MessageId`.
 pub fn levels<R>(graph: &FactorGraph<R>) -> Result<Schedule, ScheduleError> {
-    if !graph.is_tree() {
+    if !graph.is_tree()? {
         return Err(ScheduleError::NotATree);
     }
     // An edge is a pair of a factor and a place of its scope. `first_edge[f]` is the number of the edge at place 0 of factor `f`. Message `2 * e` goes from the variable of edge `e` to its factor, and message `2 * e + 1` goes the other way.
@@ -421,7 +438,7 @@ pub fn levels<R>(graph: &FactorGraph<R>) -> Result<Schedule, ScheduleError> {
     assert_eq!(
         placed.len(),
         ids.len(),
-        "invariant: each message of a graph whose `is_tree()` is `true` gets a level"
+        "invariant: each message of a graph whose `is_tree()` is `Ok(true)` gets a level"
     );
     placed.sort_unstable();
     let mut out: Vec<Vec<MessageId>> = Vec::new();

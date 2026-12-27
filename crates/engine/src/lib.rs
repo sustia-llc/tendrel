@@ -106,6 +106,9 @@ pub enum EngineError {
     /// The scheduler of `run`, of `run_normalized` or of `Session::update` returned this error, or `is_tree()` of the index of the graph of `run_schedule` is `false`.
     #[error("the run has no schedule for the graph")]
     Schedule(#[from] ScheduleError),
+    /// `graph.incidence()` returned this error in the job of `run`, of `run_normalized`, of `run_schedule` or of `Session::update` that calls it.
+    #[error("the index of the graph was not built")]
+    Graph(#[from] GraphError),
     /// `Incidence::inputs` of the index of the graph returns `None` for `message`, a message of the schedule.
     #[error("the graph has no message {message}")]
     UnknownMessage { message: MessageId },
@@ -136,7 +139,7 @@ mod sealed {
 
 /// A source of a schedule for a factor graph. Its supertrait `Sealed` is in a private module of this crate.
 pub trait Scheduler: sealed::Sealed {
-    /// A schedule for `graph`, with a list `changed` of factors of the graph.
+    /// A schedule for `graph`, with a list `changed` of factors of the graph, or the reason for which the scheduler has none, which is `Graph` when `is_tree()` of the graph is an `Err`.
     fn schedule<R>(
         &self,
         graph: &FactorGraph<R>,
@@ -144,7 +147,7 @@ pub trait Scheduler: sealed::Sealed {
     ) -> Result<Schedule, ScheduleError>;
 }
 
-/// The scheduler that returns `levels(graph)`. It does not read `changed`.
+/// The scheduler that returns `levels(graph)`, the schedule or the `Err`. It does not read `changed`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StaticScheduler;
 
@@ -160,7 +163,7 @@ impl Scheduler for StaticScheduler {
     }
 }
 
-/// The scheduler that returns the levels of the messages that `changed` affects, by the level rule of the affected inputs. A message is affected when it goes from a factor of `changed`, when it goes from a variable to a factor of `changed` and has no input (`Incidence::inputs`), or when an input of it is affected. An affected message with no affected input has the level 0, and each other affected message has 1 plus the highest level of its affected inputs. The levels are in order from level 0, and the messages of one level are in the order of `MessageId`. A factor that `changed` names more than once counts once. It returns `NotATree` when `is_tree()` of the graph is `false`, and else `UnknownFactor` for the first factor of `changed` in list order at a position with no factor of the graph. A schedule for a `changed` with no factor has no level.
+/// The scheduler that returns the levels of the messages that `changed` affects, by the level rule of the affected inputs. A message is affected when it goes from a factor of `changed`, when it goes from a variable to a factor of `changed` and has no input (`Incidence::inputs`), or when an input of it is affected. An affected message with no affected input has the level 0, and each other affected message has 1 plus the highest level of its affected inputs. The levels are in order from level 0, and the messages of one level are in the order of `MessageId`. A factor that `changed` names more than once counts once. It returns `Graph` when `is_tree()` of the graph is an `Err`, `NotATree` when it is `Ok(false)`, and else `UnknownFactor` for the first factor of `changed` in list order at a position with no factor of the graph. A schedule for a `changed` with no factor has no level.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ReactiveScheduler;
 
@@ -184,9 +187,9 @@ struct Affected {
 }
 
 impl Affected {
-    /// The messages of `graph` and those that `changed` affects, found with an explicit queue. The queue starts with each message from a factor of `changed`, and each message to a factor of `changed` from a variable that is in the scope of no other factor. It returns `NotATree` when `is_tree()` of the graph is `false`, and else `UnknownFactor` for the first factor of `changed` in list order at a position with no factor of the graph.
+    /// The messages of `graph` and those that `changed` affects, found with an explicit queue. The queue starts with each message from a factor of `changed`, and each message to a factor of `changed` from a variable that is in the scope of no other factor. It returns `Graph` when `is_tree()` of the graph is an `Err`, `NotATree` when it is `Ok(false)`, and else `UnknownFactor` for the first factor of `changed` in list order at a position with no factor of the graph.
     fn of<R>(graph: &FactorGraph<R>, changed: &[FactorId]) -> Result<Self, ScheduleError> {
-        if !graph.is_tree() {
+        if !graph.is_tree()? {
             return Err(ScheduleError::NotATree);
         }
         let factor_count = graph.factor_count();
@@ -310,12 +313,12 @@ pub struct Outcome<R> {
 }
 
 impl<R> Outcome<R> {
-    /// One belief for each variable of the graph, in the order of the variable positions. In an outcome of `run` or of `run_schedule`, the belief of a variable is the value of `belief` on the stored messages that `FactorGraph::belief_inputs` names for it: entry `x` is the product of entry `x` of each of them. In an outcome of `run_normalized`, it is `normalize` of that value. In an outcome of `Session::update`, it is that value, or `normalize` of it, as for the run that started the session.
+    /// One belief for each variable of the graph, in the order of the variable positions. In an outcome of `run` or of `run_schedule`, the belief of a variable is the value of `belief` on the stored messages of the list that `FactorGraph::belief_inputs` returns for it as `Ok(Some(_))`: entry `x` is the product of entry `x` of each of them. In an outcome of `run_normalized`, it is `normalize` of that value. In an outcome of `Session::update`, it is that value, or `normalize` of it, as for the run that started the session.
     pub fn beliefs(&self) -> &[Vec<R>] {
         &self.beliefs
     }
 
-    /// The entries of the message `id` in the store, or `None` when the store holds no message `id`. In an outcome of `run` or of `run_schedule`, the entries of a message are the value of `variable_to_factor` or of `factor_to_variable` on the stored messages that `FactorGraph::inputs` names for it. In an outcome of `run_normalized`, they are `normalize` of that value. In an outcome of `Session::update`, they are that value, or `normalize` of it, as for the run that started the session.
+    /// The entries of the message `id` in the store, or `None` when the store holds no message `id`. In an outcome of `run` or of `run_schedule`, the entries of a message are the value of `variable_to_factor` or of `factor_to_variable` on the stored messages of the list that `FactorGraph::inputs` returns for it as `Ok(Some(_))`. In an outcome of `run_normalized`, they are `normalize` of that value. In an outcome of `Session::update`, they are that value, or `normalize` of it, as for the run that started the session.
     pub fn message(&self, id: MessageId) -> Option<&[R]> {
         self.store.get(&id).map(|slot| &**slot)
     }
@@ -326,7 +329,7 @@ impl<R> Outcome<R> {
     }
 }
 
-/// One run of `graph` with the schedule of `scheduler`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job and awaits it. The job calls `scheduler.schedule` with `graph` and a list of each factor of `graph`, and after an `Ok` it calls `graph.incidence()`. An `Err` of the scheduler returns as `Schedule`. Then it does the steps of `run_schedule` after the first three, with the schedule and the index of the job. A drop of the future before its end leaves the jobs that it submitted on the pool.
+/// One run of `graph` with the schedule of `scheduler`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job and awaits it. The job calls `scheduler.schedule` with `graph` and a list of each factor of `graph`, and after an `Ok` it calls `graph.incidence()`. An `Err` of the scheduler returns as `Schedule`, and an `Err` of `graph.incidence()` returns as `Graph`. Then it does the steps of `run_schedule` after the first three, with the schedule and the index of the job. A drop of the future before its end leaves the jobs that it submitted on the pool.
 pub async fn run<R, S>(
     executor: Arc<Executor>,
     graph: Arc<FactorGraph<R>>,
@@ -377,11 +380,10 @@ where
     }
     let job_graph = Arc::clone(&graph);
     let (schedule, incidence) = executor
-        .submit(move || {
+        .submit(move || -> Result<(Schedule, Incidence), EngineError> {
             let changed: Vec<FactorId> = job_graph.factors().collect();
-            scheduler
-                .schedule(&job_graph, &changed)
-                .map(|schedule| (schedule, job_graph.incidence()))
+            let schedule = scheduler.schedule(&job_graph, &changed)?;
+            Ok((schedule, job_graph.incidence()?))
         })
         .await?;
     run_levels(
@@ -396,7 +398,7 @@ where
     .await
 }
 
-/// One run of `graph` with `schedule`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job that calls `graph.incidence()`, and awaits it. When `is_tree()` of that index is `false`, it returns `Schedule(NotATree)`. The store starts with no value. For each level in order: when `token` is cancelled, it returns `Cancelled`. For each message of the level in list order, it reads from the store the value of each message that `Incidence::inputs` of the index gives, where `None` from `inputs` returns `UnknownMessage` and the first input with no value returns `MissingInput`. It submits one pool job for the level, which runs the job of each message of the level under `into_par_iter` of the pool. The job of a message reads a clone of `token` at its start: when the token is cancelled, it calls no rule, and in other cases it calls `variable_to_factor` with the index or `factor_to_variable`, and it catches a panic of the rule. It awaits the pool job, which ends after each job of the level ended. Then, when a rule panicked, it resumes the panic of the first such job in list order. Else, when a rule returned an `Err`, it returns `Rule` with the first such job in list order. Else, when a job called no rule, it returns `Cancelled`. Else it writes the value of each message of the level to the store. After the last level: when `token` is cancelled, it returns `Cancelled`. For each variable in the order of the positions, it reads from the store the value of each message that `Incidence::belief_inputs` of the index gives, and the first input with no value returns `MissingBeliefInput`. It submits one pool job for the beliefs, which runs the job of each variable in the order of the positions under `into_par_iter` of the pool. The job of a variable reads the token as the job of a message does and calls `belief` with the index. It awaits the pool job, and then it resumes a panic, returns `Rule` or returns `Cancelled` as a level does. Each read of a level is before the submit of that level, and each read of a belief is before the submit of the beliefs. A run that returns an outcome for a schedule with `n` levels makes `n + 2` calls of `submit`. A drop of the future before its end leaves the jobs that it submitted on the pool.
+/// One run of `graph` with `schedule`, on the pool of `executor`. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job that calls `graph.incidence()`, and awaits it, and an `Err` of that call returns as `Graph`. When `is_tree()` of that index is `false`, it returns `Schedule(NotATree)`. The store starts with no value. For each level in order: when `token` is cancelled, it returns `Cancelled`. For each message of the level in list order, it reads from the store the value of each message that `Incidence::inputs` of the index gives, where `None` from `inputs` returns `UnknownMessage` and the first input with no value returns `MissingInput`. It submits one pool job for the level, which runs the job of each message of the level under `into_par_iter` of the pool. The job of a message reads a clone of `token` at its start: when the token is cancelled, it calls no rule, and in other cases it calls `variable_to_factor` with the index or `factor_to_variable`, and it catches a panic of the rule. It awaits the pool job, which ends after each job of the level ended. Then, when a rule panicked, it resumes the panic of the first such job in list order. Else, when a rule returned an `Err`, it returns `Rule` with the first such job in list order. Else, when a job called no rule, it returns `Cancelled`. Else it writes the value of each message of the level to the store. After the last level: when `token` is cancelled, it returns `Cancelled`. For each variable in the order of the positions, it reads from the store the value of each message that `Incidence::belief_inputs` of the index gives, and the first input with no value returns `MissingBeliefInput`. It submits one pool job for the beliefs, which runs the job of each variable in the order of the positions under `into_par_iter` of the pool. The job of a variable reads the token as the job of a message does and calls `belief` with the index. It awaits the pool job, and then it resumes a panic, returns `Rule` or returns `Cancelled` as a level does. Each read of a level is before the submit of that level, and each read of a belief is before the submit of the beliefs. A run that returns an outcome for a schedule with `n` levels makes `n + 2` calls of `submit`. A drop of the future before its end leaves the jobs that it submitted on the pool.
 pub async fn run_schedule<R>(
     executor: Arc<Executor>,
     graph: Arc<FactorGraph<R>>,
@@ -410,7 +412,7 @@ where
         return Err(EngineError::Cancelled);
     }
     let job_graph = Arc::clone(&graph);
-    let incidence = executor.submit(move || job_graph.incidence()).await;
+    let incidence = executor.submit(move || job_graph.incidence()).await?;
     if !incidence.is_tree() {
         return Err(EngineError::Schedule(ScheduleError::NotATree));
     }
@@ -495,7 +497,7 @@ where
     Ok(values)
 }
 
-/// The steps of `run_schedule` after its first three, where `incidence` is the value of `graph.incidence()`, where the store starts as `store` in place of no value, and where each job of a message and of a belief returns `finish` of the `Ok` entries of its rule.
+/// The steps of `run_schedule` after its first three, where `incidence` is the index in the `Ok` of `graph.incidence()`, where the store starts as `store` in place of no value, and where each job of a message and of a belief returns `finish` of the `Ok` entries of its rule.
 async fn run_levels<R>(
     executor: &Executor,
     graph: &Arc<FactorGraph<R>>,
@@ -664,7 +666,8 @@ where
                 },
                 GraphError::UnknownVariable { .. }
                 | GraphError::RepeatedVariable { .. }
-                | GraphError::TableSizeOverflow { .. } => unreachable!(
+                | GraphError::TableSizeOverflow { .. }
+                | GraphError::Allocation { .. } => unreachable!(
                     "invariant: `with_table` returns only `UnknownFactor` and `TableLength`"
                 ),
             })?;
@@ -675,7 +678,7 @@ where
         Ok(())
     }
 
-    /// Recomputes the messages that the changed factors affect, and each belief. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job and awaits it. The job calls `ReactiveScheduler.schedule` with the graph and the list of changed factors, and after an `Ok` it calls `graph.incidence()`. An `Err` of the scheduler returns as `Schedule`. Then it does the steps of `run_schedule` after the first three, with that schedule and index, where the store starts with each message of the last outcome, and where each job returns `normalize` of the result of its rule for a session of `start_normalized`. On `Ok` the session holds the new outcome, and the list of changed factors is empty. On an `Err`, and on a drop of the future before its end, the outcome and the list stay as before the call. A drop of the future before its end leaves the jobs that it submitted on the pool.
+    /// Recomputes the messages that the changed factors affect, and each belief. The steps, in order: when `token` is cancelled, it returns `Cancelled`. It submits one job and awaits it. The job calls `ReactiveScheduler.schedule` with the graph and the list of changed factors, and after an `Ok` it calls `graph.incidence()`. An `Err` of the scheduler returns as `Schedule`, and an `Err` of `graph.incidence()` returns as `Graph`. Then it does the steps of `run_schedule` after the first three, with that schedule and index, where the store starts with each message of the last outcome, and where each job returns `normalize` of the result of its rule for a session of `start_normalized`. On `Ok` the session holds the new outcome, and the list of changed factors is empty. On an `Err`, and on a drop of the future before its end, the outcome and the list stay as before the call. A drop of the future before its end leaves the jobs that it submitted on the pool.
     pub async fn update(&mut self, token: &CancellationToken) -> Result<&Outcome<R>, EngineError> {
         if token.is_cancelled() {
             return Err(EngineError::Cancelled);
@@ -684,10 +687,9 @@ where
         let changed = self.pending.clone();
         let (schedule, incidence) = self
             .executor
-            .submit(move || {
-                ReactiveScheduler
-                    .schedule(&job_graph, &changed)
-                    .map(|schedule| (schedule, job_graph.incidence()))
+            .submit(move || -> Result<(Schedule, Incidence), EngineError> {
+                let schedule = ReactiveScheduler.schedule(&job_graph, &changed)?;
+                Ok((schedule, job_graph.incidence()?))
             })
             .await?;
         let outcome = run_levels(

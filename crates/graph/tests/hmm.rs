@@ -263,7 +263,7 @@ fn to_graph_gives_the_factors_in_order() -> anyhow::Result<()> {
         observed == expected,
         "the symbols [1, 0, 1]: observed {observed:?}, expected {expected:?}"
     );
-    let tree = graph.is_tree();
+    let tree = graph.is_tree()?;
     assert!(
         tree,
         "the symbols [1, 0, 1]: observed is_tree = {tree}, expected true"

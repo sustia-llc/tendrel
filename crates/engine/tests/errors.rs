@@ -1,4 +1,4 @@
-//! The errors of a run, each with its count of pool calls: a token that is cancelled before the start, in each configuration; a token that a rule cancels, in each configuration; a schedule with two levels in the wrong order; a schedule with one message left out, for an input of the belief of the first variable and of the last one; a schedule of another graph; a message of a factor whose scope does not hold the variable; a rule that cannot reserve its result, in a message job and in a belief job, with the job that the error names and the text of the error; and a graph that is not a tree, for `run` and for `run_schedule`. A level with a rule that returns an error and a later job: a run and a shutdown that do not return while the later job is at a gate, and a panic of the later job at the `JoinHandle`. A token that a rule cancels on a pool of 1: the count of `mul` calls of a level and of the beliefs. A token that the two jobs of the last level cancel after they started. A token that the three jobs of level 1 of the star cancel after they started. Also a schedule with one level twice, and a panic in a rule, at the `JoinHandle` and on a thread with no tokio runtime.
+//! The errors of a run, each with its count of pool calls: a token that is cancelled before the start, in each configuration; a token that a rule cancels, in each configuration; a schedule with two levels in the wrong order; a schedule with one message left out, for an input of the belief of the first variable and of the last one; a schedule of another graph; a message of a factor whose scope does not hold the variable; a rule that cannot reserve its result, in a message job and in a belief job, with the job that the error names and the text of the error; and a graph that is not a tree, for `run` and for `run_schedule`. A level with a rule that returns an error and a later job: a run and a shutdown that do not return while the later job is at a gate, and a panic of the later job at the `JoinHandle`. A token that a rule cancels on a pool of 1: the count of `mul` calls of a level and of the beliefs. A token that the two jobs of the last level cancel after they started. A token that the three jobs of level 1 of the star cancel after they started. Also a schedule with one level twice, and a panic in a rule, at the `JoinHandle` and on a thread with no tokio runtime. Also the text and the source of `EngineError::Graph`, built from a `GraphError::Allocation` with the error of a reservation.
 
 #[macro_use]
 mod common;
@@ -16,7 +16,7 @@ use common::{
 };
 use tendrel_core::{Exact, Semiring};
 use tendrel_engine::{Engine, EngineError, Executor, Job, StaticScheduler, run, run_schedule};
-use tendrel_graph::{FactorGraph, MessageId, Schedule, ScheduleError};
+use tendrel_graph::{FactorGraph, GraphError, MessageId, Schedule, ScheduleError};
 use tendrel_rules::RulesError;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
@@ -404,6 +404,43 @@ async fn rule_error_of_a_belief_job() -> anyhow::Result<()> {
         "cardinalities [usize::MAX] with no factor and a schedule of 0 levels: submitted()",
         &executor.submitted(),
         &2,
+    );
+    failures.finish()
+}
+
+#[test]
+fn graph_error_of_a_run_text_and_source() -> anyhow::Result<()> {
+    let inner = GraphError::Allocation {
+        count: 7,
+        source: reservation_failure()?,
+    };
+    let error = EngineError::from(inner.clone());
+    let of_schedule = EngineError::from(ScheduleError::from(inner.clone()));
+    let mut failures = Failures::default();
+    failures.same(
+        "EngineError::from of GraphError::Allocation with the count 7",
+        &error,
+        &EngineError::Graph(inner.clone()),
+    );
+    failures.same(
+        "text of EngineError::Graph",
+        &error.to_string(),
+        &"the index of the graph was not built".to_owned(),
+    );
+    failures.same(
+        "source() of EngineError::Graph",
+        &std::error::Error::source(&error).and_then(|source| source.downcast_ref::<GraphError>()),
+        &Some(&inner),
+    );
+    failures.same(
+        "EngineError::from of ScheduleError::from of GraphError::Allocation with the count 7",
+        &of_schedule,
+        &EngineError::Schedule(ScheduleError::Graph(inner.clone())),
+    );
+    failures.same(
+        "text of EngineError::Schedule of ScheduleError::Graph",
+        &of_schedule.to_string(),
+        &"the run has no schedule for the graph".to_owned(),
     );
     failures.finish()
 }

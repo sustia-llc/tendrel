@@ -107,7 +107,7 @@ fn beliefs_after_rounds_on_the_chain() -> anyhow::Result<()> {
 fn chain_is_a_tree() -> anyhow::Result<()> {
     let g = chain()?;
     let mut report = Report::default();
-    report.same("chain, is_tree", &g.is_tree(), &true);
+    report.same("chain, is_tree", &g.is_tree(), &Ok(true));
     report.finish();
     Ok(())
 }
@@ -170,7 +170,7 @@ fn belief_on_apart_with_weights() -> anyhow::Result<()> {
 fn apart_is_not_a_tree() -> anyhow::Result<()> {
     let g = apart_with_weights()?;
     let mut report = Report::default();
-    report.same("apart with weights, is_tree", &g.is_tree(), &false);
+    report.same("apart with weights, is_tree", &g.is_tree(), &Ok(false));
     report.finish();
     Ok(())
 }

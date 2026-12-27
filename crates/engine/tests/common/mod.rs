@@ -179,13 +179,13 @@ pub fn star_levels<R>(graph: &FactorGraph<R>) -> anyhow::Result<Vec<Vec<MessageI
     ])
 }
 
-/// Each message of `graph` after `n` rounds from the unit messages, where each entry is 1. One round makes one call of `variable_to_factor` or of `factor_to_variable` for each message, on the messages of the round before. The function reads the inputs of a call from the scopes of the graph, and it does not call `FactorGraph::inputs`. It passes `graph.incidence()` to `variable_to_factor`.
+/// Each message of `graph` after `n` rounds from the unit messages, where each entry is 1. One round makes one call of `variable_to_factor` or of `factor_to_variable` for each message, on the messages of the round before. The function reads the inputs of a call from the scopes of the graph, and it does not call `FactorGraph::inputs`. It passes the index in the `Ok` of `graph.incidence()` to `variable_to_factor`, and it is `Err` when `graph.incidence()` is.
 pub fn rounds(
     graph: &FactorGraph<Exact>,
     n: usize,
 ) -> anyhow::Result<BTreeMap<MessageId, Vec<Exact>>> {
     let scopes: Vec<Vec<usize>> = graph.scopes().map(|(_, scope)| scope.to_vec()).collect();
-    let incidence = graph.incidence();
+    let incidence = graph.incidence()?;
     let mut held: BTreeMap<MessageId, Vec<Exact>> = BTreeMap::new();
     for (factor, scope) in scopes.iter().enumerate() {
         for &variable in scope {

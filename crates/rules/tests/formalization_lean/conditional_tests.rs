@@ -1,4 +1,4 @@
-//! The witnesses of the six conditional rows, and one test with no row. The evidence `y` at the variable `e` of a graph is one more factor, from `clamped`. A row of a sweep is an evidence variable `e`, a value `y` whose entry of `brute_force_marginal` at `e` is not 0, and a variable `v`, and each sweep holds its count of rows. `marginal_with_evidence_is_a_sum_of_the_joint` holds, on the chain and T3, for each `e`, each value `y` and each `v`, `brute_force_marginal` at `v` of the graph with evidence against the sums of the entries of `brute_force_joint` at the assignments with `y` at `e`, and one row of the chain against hand values. `evidence_on_a_tree_gives_a_tree` holds `is_tree` of the chain, T3, the pair and the pair with a zero row, and of each of them with each evidence, against `true`. `normalized_marginal_with_evidence_is_the_conditional_column` holds, on the chain, T3 and the triangle K, for each row, `normalize` of `brute_force_marginal` at `v` of the graph with evidence against `brute_force_conditional`, and both against three rows of hand values on the chain. `normalized_belief_is_the_conditional_column` holds, for the three rows of hand values on the chain, `normalize` of the belief at `v` after 5 rounds from a start of ones on the graph with evidence, and `brute_force_conditional`. It also holds the two against each other for each row, on the 18 rows of the chain after 5 rounds and on the 36 rows of T3 after 7 rounds, and `is_tree` of the graph with evidence against `true`. `normalized_belief_on_a_tree_is_the_conditional_column` holds, on the chain, T3 and the pair, `is_tree` of the graph against `true`, the count of its variables and its factors against a hand count, and for each row, `normalize` of the belief at `v` after that count of rounds on the graph with evidence against `brute_force_conditional`. `evidence_of_zero_mass` holds, on the pair with a zero row with the evidence 1 at variable 0: `brute_force_joint` and its sum, the marginal of variable 0, the marginal and the belief after 3 rounds at variable 1 of the graph with evidence, which are `[0, 0]`, `normalize` of each, which is `ZeroSum`, and `brute_force_conditional`, which is `[1/2, 1/2]`. `evidence_of_zero_mass_on_the_chain` has no row: it holds, on the chain with a zero row with the evidence 1 at variable 0, the marginal of variable 0, the belief at each variable after 5 rounds, which is `[0, 0]`, `normalize` of the belief at variable 2, which is `ZeroSum`, and `brute_force_conditional` at variable 2, which is `[1/2, 1/2]`.
+//! The witnesses of the six conditional rows, and one test with no row. The evidence `y` at the variable `e` of a graph is one more factor, from `clamped`. A row of a sweep is an evidence variable `e`, a value `y` whose entry of `brute_force_marginal` at `e` is not 0, and a variable `v`, and each sweep holds its count of rows. `marginal_with_evidence_is_a_sum_of_the_joint` holds, on the chain and T3, for each `e`, each value `y` and each `v`, `brute_force_marginal` at `v` of the graph with evidence against the sums of the entries of `brute_force_joint` at the assignments with `y` at `e`, and one row of the chain against hand values. `evidence_on_a_tree_gives_a_tree` holds `is_tree` of the chain, T3, the pair and the pair with a zero row, and of each of them with each evidence, against `Ok(true)`. `normalized_marginal_with_evidence_is_the_conditional_column` holds, on the chain, T3 and the triangle K, for each row, `normalize` of `brute_force_marginal` at `v` of the graph with evidence against `brute_force_conditional`, and both against three rows of hand values on the chain. `normalized_belief_is_the_conditional_column` holds, for the three rows of hand values on the chain, `normalize` of the belief at `v` after 5 rounds from a start of ones on the graph with evidence, and `brute_force_conditional`. It also holds the two against each other for each row, on the 18 rows of the chain after 5 rounds and on the 36 rows of T3 after 7 rounds, and `is_tree` of the graph with evidence against `Ok(true)`. `normalized_belief_on_a_tree_is_the_conditional_column` holds, on the chain, T3 and the pair, `is_tree` of the graph against `Ok(true)`, the count of its variables and its factors against a hand count, and for each row, `normalize` of the belief at `v` after that count of rounds on the graph with evidence against `brute_force_conditional`. `evidence_of_zero_mass` holds, on the pair with a zero row with the evidence 1 at variable 0: `brute_force_joint` and its sum, the marginal of variable 0, the marginal and the belief after 3 rounds at variable 1 of the graph with evidence, which are `[0, 0]`, `normalize` of each, which is `ZeroSum`, and `brute_force_conditional`, which is `[1/2, 1/2]`. `evidence_of_zero_mass_on_the_chain` has no row: it holds, on the chain with a zero row with the evidence 1 at variable 0, the marginal of variable 0, the belief at each variable after 5 rounds, which is `[0, 0]`, `normalize` of the belief at variable 2, which is `ZeroSum`, and `brute_force_conditional` at variable 2, which is `[1/2, 1/2]`.
 
 use tendrel_core::{Exact, Semiring};
 use tendrel_graph::{FactorGraph, VarId};
@@ -38,11 +38,12 @@ fn clamped_belief(graph: &FactorGraph<Exact>, e: usize, y: usize, v: usize, n: u
         })
 }
 
-/// `is_tree` of `graph` with the evidence `y` at `e`, or the text of the `Err` of `clamped`.
+/// The `Ok` value of `is_tree` of `graph` with the evidence `y` at `e`, or the text of the `Err` of `clamped` or of `is_tree`.
 fn clamped_is_tree(graph: &FactorGraph<Exact>, e: usize, y: usize) -> Result<bool, String> {
     clamped(graph, e, y)
-        .map(|with_evidence| with_evidence.is_tree())
-        .map_err(|error| format!("clamped is Err({error:#})"))
+        .map_err(|error| format!("clamped is Err({error:#})"))?
+        .is_tree()
+        .map_err(|error| format!("is_tree is Err({error:?})"))
 }
 
 /// `brute_force_conditional` of `graph` for the evidence `y` at the variable at the position `e` and the variable at the position `v`. It is `Err` of a text when `graph` has no identifier at one of the two positions, and when `brute_force_conditional` is `Err`.
@@ -217,7 +218,7 @@ fn evidence_on_a_tree_gives_a_tree() -> anyhow::Result<()> {
     ];
     let mut report = Report::default();
     for (name, graph, expected_rows) in &fixtures {
-        report.same(&format!("{name}, is_tree"), &graph.is_tree(), &true);
+        report.same(&format!("{name}, is_tree"), &graph.is_tree(), &Ok(true));
         let mut rows = 0usize;
         for (e, &cardinality) in graph.cardinalities().iter().enumerate() {
             for y in 0..cardinality {
@@ -336,7 +337,7 @@ fn normalized_belief_on_a_tree_is_the_conditional_column() -> anyhow::Result<()>
     ];
     let mut report = Report::default();
     for (name, graph, expected_n, expected_rows) in &fixtures {
-        report.same(&format!("{name}, is_tree"), &graph.is_tree(), &true);
+        report.same(&format!("{name}, is_tree"), &graph.is_tree(), &Ok(true));
         let n = graph.cardinalities().len() + graph.factor_count();
         report.same(
             &format!("{name}, count of the variables and the factors"),

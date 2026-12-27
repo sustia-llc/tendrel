@@ -55,7 +55,7 @@ fn zero() -> anyhow::Result<FactorGraph<Exact>> {
 #[test]
 fn star_messages() -> anyhow::Result<()> {
     let g = star()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let (v0, v1, v2, v3) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?, var(&g, 3)?);
     let (f0, f1, f2) = (fac(&g, 0)?, fac(&g, 1)?, fac(&g, 2)?);
     let v0_f0 = [q(1, 1), q(1, 1)];
@@ -130,7 +130,7 @@ fn ternary_messages() -> anyhow::Result<()> {
 #[test]
 fn unit_message_of_a_leaf() -> anyhow::Result<()> {
     let g = star()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let (v0, f0) = (var(&g, 0)?, fac(&g, 0)?);
     let mut report = Report::default();
     report.value(
@@ -145,7 +145,7 @@ fn unit_message_of_a_leaf() -> anyhow::Result<()> {
 #[test]
 fn variable_rule_errors() -> anyhow::Result<()> {
     let g = star()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let w = wide()?;
     let (v0, v1, v9) = (var(&g, 0)?, var(&g, 1)?, var(&w, 9)?);
     let (f0, f1, f7) = (fac(&g, 0)?, fac(&g, 1)?, fac(&w, 7)?);
@@ -204,7 +204,7 @@ fn variable_rule_errors() -> anyhow::Result<()> {
 fn variable_rule_count_from_the_index() -> anyhow::Result<()> {
     let g = star()?;
     let lone = FactorGraph::<Exact>::new(vec![2], vec![])?;
-    let lone_index = lone.incidence();
+    let lone_index = lone.incidence()?;
     let pair = FactorGraph::<Exact>::new(
         vec![2, 2],
         vec![
@@ -212,7 +212,7 @@ fn variable_rule_count_from_the_index() -> anyhow::Result<()> {
             (vec![1], vec![q(1, 1), q(1, 1)]),
         ],
     )?;
-    let pair_index = pair.incidence();
+    let pair_index = pair.incidence()?;
     let (v1, f0) = (var(&g, 1)?, fac(&g, 0)?);
     let f1_v1 = [q(57, 10), q(136, 21)];
     let f2_v1 = [q(29, 4), q(35, 3)];
@@ -310,10 +310,10 @@ fn factor_rule_errors() -> anyhow::Result<()> {
 #[test]
 fn variable_rule_check_order() -> anyhow::Result<()> {
     let g = star()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let w = wide()?;
     let h = huge()?;
-    let hi = h.incidence();
+    let hi = h.incidence()?;
     let (g_v0, g_v1, v9) = (var(&g, 0)?, var(&g, 1)?, var(&w, 9)?);
     let (g_f0, g_f1, f7) = (fac(&g, 0)?, fac(&g, 1)?, fac(&w, 7)?);
     let (h_v0, h_f0) = (var(&h, 0)?, fac(&h, 0)?);
@@ -422,7 +422,7 @@ fn factor_rule_check_order() -> anyhow::Result<()> {
 #[test]
 fn variable_rule_allocation_failure() -> anyhow::Result<()> {
     let h = huge_one()?;
-    let hi = h.incidence();
+    let hi = h.incidence()?;
     let (v0, f0) = (var(&h, 0)?, fac(&h, 0)?);
     let source = reservation_failure()?;
     let mut report = Report::default();
@@ -460,7 +460,7 @@ fn factor_rule_allocation_failure() -> anyhow::Result<()> {
 #[test]
 fn edge_message_to_a_zero_cardinality_variable() -> anyhow::Result<()> {
     let g = zero()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let (f0, v1) = (fac(&g, 0)?, var(&g, 1)?);
     let unit2 = [q(1, 1), q(1, 1)];
     let mut report = Report::default();
@@ -541,7 +541,7 @@ fn rules_error_texts() -> anyhow::Result<()> {
                 cardinality: 5,
                 source: reservation_failure()?,
             },
-            "no memory for a result of 5 entries",
+            "no memory for a list of 5 entries",
         ),
         (
             RulesError::ZeroSum,

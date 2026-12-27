@@ -49,7 +49,7 @@ pub fn ratio(fast: f64, exact: &Exact) -> Option<f64> {
     (distance * Exact::from_integer((1u64 << 52).into()) / exact).to_f64()
 }
 
-/// The count `E` of the belief of each variable of `graph`, in the order of the variable positions, where `graph` is a tree. The counts follow `levels(graph)`, with the inputs of `FactorGraph::inputs` and `FactorGraph::belief_inputs`. A message from a variable with `k` inputs has the sum of the counts of its inputs plus `k + extra`. A message from a factor to a variable of cardinality `c`, where the scope has `a` variables and the table has `T` entries, has the sum of the counts of its inputs plus `a + T / c + extra`. A belief with `k` inputs has the sum of the counts of its inputs plus `k`. It is `Err` when `graph` is no tree, when a variable of a scope has the cardinality 0, and when a sum overflows `u64`.
+/// The count `E` of the belief of each variable of `graph`, in the order of the variable positions, where `graph` is a tree. The counts follow `levels(graph)`, with the inputs in the `Ok(Some(_))` of `FactorGraph::inputs` and of `FactorGraph::belief_inputs`. A message from a variable with `k` inputs has the sum of the counts of its inputs plus `k + extra`. A message from a factor to a variable of cardinality `c`, where the scope has `a` variables and the table has `T` entries, has the sum of the counts of its inputs plus `a + T / c + extra`. A belief with `k` inputs has the sum of the counts of its inputs plus `k`. It is `Err` when `graph` is no tree, when `levels`, `FactorGraph::inputs` or `FactorGraph::belief_inputs` returns an `Err`, when a variable of a scope has the cardinality 0, and when a sum overflows `u64`.
 pub fn error_exponents<R>(graph: &FactorGraph<R>, extra: u64) -> anyhow::Result<Vec<u64>> {
     let schedule = levels(graph)?;
     let overflow = || anyhow::anyhow!("a count of rounded operations overflows u64");
@@ -57,7 +57,7 @@ pub fn error_exponents<R>(graph: &FactorGraph<R>, extra: u64) -> anyhow::Result<
     for level in schedule.levels() {
         for &message in level {
             let inputs = graph
-                .inputs(message)
+                .inputs(message)?
                 .ok_or_else(|| anyhow::anyhow!("the graph has no message {message}"))?;
             let mut count = extra;
             for input in &inputs {
@@ -91,7 +91,7 @@ pub fn error_exponents<R>(graph: &FactorGraph<R>, extra: u64) -> anyhow::Result<
     let mut out = Vec::with_capacity(graph.cardinalities().len());
     for variable in graph.variables() {
         let inputs = graph
-            .belief_inputs(variable)
+            .belief_inputs(variable)?
             .ok_or_else(|| anyhow::anyhow!("the graph has no variable {}", variable.index()))?;
         let mut count = u64::try_from(inputs.len())?;
         for input in &inputs {

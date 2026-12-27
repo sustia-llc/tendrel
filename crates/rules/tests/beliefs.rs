@@ -120,7 +120,7 @@ fn check_first_equal_round(
 #[test]
 fn star_beliefs() -> anyhow::Result<()> {
     let g = star()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let (v0, v1, v2, v3) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?, var(&g, 3)?);
     let (f0, f1, f2) = (fac(&g, 0)?, fac(&g, 1)?, fac(&g, 2)?);
     let v0_f0 = apply(&[], |m| variable_to_factor(&g, &gi, v0, f0, m));
@@ -160,7 +160,7 @@ fn star_beliefs() -> anyhow::Result<()> {
 #[test]
 fn chain_beliefs() -> anyhow::Result<()> {
     let g = chain()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let (v0, v1, v2) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?);
     let (f0, f1) = (fac(&g, 0)?, fac(&g, 1)?);
     let v0_f0 = apply(&[], |m| variable_to_factor(&g, &gi, v0, f0, m));
@@ -185,7 +185,7 @@ fn chain_beliefs() -> anyhow::Result<()> {
 #[test]
 fn t3_beliefs() -> anyhow::Result<()> {
     let g = t3()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let (v0, v1, v2, v3) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?, var(&g, 3)?);
     let (f0, f1, f2) = (fac(&g, 0)?, fac(&g, 1)?, fac(&g, 2)?);
     let mut report = Report::default();

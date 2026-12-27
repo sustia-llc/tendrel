@@ -392,7 +392,7 @@ pub fn apply(inputs: &[&Option<Rule>], rule: impl FnOnce(&[&[Exact]]) -> Rule) -
     Some(rule(&values))
 }
 
-/// The belief at the variable at the position `variable` of `graph`: the result of the rule `tendrel_rules::belief` with the index `graph.incidence()` on the entries of `messages`, in their order. Each message has a name. The result is `Err` of a text with the name of the first message that is not `Some(Ok(_))`, with no call of the rule. It is `Err` of a text when `variables()` of the graph yields no identifier at that position, and `Err` of a text that holds the position and the debug form of the `RulesError` for a rule result `Err`.
+/// The belief at the variable at the position `variable` of `graph`: the result of the rule `tendrel_rules::belief` with the index in the `Ok` of `graph.incidence()` on the entries of `messages`, in their order. Each message has a name. The result is `Err` of a text with the name of the first message that is not `Some(Ok(_))`, with no call of the rule. It is `Err` of a text when `variables()` of the graph yields no identifier at that position, `Err` of a text that holds the debug form of the `GraphError` when `graph.incidence()` is an `Err`, and `Err` of a text that holds the position and the debug form of the `RulesError` for a rule result `Err`.
 #[allow(dead_code, reason = "the test target `messages` calls no `belief`")]
 pub fn belief(
     graph: &FactorGraph<Exact>,
@@ -410,7 +410,10 @@ pub fn belief(
     let id = graph.variables().nth(variable).ok_or_else(|| {
         format!("`variables()` of the graph yields no identifier for the variable {variable}")
     })?;
-    tendrel_rules::belief(graph, &graph.incidence(), id, &incoming)
+    let incidence = graph
+        .incidence()
+        .map_err(|error| format!("the index of the graph is Err({error:?})"))?;
+    tendrel_rules::belief(graph, &incidence, id, &incoming)
         .map_err(|error| format!("the belief at the variable {variable} is Err({error:?})"))
 }
 
@@ -522,7 +525,7 @@ fn start_round(graph: &FactorGraph<Exact>, start: &Exact) -> Round {
     }
 }
 
-/// The round after `old`, with the count of `old` plus 1, where `incidence` is the value of `graph.incidence()`: each message of the result is `held` of one call of `variable_to_factor` or of `factor_to_variable` on the messages of `old`, which `slot` reads. When `variables()` of the graph yields no identifier at a position that a scope names, the two messages of that place are `Err` of a `Cause` at the new round with a text that names the position, the factor and the place.
+/// The round after `old`, with the count of `old` plus 1, where `incidence` is the index in the `Ok` of `graph.incidence()`: each message of the result is `held` of one call of `variable_to_factor` or of `factor_to_variable` on the messages of `old`, which `slot` reads. When `variables()` of the graph yields no identifier at a position that a scope names, the two messages of that place are `Err` of a `Cause` at the new round with a text that names the position, the factor and the place.
 #[allow(dead_code, reason = "the test target `messages` calls no `step`")]
 fn step(graph: &FactorGraph<Exact>, incidence: &Incidence, old: &Round) -> Round {
     let number = old.number + 1;
@@ -598,13 +601,21 @@ fn step(graph: &FactorGraph<Exact>, incidence: &Incidence, old: &Round) -> Round
     }
 }
 
-/// The round with the count `n`: the result of `n` calls of `step` from round 0, where each message holds `start` at each entry.
+/// The index in the `Ok` of `graph.incidence()`. It panics with the debug form of the `GraphError` when `graph.incidence()` is an `Err`.
+#[allow(dead_code, reason = "the test target `messages` calls no `index`")]
+fn index(graph: &FactorGraph<Exact>) -> Incidence {
+    graph
+        .incidence()
+        .unwrap_or_else(|error| panic!("the index of the graph is Err({error:?})"))
+}
+
+/// The round with the count `n`: the result of `n` calls of `step` with `index(graph)` from round 0, where each message holds `start` at each entry. It panics when `index` does.
 #[allow(
     dead_code,
     reason = "the test target `messages` calls no `round_after`"
 )]
 fn round_after(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Round {
-    let incidence = graph.incidence();
+    let incidence = index(graph);
     let mut round = start_round(graph, start);
     for _ in 0..n {
         round = step(graph, &incidence, &round);
@@ -612,14 +623,14 @@ fn round_after(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Round {
     round
 }
 
-/// The belief at each variable of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. The result has one entry for each variable, in the order of the variable positions. The belief at a variable is the result of the rule `tendrel_rules::belief` with the index `graph.incidence()`, on the message of round `n` from each factor with the variable in its scope, in the order of the factor positions. For a message that is `Err` in round `n`, or that has no slot there, the belief is `Err` of a text that holds the name of the message, `n`, the round count of its `Cause` and the text of its `Cause`, with no call of the rule. For a rule result `Err`, the belief is `Err` of a text that holds the position of the variable, `n` and the debug form of the `RulesError`.
+/// The belief at each variable of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. The result has one entry for each variable, in the order of the variable positions. The belief at a variable is the result of the rule `tendrel_rules::belief` with `index(graph)`, on the message of round `n` from each factor with the variable in its scope, in the order of the factor positions. For a message that is `Err` in round `n`, or that has no slot there, the belief is `Err` of a text that holds the name of the message, `n`, the round count of its `Cause` and the text of its `Cause`, with no call of the rule. For a rule result `Err`, the belief is `Err` of a text that holds the position of the variable, `n` and the debug form of the `RulesError`. It panics when `index` does.
 #[allow(
     dead_code,
     reason = "the test target `messages` calls no `rounds_from`"
 )]
 pub fn rounds_from(graph: &FactorGraph<Exact>, start: &Exact, n: usize) -> Vec<Belief> {
     let round = round_after(graph, start, n);
-    let incidence = graph.incidence();
+    let incidence = index(graph);
     graph
         .variables()
         .map(|variable| {
@@ -663,7 +674,7 @@ pub struct Messages {
     pub to_variable: Vec<Vec<Message>>,
 }
 
-/// The messages of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. A message that is `Err` in round `n` is `Err` of a text that holds `n`, the round count of its `Cause` and the text of its `Cause`.
+/// The messages of `graph` after `n` rounds of `step` from round 0, where each message holds `start` at each entry. A message that is `Err` in round `n` is `Err` of a text that holds `n`, the round count of its `Cause` and the text of its `Cause`. It panics when `index` does.
 #[allow(
     dead_code,
     reason = "two of the three test targets that include this file call no `messages_from`"
