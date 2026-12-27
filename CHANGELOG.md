@@ -15,8 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   holds a `GraphError`.
 - `brute_force_marginal`, `brute_force_joint` and `factor_to_variable`
   return `RulesError::Allocation` for a refused reservation of a list of
-  one entry for each variable or each incoming message. The text of the
-  variant is "no memory for a list of {cardinality} entries".
+  one entry for each variable or each incoming message. The variant gains
+  the field `list`, which names the list: `result`, `assignment`,
+  `incoming` or `scope`. Its text is "no memory for the {list} list of
+  {cardinality} entries".
 - The text of `EngineError::Rule` is "a rule or normalize returned an error
   in the job of {job}".
 - The docstring of `ProbCarrier::div_checked` states both cases of `None`,
@@ -25,8 +27,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The example `host` of `tendrel-host` prints one line and exits 1 on a
   system other than Linux.
 - `.github/workflows/rust.yml`: the code-block guard also fails on a `~~~`
-  fence, a new guard fails on a block doc and on a `doc =` attribute under
-  `crates/`, and the wasm job also runs with `--all-features`.
+  fence, a new guard fails on a block doc at the start of a line and on an
+  attribute with `doc =` under `crates/`, and the wasm job also runs with
+  `--all-features`. No package of the wasm job has a feature.
 
 ### Removed
 

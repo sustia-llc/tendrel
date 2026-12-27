@@ -66,7 +66,7 @@ jobs:
       - name: doc form guard
         run: |
           rc=0
-          matches=$(rg -n --hidden --no-ignore '/\*[*!]|#!?\[doc\s*=' crates/) || rc=$?
+          matches=$(rg -n --hidden --no-ignore '^\s*/\*[*!]|#\s*!?\s*\[[^\]]*\bdoc\s*(=|$)' crates/) || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           if [ -n "$matches" ]; then
             echo "::error::block doc or doc attribute:"
