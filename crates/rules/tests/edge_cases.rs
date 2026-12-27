@@ -1,10 +1,10 @@
-//! The brute-force marginal on an unknown variable, a variable with the cardinality 0, an assignment count that overflows, a result that cannot be reserved, a graph with no factor, a factor with an empty scope, and two inputs that pin the order of the checks.
+//! The brute-force marginal on an unknown variable, a variable with the cardinality 0, an assignment count that overflows, a result that cannot be reserved, a graph with no factor, a factor with an empty scope, and two inputs that pin the order of the checks. Also the brute-force joint on an assignment count that overflows, on the cardinalities `[2, usize::MAX, 0]`, where the assignment count is 0, and on a result that cannot be reserved.
 
 use std::collections::TryReserveError;
 
 use tendrel_core::Exact;
 use tendrel_graph::{FactorGraph, VarId};
-use tendrel_rules::{RulesError, brute_force_marginal};
+use tendrel_rules::{RulesError, brute_force_joint, brute_force_marginal};
 
 fn q(numer: i64, denom: i64) -> Exact {
     Exact::new(numer.into(), denom.into())
@@ -88,12 +88,43 @@ fn allocation_failure_is_an_error() -> anyhow::Result<()> {
     let graph = no_factor(vec![usize::MAX])?;
     let observed = brute_force_marginal(&graph, var(&graph, 0)?);
     let expected = Err(RulesError::Allocation {
+        list: "result",
         cardinality: usize::MAX,
         source: reservation_failure()?,
     });
     assert!(
         observed == expected,
         "cardinalities [usize::MAX]: observed {observed:?}, expected {expected:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn joint_assignment_count_overflow_is_an_error() -> anyhow::Result<()> {
+    let observed = brute_force_joint(&no_factor(vec![usize::MAX, 2])?);
+    assert!(
+        observed == Err(RulesError::AssignmentCountOverflow),
+        "brute_force_joint, cardinalities [usize::MAX, 2]: observed {observed:?}, expected Err(AssignmentCountOverflow)"
+    );
+    let observed = brute_force_joint(&no_factor(vec![2, usize::MAX, 0])?);
+    assert!(
+        observed == Ok(vec![]),
+        "brute_force_joint, cardinalities [2, usize::MAX, 0]: observed {observed:?}, expected Ok([])"
+    );
+    Ok(())
+}
+
+#[test]
+fn joint_allocation_failure_is_an_error() -> anyhow::Result<()> {
+    let observed = brute_force_joint(&no_factor(vec![usize::MAX])?);
+    let expected = Err(RulesError::Allocation {
+        list: "result",
+        cardinality: usize::MAX,
+        source: reservation_failure()?,
+    });
+    assert!(
+        observed == expected,
+        "brute_force_joint, cardinalities [usize::MAX]: observed {observed:?}, expected {expected:?}"
     );
     Ok(())
 }

@@ -65,7 +65,7 @@ fn factors_of_a_variable() -> anyhow::Result<()> {
     let t3 = graph(&[2, 3, 2, 2], &[&[2, 0, 1], &[3, 1], &[0]])?;
     let lone = graph(&[2], &[])?;
     let other = other()?;
-    let (gi, t3i, lonei) = (g.incidence(), t3.incidence(), lone.incidence());
+    let (gi, t3i, lonei) = (g.incidence()?, t3.incidence()?, lone.incidence()?);
     let cases = [
         (
             "star, variable 0",
@@ -137,7 +137,7 @@ fn tree_test_of_an_index() -> anyhow::Result<()> {
         ("no variable and no factor", graph(&[], &[])?, false),
     ];
     for (name, g, expected) in &cases {
-        let observed = g.incidence().is_tree();
+        let observed = g.incidence()?.is_tree();
         anyhow::ensure!(
             observed == *expected,
             "is_tree of the index of {name}: observed {observed}, expected {expected}"
@@ -151,7 +151,7 @@ fn inputs_of_a_message_from_an_index() -> anyhow::Result<()> {
     let g = star()?;
     let ternary = graph(&[2, 3, 2], &[&[2, 0, 1]])?;
     let other = other()?;
-    let (gi, ti) = (g.incidence(), ternary.incidence());
+    let (gi, ti) = (g.incidence()?, ternary.incidence()?);
     let cases = [
         (
             "star, v1→f0",
@@ -224,7 +224,7 @@ fn belief_inputs_of_a_variable_from_an_index() -> anyhow::Result<()> {
     let g = star()?;
     let lone = graph(&[2], &[])?;
     let other = other()?;
-    let (gi, lonei) = (g.incidence(), lone.incidence());
+    let (gi, lonei) = (g.incidence()?, lone.incidence()?);
     let cases = [
         (
             "star, variable 1",

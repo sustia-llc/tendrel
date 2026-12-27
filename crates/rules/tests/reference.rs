@@ -1,4 +1,4 @@
-//! `joint_state` and `brute_force_conditional` on graphs over `Exact`. `joint_state_on_exact` holds, for the chain and for the pair, column 0 of the state against hand values and the state against `Kernel::state` with those hand values, on the object of three factors of 2 elements for the chain and on the tensor of `FinObj::new(2)` and `FinObj::new(3)` for the pair, and the error on the chain with a zero factor. `brute_force_conditional_on_exact` holds three rows of hand values on the chain, the column for one variable as the evidence and the query, the uniform column at evidence of mass 0 on the chain with a zero row, each error of the function, and three calls with two errors each. The chain has three variables of cardinality 2, with the table `[1, 2, 3, 4]` on `[0, 1]` and the table `[1/2, 1/3, 1/5, 1/7]` on `[1, 2]`. The chain with a zero row has the table `[1, 2, 0, 0]` on `[0, 1]`, and the chain with a zero factor has the table `[0, 0, 0, 0]` there. The pair has the cardinalities `[2, 3]` and one factor on `[0, 1]` with the table `[1/2, 1/3, 1/5, 2, 3, 5]`. Each variable identifier comes from T3, which has four variables.
+//! `joint_state` and `brute_force_conditional` on graphs over `Exact`. `joint_state_on_exact` holds, for the chain and for the pair, column 0 of the state against hand values and the state against `Kernel::state` with those hand values, on the object of three factors of 2 elements for the chain and on the tensor of `FinObj::new(2)` and `FinObj::new(3)` for the pair, and the error on the chain with a zero factor. `brute_force_conditional_on_exact` holds three rows of hand values on the chain, the column for one variable as the evidence and the query, the uniform column at evidence of mass 0 on the chain with a zero row, the errors `UnknownValue`, `Rules(UnknownVariable)` for the evidence and for the variable, and `Rules(ZeroSum)`, and three calls with two errors each. `a_negative_table_gives_a_peluang_error` holds the error `Peluang(NegativeWeight)` of `joint_state` and of `brute_force_conditional` on two chains with a negative entry: at the output 6 for the table `[1, 2, 3, -4]` on `[0, 1]`, where the total is `278/105`, and at the output 0 for the table `[1, 2, 3, -40]`, where the total is `-1018/105`. `zero_mass_above_the_query_position` holds, on the chain with a zero column, the column of variable 0 for the evidence 0 at variable 1, and the uniform column `[1/2, 1/2]` for the evidence 1 at variable 1, which has the mass 0. `zero_mass_with_a_query_of_cardinality_three` holds the uniform column `[1/3, 1/3, 1/3]` and one column of hand values on the pair with a zero row, for evidence at variable 0, and on the pair with a zero column, for evidence at variable 1. `reference_error_texts` holds the text of `Rules` on two errors, of `Peluang` on `NegativeWeight` and of `UnknownValue`. The chain has three variables of cardinality 2, with the table `[1, 2, 3, 4]` on `[0, 1]` and the table `[1/2, 1/3, 1/5, 1/7]` on `[1, 2]`. The chain with a zero row has the table `[1, 2, 0, 0]` on `[0, 1]`, the chain with a zero column has the table `[1, 0, 3, 0]` there, and the chain with a zero factor has the table `[0, 0, 0, 0]` there. The pair has the cardinalities `[2, 3]` and one factor on `[0, 1]` with the table `[1/2, 1/3, 1/5, 2, 3, 5]`. The pair with a zero row has the table `[1/2, 1/3, 1/5, 0, 0, 0]` there, and the pair with a zero column has the cardinalities `[3, 2]` and the table `[1/2, 0, 1/3, 0, 1/5, 0]` on `[0, 1]`. Each variable identifier comes from T3, which has four variables.
 
 use peluang::finset::FinObj;
 use peluang::kernel::Kernel;
@@ -45,6 +45,14 @@ fn pair() -> anyhow::Result<FactorGraph<Exact>> {
             vec![0, 1],
             vec![q(1, 2), q(1, 3), q(1, 5), q(2, 1), q(3, 1), q(5, 1)],
         )],
+    )?)
+}
+
+/// Two variables with the cardinalities `cardinalities`, and one factor on `[0, 1]` with the table `table`.
+fn pair_with(cardinalities: [usize; 2], table: Vec<Exact>) -> anyhow::Result<FactorGraph<Exact>> {
+    Ok(FactorGraph::new(
+        cardinalities.to_vec(),
+        vec![(vec![0, 1], table)],
     )?)
 }
 
@@ -108,6 +116,14 @@ fn is_unknown_value_2_at_0(error: &ReferenceError) -> bool {
 
 fn is_zero_sum(error: &ReferenceError) -> bool {
     matches!(error, ReferenceError::Rules(RulesError::ZeroSum))
+}
+
+fn is_negative_weight(error: &ReferenceError, at: usize) -> bool {
+    matches!(
+        error,
+        ReferenceError::Peluang(peluang::error::Error::NegativeWeight { input: 0, output })
+            if *output == at
+    )
 }
 
 #[test]
@@ -241,4 +257,127 @@ fn brute_force_conditional_on_exact() -> anyhow::Result<()> {
         is_unknown_value_2_at_0,
     );
     Ok(())
+}
+
+#[test]
+fn a_negative_table_gives_a_peluang_error() -> anyhow::Result<()> {
+    let ids = [id_of_t3(0)?, id_of_t3(1)?, id_of_t3(2)?];
+    let cases = [
+        ("chain with the entry -4", [1, 2, 3, -4], 6usize),
+        ("chain with the entry -40", [1, 2, 3, -40], 0),
+    ];
+    for (label, first, output) in cases {
+        let graph = chain_with_factor_0(&first)?;
+        let expected = format!("Peluang(NegativeWeight {{ input: 0, output: {output} }})");
+        check_error(
+            &format!("{label}, joint_state"),
+            &joint_state(&graph),
+            &expected,
+            |error| is_negative_weight(error, output),
+        );
+        check_error(
+            &format!("{label}, evidence 0 at variable 0, variable 2"),
+            &brute_force_conditional(&graph, ids[0], 0, ids[2]),
+            &expected,
+            |error| is_negative_weight(error, output),
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn zero_mass_above_the_query_position() -> anyhow::Result<()> {
+    let with_a_zero_column = chain_with_factor_0(&[1, 0, 3, 0])?;
+    let ids = [id_of_t3(0)?, id_of_t3(1)?];
+    check_column(
+        "chain with a zero column, evidence 0 at variable 1, variable 0",
+        &brute_force_conditional(&with_a_zero_column, ids[1], 0, ids[0]),
+        &[q(1, 4), q(3, 4)],
+    );
+    check_column(
+        "chain with a zero column, evidence 1 at variable 1, variable 0",
+        &brute_force_conditional(&with_a_zero_column, ids[1], 1, ids[0]),
+        &[q(1, 2), q(1, 2)],
+    );
+    Ok(())
+}
+
+#[test]
+fn zero_mass_with_a_query_of_cardinality_three() -> anyhow::Result<()> {
+    let with_a_zero_row = pair_with(
+        [2, 3],
+        vec![q(1, 2), q(1, 3), q(1, 5), q(0, 1), q(0, 1), q(0, 1)],
+    )?;
+    let with_a_zero_column = pair_with(
+        [3, 2],
+        vec![q(1, 2), q(0, 1), q(1, 3), q(0, 1), q(1, 5), q(0, 1)],
+    )?;
+    let ids = [id_of_t3(0)?, id_of_t3(1)?];
+    let over_the_total = [q(15, 31), q(10, 31), q(6, 31)];
+    let uniform = [q(1, 3), q(1, 3), q(1, 3)];
+    check_column(
+        "pair with a zero row, evidence 0 at variable 0, variable 1",
+        &brute_force_conditional(&with_a_zero_row, ids[0], 0, ids[1]),
+        &over_the_total,
+    );
+    check_column(
+        "pair with a zero row, evidence 1 at variable 0, variable 1",
+        &brute_force_conditional(&with_a_zero_row, ids[0], 1, ids[1]),
+        &uniform,
+    );
+    check_column(
+        "pair with a zero column, evidence 0 at variable 1, variable 0",
+        &brute_force_conditional(&with_a_zero_column, ids[1], 0, ids[0]),
+        &over_the_total,
+    );
+    check_column(
+        "pair with a zero column, evidence 1 at variable 1, variable 0",
+        &brute_force_conditional(&with_a_zero_column, ids[1], 1, ids[0]),
+        &uniform,
+    );
+    Ok(())
+}
+
+#[test]
+fn reference_error_texts() {
+    let cases = [
+        (
+            ReferenceError::Rules(RulesError::ZeroSum),
+            "the sum of the values is zero, or a value has no quotient by the sum",
+        ),
+        (
+            ReferenceError::Rules(RulesError::UnknownVariable { variable: 3 }),
+            "the graph has no variable 3",
+        ),
+        (
+            ReferenceError::Peluang(peluang::error::Error::NegativeWeight {
+                input: 0,
+                output: 6,
+            }),
+            "kernel weight at input 0, output 6 fails is_nonneg",
+        ),
+        (
+            ReferenceError::UnknownValue {
+                variable: 0,
+                value: 2,
+            },
+            "the variable 0 has no value 2",
+        ),
+    ];
+    let failures: Vec<String> = cases
+        .iter()
+        .filter(|(error, expected)| error.to_string() != *expected)
+        .map(|(error, expected)| {
+            format!(
+                "{error:?}: observed {:?}, expected {expected:?}",
+                error.to_string()
+            )
+        })
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{} mismatch(es):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

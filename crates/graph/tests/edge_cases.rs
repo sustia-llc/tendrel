@@ -5,7 +5,7 @@ use tendrel_graph::{FactorGraph, FactorId, GraphError, VarId};
 type Built = Result<FactorGraph<u8>, GraphError>;
 
 fn tree(cardinalities: Vec<usize>, factors: Vec<(Vec<usize>, Vec<u8>)>) -> anyhow::Result<bool> {
-    Ok(FactorGraph::new(cardinalities, factors)?.is_tree())
+    Ok(FactorGraph::new(cardinalities, factors)?.is_tree()?)
 }
 
 fn factor<R>(graph: &FactorGraph<R>, index: usize) -> anyhow::Result<FactorId> {

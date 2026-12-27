@@ -39,7 +39,7 @@ fn factor_rule_on_chain_factor_one() -> anyhow::Result<()> {
 #[test]
 fn variable_rule_on_chain_variable_one() -> anyhow::Result<()> {
     let g = chain()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let (v1, f1) = (var(&g, 1)?, fac(&g, 1)?);
     let mut report = Report::default();
     report.value(
@@ -55,7 +55,7 @@ fn variable_rule_on_chain_variable_one() -> anyhow::Result<()> {
 #[test]
 fn one_round_on_the_pair() -> anyhow::Result<()> {
     let g = pair()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let (v0, v1, f0) = (var(&g, 0)?, var(&g, 1)?, fac(&g, 0)?);
     let mut report = Report::default();
     let v1_f0 = variable_to_factor(&g, &gi, v1, f0, &[]);
@@ -93,7 +93,7 @@ fn one_round_on_the_chain() -> anyhow::Result<()> {
 #[test]
 fn three_rounds_on_the_chain() -> anyhow::Result<()> {
     let g = chain()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let (v0, v1, v2) = (var(&g, 0)?, var(&g, 1)?, var(&g, 2)?);
     let (f0, f1) = (fac(&g, 0)?, fac(&g, 1)?);
     let mut report = Report::default();

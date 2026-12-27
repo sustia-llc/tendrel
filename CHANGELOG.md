@@ -4,6 +4,40 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-26
+
+### Changed
+
+- `FactorGraph::incidence` returns `Result<Incidence, GraphError>`, and
+  `FactorGraph::is_tree` returns `Result<bool, GraphError>`.
+  `FactorGraph::inputs` and `FactorGraph::belief_inputs` return a `Result`
+  of their `Option`. The error is the new variant `GraphError::Allocation`,
+  for a refused reservation of the list of the tree test.
+- `ScheduleError` and `EngineError` each gain the variant `Graph`, which
+  holds a `GraphError`.
+- `brute_force_marginal`, `brute_force_joint` and `factor_to_variable`
+  return `RulesError::Allocation` for a refused reservation of a list of
+  one entry for each variable or each incoming message. The variant gains
+  the field `list`, which names the list: `result`, `assignment`,
+  `incoming` or `scope`. Its text is "no memory for the {list} list of
+  {cardinality} entries".
+- The text of `EngineError::Rule` is "a rule or normalize returned an error
+  in the job of {job}".
+- The docstring of `ProbCarrier::div_checked` states both cases of `None`,
+  and the docstring of `Outcome::message` states the entries of a message
+  of `run_normalized`.
+- The example `host` of `tendrel-host` prints one line and exits 1 on a
+  system other than Linux.
+- `.github/workflows/rust.yml`: the code-block guard also fails on a `~~~`
+  fence, a new guard fails on a block doc at the start of a line and on an
+  attribute with `doc =` under `crates/`, and the wasm job also runs with
+  `--all-features`. No package of the wasm job has a feature.
+
+### Removed
+
+- `StepError::RunAborted`. A run whose task handle ends as cancelled gives
+  `StepError::Run` with the source `EngineError::Cancelled`.
+
 ## [0.6.11] - 2026-12-26
 
 ### Changed

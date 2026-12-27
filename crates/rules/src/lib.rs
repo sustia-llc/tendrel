@@ -34,9 +34,10 @@ pub enum RulesError {
     /// The product of the cardinalities of all variables of the graph overflows `usize`, and no cardinality is 0.
     #[error("the assignment count of the graph overflows usize")]
     AssignmentCountOverflow,
-    /// The reservation of a result of `cardinality` entries failed with `source`.
-    #[error("no memory for a result of {cardinality} entries")]
+    /// The reservation of the list that `list` names, of `cardinality` entries, failed with `source`. With the `list` value `"result"`, the list is the result of the function, and `cardinality` is the entry count of that result. With `"assignment"`, the list is the assignment of `brute_force_marginal` or of `brute_force_joint`, and `cardinality` is the count of the variables of the graph. With `"incoming"`, the list holds the messages of `incoming` of `factor_to_variable` with their places in the scope, and `cardinality` is the length of `incoming`. With `"scope"`, the list is the assignment of the scope of `factor_to_variable`, and `cardinality` is the count of the variables of the scope. For a carrier whose values take no memory, no reservation of a result fails.
+    #[error("no memory for the {list} list of {cardinality} entries")]
     Allocation {
+        list: &'static str,
         cardinality: usize,
         source: TryReserveError,
     },
@@ -59,7 +60,7 @@ pub enum ReferenceError {
     UnknownValue { variable: usize, value: usize },
 }
 
-/// The marginal of `variable` in `graph`, not normalised, with one entry for each value of `variable`. Entry `x` is the sum, over each assignment of all variables of the graph that gives `variable` the value `x`, of the product of the entries of all factors at that assignment. The assignment count is 0 when a variable of the graph has the cardinality 0, and the product of all cardinalities in other cases. The checks run in the order `UnknownVariable`, `AssignmentCountOverflow`, `Allocation`.
+/// The marginal of `variable` in `graph`, not normalised, with one entry for each value of `variable`. Entry `x` is the sum, over each assignment of all variables of the graph that gives `variable` the value `x`, of the product of the entries of all factors at that assignment. The assignment count is 0 when a variable of the graph has the cardinality 0, and the product of all cardinalities in other cases. The checks run in the order `UnknownVariable`, `AssignmentCountOverflow`, `Allocation` with the list `"result"`, `Allocation` with the list `"assignment"`, which holds one value for each variable of the graph.
 pub fn brute_force_marginal<R: Semiring>(
     graph: &FactorGraph<R>,
     variable: VarId,
@@ -81,11 +82,20 @@ pub fn brute_force_marginal<R: Semiring>(
     marginal
         .try_reserve_exact(cardinality)
         .map_err(|source| RulesError::Allocation {
+            list: "result",
             cardinality,
             source,
         })?;
     marginal.resize(cardinality, R::zero());
-    let mut assignment = vec![0usize; cardinalities.len()];
+    let mut assignment: Vec<usize> = Vec::new();
+    assignment
+        .try_reserve_exact(cardinalities.len())
+        .map_err(|source| RulesError::Allocation {
+            list: "assignment",
+            cardinality: cardinalities.len(),
+            source,
+        })?;
+    assignment.resize(cardinalities.len(), 0);
     for index in 0..assignment_count {
         let mut rest = index;
         for (value, &c) in assignment.iter_mut().zip(cardinalities).rev() {
@@ -106,7 +116,7 @@ pub fn brute_force_marginal<R: Semiring>(
     Ok(marginal)
 }
 
-/// The joint of `graph`, not normalised, with one entry for each assignment of all variables of the graph. Entry `i` is the product of the entries of all factors at assignment `i`, which is `R::one()` for a graph with no factor. Assignment `i` holds the digits of `i` in the cardinalities of the graph, where the last variable changes fastest, which is the order of `brute_force_marginal`. The assignment count is 0 when a variable of the graph has the cardinality 0, and the product of all cardinalities in other cases, which is 1 for a graph with no variable. The checks run in the order `AssignmentCountOverflow`, `Allocation`.
+/// The joint of `graph`, not normalised, with one entry for each assignment of all variables of the graph. Entry `i` is the product of the entries of all factors at assignment `i`, which is `R::one()` for a graph with no factor. Assignment `i` holds the digits of `i` in the cardinalities of the graph, where the last variable changes fastest, which is the order of `brute_force_marginal`. The assignment count is 0 when a variable of the graph has the cardinality 0, and the product of all cardinalities in other cases, which is 1 for a graph with no variable. The checks run in the order `AssignmentCountOverflow`, `Allocation` with the list `"result"`, `Allocation` with the list `"assignment"`, which holds one value for each variable of the graph.
 pub fn brute_force_joint<R: Semiring>(graph: &FactorGraph<R>) -> Result<Vec<R>, RulesError> {
     let cardinalities = graph.cardinalities();
     let assignment_count = if cardinalities.contains(&0) {
@@ -121,10 +131,19 @@ pub fn brute_force_joint<R: Semiring>(graph: &FactorGraph<R>) -> Result<Vec<R>, 
     joint
         .try_reserve_exact(assignment_count)
         .map_err(|source| RulesError::Allocation {
+            list: "result",
             cardinality: assignment_count,
             source,
         })?;
-    let mut assignment = vec![0usize; cardinalities.len()];
+    let mut assignment: Vec<usize> = Vec::new();
+    assignment
+        .try_reserve_exact(cardinalities.len())
+        .map_err(|source| RulesError::Allocation {
+            list: "assignment",
+            cardinality: cardinalities.len(),
+            source,
+        })?;
+    assignment.resize(cardinalities.len(), 0);
     for index in 0..assignment_count {
         let mut rest = index;
         for (value, &c) in assignment.iter_mut().zip(cardinalities).rev() {
@@ -144,7 +163,7 @@ pub fn brute_force_joint<R: Semiring>(graph: &FactorGraph<R>) -> Result<Vec<R>, 
     Ok(joint)
 }
 
-/// The values of `values` over their sum, with one entry for each entry of `values`. The sum starts at `P::zero()` and takes each entry of `values` in order with `Semiring::add`. Entry `i` is `div_checked` of entry `i` of `values` by the sum. The result is `Err(ZeroSum)` when the sum is `P::zero()`, which holds for an empty `values`, and when `div_checked` returns `None` for an entry. The checks run in the order `ZeroSum` for the sum, `Allocation`, `ZeroSum` at the first entry with no quotient.
+/// The values of `values` over their sum, with one entry for each entry of `values`. The sum starts at `P::zero()` and takes each entry of `values` in order with `Semiring::add`. Entry `i` is `div_checked` of entry `i` of `values` by the sum. The result is `Err(ZeroSum)` when the sum is `P::zero()`, which holds for an empty `values`, and when `div_checked` returns `None` for an entry. The checks run in the order `ZeroSum` for the sum, `Allocation` with the list `"result"`, `ZeroSum` at the first entry with no quotient.
 pub fn normalize<P: ProbCarrier>(values: &[P]) -> Result<Vec<P>, RulesError> {
     let sum = values
         .iter()
@@ -155,6 +174,7 @@ pub fn normalize<P: ProbCarrier>(values: &[P]) -> Result<Vec<P>, RulesError> {
     let mut out = Vec::new();
     out.try_reserve_exact(values.len())
         .map_err(|source| RulesError::Allocation {
+            list: "result",
             cardinality: values.len(),
             source,
         })?;
@@ -205,7 +225,7 @@ pub fn brute_force_conditional<P: ProbCarrier + peluang::prob::Prob>(
     Ok(column.to_vec())
 }
 
-/// The message from `variable` to `factor` in `graph`, with one entry for each value of `variable`, where `incidence` is the value of `graph.incidence()`. Entry `x` is the product of entry `x` of each message of `incoming`, and `R::one()` when `incoming` is empty. `incoming` holds one message for each factor other than `factor` with `variable` in its scope, in the order of the factor positions. The checks run in the order `UnknownVariable`, `UnknownFactor`, `NotInScope`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation`. The count that `InputCount` expects is the count of the factors other than `factor` in `incidence.factors_of(variable)`, and 0 when that is `None`.
+/// The message from `variable` to `factor` in `graph`, with one entry for each value of `variable`, where `incidence` is the index in the `Ok` of `graph.incidence()`. Entry `x` is the product of entry `x` of each message of `incoming`, and `R::one()` when `incoming` is empty. `incoming` holds one message for each factor other than `factor` with `variable` in its scope, in the order of the factor positions. The checks run in the order `UnknownVariable`, `UnknownFactor`, `NotInScope`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation` with the list `"result"`. The count that `InputCount` expects is the count of the factors other than `factor` in `incidence.factors_of(variable)`, and 0 when that is `None`.
 pub fn variable_to_factor<R: Semiring>(
     graph: &FactorGraph<R>,
     incidence: &Incidence,
@@ -248,6 +268,7 @@ pub fn variable_to_factor<R: Semiring>(
     let mut out = Vec::new();
     out.try_reserve_exact(cardinality)
         .map_err(|source| RulesError::Allocation {
+            list: "result",
             cardinality,
             source,
         })?;
@@ -260,7 +281,7 @@ pub fn variable_to_factor<R: Semiring>(
     Ok(out)
 }
 
-/// The message from `factor` to `variable` in `graph`, with one entry for each value of `variable`. Entry `x` is the sum, over each assignment of the scope of `factor` that gives `variable` the value `x`, of the table entry times one entry of each message of `incoming`: the entry at the value that the assignment gives to the variable of that message. `incoming` holds one message for each variable of the scope other than `variable`, in the order of the scope. The checks run in the order `UnknownFactor`, `UnknownVariable`, `NotInScope`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation`.
+/// The message from `factor` to `variable` in `graph`, with one entry for each value of `variable`. Entry `x` is the sum, over each assignment of the scope of `factor` that gives `variable` the value `x`, of the table entry times one entry of each message of `incoming`: the entry at the value that the assignment gives to the variable of that message. `incoming` holds one message for each variable of the scope other than `variable`, in the order of the scope. The checks run in the order `UnknownFactor`, `UnknownVariable`, `NotInScope`, `InputCount`, `Allocation` with the list `"incoming"`, which holds the messages of `incoming` with their places in the scope, `MessageLength` at the first position of `incoming` that fails, `Allocation` with the list `"result"`, `Allocation` with the list `"scope"`, which is the assignment of the scope and holds one value for each variable of the scope.
 pub fn factor_to_variable<R: Semiring>(
     graph: &FactorGraph<R>,
     factor: FactorId,
@@ -293,7 +314,14 @@ pub fn factor_to_variable<R: Semiring>(
         .iter()
         .enumerate()
         .filter(|&(place, _)| place != target);
-    let mut slots: Vec<(usize, &[R])> = Vec::with_capacity(incoming.len());
+    let mut slots: Vec<(usize, &[R])> = Vec::new();
+    slots
+        .try_reserve_exact(incoming.len())
+        .map_err(|source| RulesError::Allocation {
+            list: "incoming",
+            cardinality: incoming.len(),
+            source,
+        })?;
     for (input, ((place, &other), &message)) in others.zip(incoming.iter()).enumerate() {
         // In bounds: `FactorGraph::new` accepts a scope only when the graph has a variable at each position that it names.
         let expected = cardinalities[other];
@@ -309,11 +337,20 @@ pub fn factor_to_variable<R: Semiring>(
     let mut out = Vec::new();
     out.try_reserve_exact(cardinality)
         .map_err(|source| RulesError::Allocation {
+            list: "result",
             cardinality,
             source,
         })?;
     out.resize(cardinality, R::zero());
-    let mut values = vec![0usize; scope.len()];
+    let mut values: Vec<usize> = Vec::new();
+    values
+        .try_reserve_exact(scope.len())
+        .map_err(|source| RulesError::Allocation {
+            list: "scope",
+            cardinality: scope.len(),
+            source,
+        })?;
+    values.resize(scope.len(), 0);
     for (index, entry) in table.iter().enumerate() {
         let mut rest = index;
         for (value, &other) in values.iter_mut().zip(scope).rev() {
@@ -333,7 +370,7 @@ pub fn factor_to_variable<R: Semiring>(
     Ok(out)
 }
 
-/// The belief of `variable` in `graph`, with one entry for each value of `variable`, where `incidence` is the value of `graph.incidence()`. Entry `x` is the product of entry `x` of each message of `incoming`, and `R::one()` when `incoming` is empty. `incoming` holds one message for each factor with `variable` in its scope, in the order of the factor positions. The checks run in the order `UnknownVariable`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation`. The count that `InputCount` expects is the length of `incidence.factors_of(variable)`, and 0 when that is `None`.
+/// The belief of `variable` in `graph`, with one entry for each value of `variable`, where `incidence` is the index in the `Ok` of `graph.incidence()`. Entry `x` is the product of entry `x` of each message of `incoming`, and `R::one()` when `incoming` is empty. `incoming` holds one message for each factor with `variable` in its scope, in the order of the factor positions. The checks run in the order `UnknownVariable`, `InputCount`, `MessageLength` at the first position of `incoming` that fails, `Allocation` with the list `"result"`. The count that `InputCount` expects is the length of `incidence.factors_of(variable)`, and 0 when that is `None`.
 pub fn belief<R: Semiring>(
     graph: &FactorGraph<R>,
     incidence: &Incidence,
@@ -366,6 +403,7 @@ pub fn belief<R: Semiring>(
     let mut out = Vec::new();
     out.try_reserve_exact(cardinality)
         .map_err(|source| RulesError::Allocation {
+            list: "result",
             cardinality,
             source,
         })?;

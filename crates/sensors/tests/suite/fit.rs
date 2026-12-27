@@ -1,4 +1,4 @@
-//! The hour means, the distance models and the pooled covariance, against hand values.
+//! The hour means, the distance models and the pooled covariance, against hand values. Two tests hold the greatest ratio and the ratio among equal likelihoods, on two sensors: residuals whose likelihood rises with the ratio, and residuals that are all 0.
 
 use crate::common::{Generator, PLACES, threads};
 use tendrel_sensors::{HourMeans, LENGTHS, Row, SensorsError, distance_models, pooled_covariance};
@@ -99,6 +99,42 @@ fn two_sensors_give_the_ratio_and_the_variance_of_greatest_likelihood() -> anyho
         hand.ratio,
         hand.field
     );
+    Ok(())
+}
+
+/// Two sensors at the distance 5, with the residuals (1, 1) and (1, -1). With `c = exp(-5 / l)` for the length `l`, the field variance of the ratio `p` is `(1 + p) / ((1 + p)^2 - c^2)`, and the likelihood rises with `1 - c^2 / (1 + p)^2`, so with `p`. Each model has the greatest ratio, 2^4, and the field variance `17 / (289 - c^2)`.
+#[test]
+fn a_likelihood_that_rises_with_the_ratio_gives_the_ratio_16() -> anyhow::Result<()> {
+    let residuals = [vec![1.0, 1.0], vec![1.0, -1.0]];
+    let models = distance_models(&residuals, &[(0.0, 0.0), (3.0, 4.0)], threads(2)?)?;
+    assert_eq!(models.len(), 6, "count of the models");
+    for (model, length) in models.iter().zip([2.0, 4.0, 8.0, 16.0, 32.0, 64.0]) {
+        let c = (-5.0f64 / length).exp();
+        let expected = (16.0, 17.0 / (289.0 - c * c));
+        let observed = (model.ratio, model.field);
+        assert!(
+            observed.0 == expected.0 && near(observed.1, expected.1, 1e-12),
+            "length {length}, ratio and field variance: observed {observed:?}, expected {expected:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The residuals are all 0. For each ratio the field variance of greatest likelihood is 0, and the 15 likelihoods are equal. Each model has the least ratio, 2^-10.
+#[test]
+fn equal_likelihoods_give_the_least_ratio() -> anyhow::Result<()> {
+    let residuals = [vec![0.0, 0.0]];
+    let models = distance_models(&residuals, &[(0.0, 0.0), (3.0, 4.0)], threads(2)?)?;
+    assert_eq!(models.len(), 6, "count of the models");
+    for model in &models {
+        let observed = (model.ratio, model.field);
+        assert_eq!(
+            observed,
+            (2.0f64.powi(-10), 0.0),
+            "length {}, ratio and field variance",
+            model.length
+        );
+    }
     Ok(())
 }
 

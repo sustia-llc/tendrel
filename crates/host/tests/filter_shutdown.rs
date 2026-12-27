@@ -1,18 +1,20 @@
-//! The shutdown of a host while a step of the filter waits at a gate in a rule, with a free slot and with a full posterior stream; a cancel after a step ended with a posterior and after a step ended with an error, each with a slot freed before the task of the filter runs, and after a step ended while the posterior stream is full; a step that starts after the wait for the engine ended, with a count of the calls of the carrier of its rules; and a panic in a rule of a step, seen through the handle of the task of the filter. Each wait is under `tokio::time::timeout`.
+//! The shutdown of a host while a step of the filter waits at a gate in a rule, with a free slot and with a full posterior stream; a cancel after a step ended with a posterior and after a step ended with an error, each with a slot freed before the task of the filter runs, and after a step ended while the posterior stream is full; a step that starts after the wait for the engine ended, with a count of the calls of the carrier of its rules; a panic in a rule of a step, seen through the handle of the task of the filter; and the shutdown of a runtime of two workers while the task of the filter waits at a gate between the read of an observation and the spawn of the run of its step, with the root token not cancelled and with the root token cancelled. Each wait is under `tokio::time::timeout`.
 
 #[macro_use]
 mod common;
 
+use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
-use common::{Failures, Flag, Gate, LIMIT, emission, emission_g0, filter_model};
+use common::{Failures, Flag, Gate, LIMIT, emission, emission_g0, filter_model, prior, transition};
 use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{EngineError, Executor};
-use tendrel_host::{Filter, FilterEnd, Host, ShutdownReport, StepError};
+use tendrel_host::{Filter, FilterEnd, FilterModel, Host, ShutdownReport, StepError};
 use tendrel_rules::RulesError;
+use tokio::runtime::Builder;
 use tokio::task::{JoinError, spawn_blocking};
 use tokio::time::timeout;
 
@@ -728,4 +730,196 @@ async fn panic_in_a_step() -> anyhow::Result<()> {
         },
     );
     failures.finish()
+}
+
+/// A carrier over `Exact`. A clone of a value that holds a gate passes the gate first, and the clone and the result of each operation hold no gate.
+struct GateOnClone {
+    value: Exact,
+    gate: Option<&'static Gate>,
+}
+
+impl GateOnClone {
+    /// The value `value` with no gate.
+    fn free(value: Exact) -> Self {
+        Self { value, gate: None }
+    }
+}
+
+impl Clone for GateOnClone {
+    fn clone(&self) -> Self {
+        if let Some(gate) = self.gate {
+            gate.pass();
+        }
+        Self::free(self.value.clone())
+    }
+}
+
+impl PartialEq for GateOnClone {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl fmt::Debug for GateOnClone {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GateOnClone")
+            .field("value", &self.value)
+            .field("gate", &self.gate.is_some())
+            .finish()
+    }
+}
+
+impl Semiring for GateOnClone {
+    fn zero() -> Self {
+        Self::free(<Exact as Semiring>::zero())
+    }
+
+    fn one() -> Self {
+        Self::free(<Exact as Semiring>::one())
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        Self::free(<Exact as Semiring>::add(&self.value, &other.value))
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        Self::free(<Exact as Semiring>::mul(&self.value, &other.value))
+    }
+}
+
+impl ProbCarrier for GateOnClone {
+    fn div_checked(&self, other: &Self) -> Option<Self> {
+        <Exact as ProbCarrier>::div_checked(&self.value, &other.value).map(Self::free)
+    }
+}
+
+/// Opens its gate when it is dropped.
+struct OpenOnDrop(&'static Gate);
+
+impl Drop for OpenOnDrop {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
+/// RC: one observation on a runtime of two workers, where each entry of the emission holds `gate` and no other entry holds a gate. The task of the filter waits at the gate in the graph of the step, after it read the observation and before it spawns the run. Then the root token is cancelled when `cancel` is `true`, the runtime is shut down in the background, the handle of a second task of the runtime ends as cancelled, and the gate opens. Each later wait runs on a second runtime. In each observed value, `None` at the outer level is a wait that has no end within its limit.
+fn step_on_a_closed_runtime(
+    config: &str,
+    gate: &'static Gate,
+    cancel: bool,
+    expected_item: Option<Result<usize, StepError>>,
+    expected_end: FilterEnd,
+) -> anyhow::Result<()> {
+    let lifted = |values: &[Exact], gate: Option<&'static Gate>| {
+        values
+            .iter()
+            .map(|value| GateOnClone {
+                value: value.clone(),
+                gate,
+            })
+            .collect::<Vec<_>>()
+    };
+    let model = Arc::new(FilterModel::new(
+        3,
+        2,
+        lifted(&prior(), None),
+        lifted(&transition(), None),
+        lifted(&emission(), Some(gate)),
+    )?);
+    let waits = Builder::new_current_thread().enable_time().build()?;
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let open = OpenOnDrop(gate);
+    let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
+    let Filter {
+        observations,
+        mut posteriors,
+        task,
+    } = {
+        let _context = runtime.enter();
+        host.spawn_filter(model, 4)
+    };
+    let second = runtime.spawn(std::future::pending::<()>());
+    observations
+        .try_send(0)
+        .with_context(|| format!("{config}: the send of the observation"))?;
+    let at_gate = waits
+        .block_on(async {
+            timeout(
+                LIMIT + LIMIT,
+                spawn_blocking(move || gate.highest_after_wait_for(1)),
+            )
+            .await
+        })
+        .with_context(|| format!("{config}: the wait at the gate has no end"))???;
+    if cancel {
+        host.cancellation_token().cancel();
+    }
+    runtime.shutdown_background();
+    let second = waits.block_on(async { timeout(LIMIT, second).await });
+    drop(open);
+    let item = waits.block_on(async { timeout(LIMIT, posteriors.recv()).await });
+    let joined = waits.block_on(async { timeout(LIMIT, task).await });
+    let report =
+        waits.block_on(async { timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT)).await });
+    let mut failures = Failures::default();
+    failures.record(
+        &format!("{config} tasks of the filter at the gate together"),
+        &at_gate,
+    );
+    failures.same(
+        &format!(
+            "{config} is_cancelled() of the error of the handle of the second task after the shutdown of the runtime"
+        ),
+        &second
+            .ok()
+            .map(|joined| joined.map_err(|error| error.is_cancelled())),
+        &Some(Err(true)),
+    );
+    failures.same(
+        &format!("{config} posterior receiver after the gate opened"),
+        &item
+            .ok()
+            .map(|item| item.map(|item| item.map(|posterior| posterior.index))),
+        &Some(expected_item),
+    );
+    failures.same(
+        &format!("{config} end of the task of the filter"),
+        &joined.ok().map(joined_text),
+        &Some(format!("Ok({expected_end:?})")),
+    );
+    failures.same(
+        &format!("{config} shutdown_within(LIMIT) after the task of the filter ended"),
+        &report.ok(),
+        &Some(ShutdownReport {
+            drained: true,
+            remaining: 0,
+        }),
+    );
+    failures.finish()
+}
+
+/// RC1: the root token is not cancelled. The handle of the run ends as cancelled, the item of the step is `Err(Run)` with the source `Cancelled`, and the task of the filter sends it and ends with `StepFailed`.
+#[test]
+fn step_on_a_closed_runtime_sends_run_cancelled() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    step_on_a_closed_runtime(
+        "RC1",
+        &GATE,
+        false,
+        Some(Err(StepError::Run {
+            index: 0,
+            source: EngineError::Cancelled,
+        })),
+        FilterEnd::StepFailed { steps: 0 },
+    )
+}
+
+/// RC2: the root token is cancelled before the gate opens. The task of the filter sends no item for the step and ends with `Cancelled`.
+#[test]
+fn step_on_a_closed_runtime_after_the_cancel_sends_no_item() -> anyhow::Result<()> {
+    static GATE: Gate = Gate::new();
+    step_on_a_closed_runtime("RC2", &GATE, true, None, FilterEnd::Cancelled { steps: 0 })
 }

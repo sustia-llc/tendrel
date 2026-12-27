@@ -122,16 +122,13 @@ pub enum StepError {
         observation: usize,
         observations: usize,
     },
-    /// `run_normalized` of the step returned `source`.
+    /// `run_normalized` of the step returned `source`, or the handle of the task of the run ended as cancelled, where `source` is `EngineError::Cancelled`.
     #[error("the run of the step at index {index} returned an error")]
     Run {
         index: usize,
         #[source]
         source: EngineError,
     },
-    /// The task of the run of the step was aborted.
-    #[error("the task of the run of the step at index {index} was aborted")]
-    RunAborted { index: usize },
 }
 
 /// How the task of `spawn_filter` ended. `steps` is the count of the posteriors that it sent.
@@ -189,7 +186,7 @@ impl Host {
         &self.engine
     }
 
-    /// Two bounded channels of `capacity` slots each, and one task of the tracker on the tokio runtime of the calling thread. For each observation that it reads, in order, the task runs one step, whose item is `Ok` with the posterior and its index, or `Err` with the error of the step. A step at index 0 starts from the prior of `model`, and a step at index `t` above 0 from the posterior `t - 1`. A step calls `Engine::spawn_run_normalized` of the engine of the host with `StaticScheduler` on the graph of `FilterModel::step_graph` and awaits the handle; its posterior is the belief of x. The task awaits a step that started to its end, also after the cancel. The loss rule of each stream: a sender of the observation stream waits for a free slot; before the cancel, the task reads each observation in order and waits for a free slot of the posterior stream to send the item of each observation that it read; after the cancel, the observations that the input holds are dropped, the items `Err(StepError::Run)` with the source `EngineError::Cancelled` and `Err(StepError::RunAborted)` are dropped, and each other item of a step that ended is sent when the posterior stream has a free slot and dropped otherwise. When the root token is not cancelled before the task sent it, as after `Engine::shutdown` of the engine alone, the item `Err(StepError::Run)` with the source `EngineError::Cancelled` is sent as each other `Err` is, and the task ends with `FilterEnd::StepFailed`. The task ends after it sent the first `Err`; when the root token is cancelled; when each observation sender is dropped and the input is empty; and when the posterior receiver is dropped. No item is sent for an observation after the first `Err`. The handle of the task resolves to the way in which it ended, and holds the panic of a step. It panics when `capacity` is 0 and when the calling thread has no tokio runtime.
+    /// Two bounded channels of `capacity` slots each, and one task of the tracker on the tokio runtime of the calling thread. For each observation that it reads, in order, the task runs one step, whose item is `Ok` with the posterior and its index, or `Err` with the error of the step. A step at index 0 starts from the prior of `model`, and a step at index `t` above 0 from the posterior `t - 1`. A step calls `Engine::spawn_run_normalized` of the engine of the host with `StaticScheduler` on the graph of `FilterModel::step_graph` and awaits the handle; its posterior is the belief of x, and a handle that ends as cancelled gives `Err(StepError::Run)` with the source `EngineError::Cancelled`. The task awaits a step that started to its end, also after the cancel. The loss rule of each stream: a sender of the observation stream waits for a free slot; before the cancel, the task reads each observation in order and waits for a free slot of the posterior stream to send the item of each observation that it read; after the cancel, the observations that the input holds are dropped, the items `Err(StepError::Run)` with the source `EngineError::Cancelled` are dropped, and each other item of a step that ended is sent when the posterior stream has a free slot and dropped otherwise. When the root token is not cancelled before the task sent it, as after `Engine::shutdown` of the engine alone, the item `Err(StepError::Run)` with the source `EngineError::Cancelled` is sent as each other `Err` is, and the task ends with `FilterEnd::StepFailed`. The task ends after it sent the first `Err`; when the root token is cancelled; when each observation sender is dropped and the input is empty; and when the posterior receiver is dropped. No item is sent for an observation after the first `Err`. The handle of the task resolves to the way in which it ended, and holds the panic of a step. It panics when `capacity` is 0 and when the calling thread has no tokio runtime.
     #[must_use = "a dropped `Filter` detaches the task, and its handle holds the end of the task and the panic of a step"]
     pub fn spawn_filter<P: ProbCarrier + 'static>(
         &self,
@@ -224,10 +221,10 @@ impl Host {
                 let permit = tokio::select! {
                     biased;
                     () = token.cancelled() => {
-                        if let Err(
-                            StepError::Run { source: EngineError::Cancelled, .. }
-                            | StepError::RunAborted { .. },
-                        ) = item
+                        if let Err(StepError::Run {
+                            source: EngineError::Cancelled,
+                            ..
+                        }) = item
                         {
                             return FilterEnd::Cancelled { steps };
                         }
@@ -281,7 +278,7 @@ impl Host {
     }
 }
 
-/// The step at `index` from `previous` with `observation`: `NoSuchObservation` when `observation` is not below the observation count of `model`, and in other cases `Engine::spawn_run_normalized` of `engine` on the graph of the step, awaited to its end, with the belief of x as the posterior. An `Err` of the run is `Run`, a panic of the run task resumes here, and an abort of it is `RunAborted`.
+/// The step at `index` from `previous` with `observation`: `NoSuchObservation` when `observation` is not below the observation count of `model`, and in other cases `Engine::spawn_run_normalized` of `engine` on the graph of the step, awaited to its end, with the belief of x as the posterior. An `Err` of the run is `Run` with that error, a panic of the run task resumes here, and a handle that ends as cancelled is `Run` with the source `EngineError::Cancelled`.
 async fn step<P: ProbCarrier + 'static>(
     engine: &Engine,
     model: &FilterModel<P>,
@@ -300,7 +297,12 @@ async fn step<P: ProbCarrier + 'static>(
     let run = match engine.spawn_run_normalized(graph, StaticScheduler).await {
         Ok(run) => run,
         Err(error) if error.is_panic() => resume_unwind(error.into_panic()),
-        Err(_) => return Err(StepError::RunAborted { index }),
+        Err(_) => {
+            return Err(StepError::Run {
+                index,
+                source: EngineError::Cancelled,
+            });
+        }
     };
     let outcome = run.map_err(|source| StepError::Run { index, source })?;
     let belief = outcome

@@ -145,11 +145,11 @@ async fn counted_clones_on_the_star() -> anyhow::Result<()> {
             .message(id)
             .with_context(|| format!("C1: the outcome holds no message {id}"))
     };
-    let incidence = graph.incidence();
+    let incidence = graph.incidence()?;
     let before_rules = CLONES.load(Ordering::SeqCst);
     for &id in levels.iter().flatten() {
         let ids = graph
-            .inputs(id)
+            .inputs(id)?
             .with_context(|| format!("C1: the star has no message {id}"))?;
         let incoming: Vec<&[Counted]> = ids.into_iter().map(stored).collect::<Result<_, _>>()?;
         match id {
@@ -163,7 +163,7 @@ async fn counted_clones_on_the_star() -> anyhow::Result<()> {
     }
     for variable in graph.variables() {
         let ids = graph
-            .belief_inputs(variable)
+            .belief_inputs(variable)?
             .context("C1: the star has no variable of its own list")?;
         let incoming: Vec<&[Counted]> = ids.into_iter().map(stored).collect::<Result<_, _>>()?;
         belief(&graph, &incidence, variable, &incoming)?;

@@ -1,6 +1,8 @@
-//! The schedule by levels and the message identifiers: the hand levels of the chain, the star and T3; three graphs for which `levels` gives `NotATree`; two trees with no message; the order and the text of a message identifier; `inputs` and `belief_inputs` on the star; and the accessors of a schedule from `from_levels`.
+//! The schedule by levels and the message identifiers: the hand levels of the chain, the star and T3; three graphs for which `levels` gives `NotATree`; two trees with no message; the order and the text of a message identifier; `inputs` and `belief_inputs` on the star; the accessors of a schedule from `from_levels`; and the text and the source of `ScheduleError::Graph`, built from a `GraphError::Allocation` with the error of a reservation of `usize::MAX` bytes.
 
-use tendrel_graph::{FactorGraph, MessageId, Schedule, ScheduleError, levels};
+use std::error::Error;
+
+use tendrel_graph::{FactorGraph, GraphError, MessageId, Schedule, ScheduleError, levels};
 
 /// A graph with the cardinalities `cardinalities` and one factor for each scope of `scopes`, with a table of the entry 1.
 fn graph(cardinalities: &[usize], scopes: &[&[usize]]) -> anyhow::Result<FactorGraph<u8>> {
@@ -134,7 +136,7 @@ fn levels_of_a_graph_that_is_not_a_tree() -> anyhow::Result<()> {
     ];
     for (name, g) in &cases {
         anyhow::ensure!(
-            !g.is_tree(),
+            !g.is_tree()?,
             "fixture {name}: observed is_tree() true, expected false"
         );
         let observed = levels(g);
@@ -194,6 +196,34 @@ fn accessors_of_a_schedule() -> anyhow::Result<()> {
 }
 
 #[test]
+fn graph_error_of_a_schedule_text_and_source() -> anyhow::Result<()> {
+    let source = match Vec::<u8>::new().try_reserve_exact(usize::MAX) {
+        Err(source) => source,
+        Ok(()) => anyhow::bail!("the reservation of usize::MAX bytes succeeded"),
+    };
+    let inner = GraphError::Allocation { count: 7, source };
+    let error = ScheduleError::from(inner.clone());
+    anyhow::ensure!(
+        error == ScheduleError::Graph(inner.clone()),
+        "ScheduleError::from of Allocation with the count 7: observed {error:?}, expected Graph({inner:?})"
+    );
+    let text = error.to_string();
+    let expected = "the index of the graph was not built";
+    anyhow::ensure!(
+        text == expected,
+        "text of Graph: observed {text:?}, expected {expected:?}"
+    );
+    let observed = error
+        .source()
+        .and_then(|source| source.downcast_ref::<GraphError>());
+    anyhow::ensure!(
+        observed == Some(&inner),
+        "source() of Graph: observed {observed:?}, expected Some({inner:?})"
+    );
+    Ok(())
+}
+
+#[test]
 fn order_and_text_of_a_message() -> anyhow::Result<()> {
     let g = graph(&[2, 2, 3, 2], &[&[1, 0], &[2, 1], &[1, 3]])?;
     let mut sorted = [
@@ -222,53 +252,53 @@ fn inputs_of_a_message() -> anyhow::Result<()> {
     let cases = [
         (
             "star, v1→f0",
-            g.inputs(vf(&g, 1, 0)?),
+            g.inputs(vf(&g, 1, 0)?)?,
             Some(vec![fv(&g, 1, 1)?, fv(&g, 2, 1)?]),
         ),
         (
             "star, v1→f1",
-            g.inputs(vf(&g, 1, 1)?),
+            g.inputs(vf(&g, 1, 1)?)?,
             Some(vec![fv(&g, 0, 1)?, fv(&g, 2, 1)?]),
         ),
-        ("star, v0→f0", g.inputs(vf(&g, 0, 0)?), Some(vec![])),
+        ("star, v0→f0", g.inputs(vf(&g, 0, 0)?)?, Some(vec![])),
         (
             "star, f1→v1",
-            g.inputs(fv(&g, 1, 1)?),
+            g.inputs(fv(&g, 1, 1)?)?,
             Some(vec![vf(&g, 2, 1)?]),
         ),
         (
             "ternary on [2, 0, 1], f0→v0",
-            ternary.inputs(fv(&ternary, 0, 0)?),
+            ternary.inputs(fv(&ternary, 0, 0)?)?,
             Some(vec![vf(&ternary, 2, 0)?, vf(&ternary, 1, 0)?]),
         ),
         (
             "star, v0→f1, where the scope of factor 1 does not hold variable 0",
-            g.inputs(vf(&g, 0, 1)?),
+            g.inputs(vf(&g, 0, 1)?)?,
             None,
         ),
         (
             "star, f1→v0, where the scope of factor 1 does not hold variable 0",
-            g.inputs(fv(&g, 1, 0)?),
+            g.inputs(fv(&g, 1, 0)?)?,
             None,
         ),
         (
             "star, v4→f0, where the star has no variable 4",
-            g.inputs(vf(&other, 4, 0)?),
+            g.inputs(vf(&other, 4, 0)?)?,
             None,
         ),
         (
             "star, f0→v4, where the star has no variable 4",
-            g.inputs(fv(&other, 0, 4)?),
+            g.inputs(fv(&other, 0, 4)?)?,
             None,
         ),
         (
             "star, v1→f3, where the star has no factor 3",
-            g.inputs(vf(&other, 1, 3)?),
+            g.inputs(vf(&other, 1, 3)?)?,
             None,
         ),
         (
             "star, f3→v1, where the star has no factor 3",
-            g.inputs(fv(&other, 3, 1)?),
+            g.inputs(fv(&other, 3, 1)?)?,
             None,
         ),
     ];
@@ -295,22 +325,22 @@ fn belief_inputs_of_a_variable() -> anyhow::Result<()> {
     let cases = [
         (
             "star, variable 1",
-            g.belief_inputs(variable(&g, 1)?),
+            g.belief_inputs(variable(&g, 1)?)?,
             Some(vec![fv(&g, 0, 1)?, fv(&g, 1, 1)?, fv(&g, 2, 1)?]),
         ),
         (
             "star, variable 3",
-            g.belief_inputs(variable(&g, 3)?),
+            g.belief_inputs(variable(&g, 3)?)?,
             Some(vec![fv(&g, 2, 3)?]),
         ),
         (
             "one variable with no factor, variable 0",
-            lone.belief_inputs(variable(&lone, 0)?),
+            lone.belief_inputs(variable(&lone, 0)?)?,
             Some(vec![]),
         ),
         (
             "star, variable 4, where the star has no variable 4",
-            g.belief_inputs(variable(&other, 4)?),
+            g.belief_inputs(variable(&other, 4)?)?,
             None,
         ),
     ];

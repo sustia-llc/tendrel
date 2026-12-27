@@ -41,7 +41,8 @@ async fn outcome_of_a_run(
     let handle = engine.spawn_run(Arc::clone(graph), StaticScheduler);
     let result = timeout(LIMIT, handle)
         .await
-        .with_context(|| format!("{what}: the run has no end within {LIMIT:?}"))??;
+        .with_context(|| format!("{what}: the run has no end within {LIMIT:?}"))?
+        .with_context(|| format!("{what}: the task of the run has no value"))?;
     result.map_err(|error| anyhow::anyhow!("{what}: observed Err({error:?}), expected Ok"))
 }
 

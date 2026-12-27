@@ -55,11 +55,11 @@ fn huge_one() -> anyhow::Result<FactorGraph<Exact>> {
 #[test]
 fn belief_values() -> anyhow::Result<()> {
     let g = star()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let no_factor = FactorGraph::<Exact>::new(vec![2, 3], vec![])?;
-    let no_factor_index = no_factor.incidence();
+    let no_factor_index = no_factor.incidence()?;
     let zero = FactorGraph::<Exact>::new(vec![0, 2], vec![(vec![0, 1], vec![])])?;
-    let zero_index = zero.incidence();
+    let zero_index = zero.incidence()?;
     let from_f0 = [q(3, 1), q(7, 1)];
     let from_f1 = [q(57, 10), q(136, 21)];
     let from_f2 = [q(29, 4), q(35, 3)];
@@ -99,7 +99,7 @@ fn belief_values() -> anyhow::Result<()> {
 #[test]
 fn belief_errors() -> anyhow::Result<()> {
     let g = star()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let w = wide()?;
     let two = [q(1, 1), q(2, 1)];
     let three = [q(1, 1), q(2, 1), q(3, 1)];
@@ -175,7 +175,7 @@ fn belief_errors() -> anyhow::Result<()> {
 fn belief_count_from_the_index() -> anyhow::Result<()> {
     let g = star()?;
     let lone = FactorGraph::<Exact>::new(vec![2], vec![])?;
-    let lone_index = lone.incidence();
+    let lone_index = lone.incidence()?;
     let pair = FactorGraph::<Exact>::new(
         vec![2, 2],
         vec![
@@ -183,7 +183,7 @@ fn belief_count_from_the_index() -> anyhow::Result<()> {
             (vec![1], vec![q(1, 1), q(1, 1)]),
         ],
     )?;
-    let pair_index = pair.incidence();
+    let pair_index = pair.incidence()?;
     let from_f0 = [q(3, 1), q(7, 1)];
     let from_f1 = [q(57, 10), q(136, 21)];
     let from_f2 = [q(29, 4), q(35, 3)];
@@ -238,10 +238,10 @@ fn belief_count_from_the_index() -> anyhow::Result<()> {
 #[test]
 fn belief_check_order() -> anyhow::Result<()> {
     let g = star()?;
-    let gi = g.incidence();
+    let gi = g.incidence()?;
     let w = wide()?;
     let h = huge_one()?;
-    let hi = h.incidence();
+    let hi = h.incidence()?;
     let one = [q(1, 1)];
     let two = [q(1, 1), q(2, 1)];
     let three = [q(1, 1), q(2, 1), q(3, 1)];
@@ -282,8 +282,9 @@ fn belief_check_order() -> anyhow::Result<()> {
 #[test]
 fn belief_allocation_failure() -> anyhow::Result<()> {
     let lone = FactorGraph::<Exact>::new(vec![usize::MAX], vec![])?;
-    let observed = belief(&lone, &lone.incidence(), var(&lone, 0)?, &[]);
+    let observed = belief(&lone, &lone.incidence()?, var(&lone, 0)?, &[]);
     let expected = Err(RulesError::Allocation {
+        list: "result",
         cardinality: usize::MAX,
         source: reservation_failure()?,
     });

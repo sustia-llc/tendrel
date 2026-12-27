@@ -33,7 +33,8 @@ async fn spawned(
     let handle = engine.spawn_run(Arc::clone(graph), StaticScheduler);
     let result = timeout(LIMIT, handle)
         .await
-        .with_context(|| format!("{what}: the run has no end within {LIMIT:?}"))??;
+        .with_context(|| format!("{what}: the run has no end within {LIMIT:?}"))?
+        .with_context(|| format!("{what}: the task of the run has no value"))?;
     match result {
         Ok(outcome) => Ok((executor, outcome)),
         Err(error) => anyhow::bail!(
@@ -404,7 +405,8 @@ async fn gate_star_ct_pool4() -> anyhow::Result<()> {
         );
         let result = timeout(LIMIT, handle)
             .await
-            .with_context(|| format!("R7: the run timed out after {LIMIT:?} with the gate open"))??
+            .with_context(|| format!("R7: the run timed out after {LIMIT:?} with the gate open"))?
+            .context("R7: the task of the run has no value")?
             .map(|outcome| outcome.message_count());
         failures.same("R7 star ct_pool4 run result", &result, &Ok(12));
         Ok(())

@@ -124,7 +124,7 @@ fn pr2_each_factor_changed_is_levels() -> anyhow::Result<()> {
         let graph = model.graph(Exact::clone)?;
         let all: Vec<FactorId> = graph.factors().collect();
         let observed = ReactiveScheduler.schedule(&graph, &all);
-        let expected = levels(&graph);
+        let expected = Ok(levels(&graph)?);
         row.check(observed == expected, || {
             format!(
                 "{} seed {seed}: observed {observed:?}, expected {expected:?}",
@@ -218,7 +218,7 @@ fn pr5_each_belief_reads_an_affected_message() -> anyhow::Result<()> {
         for changed in lists {
             let held = message_set(&ReactiveScheduler.schedule(&graph, &changed)?);
             for variable in graph.variables() {
-                let inputs = graph.belief_inputs(variable).ok_or_else(|| {
+                let inputs = graph.belief_inputs(variable)?.ok_or_else(|| {
                     anyhow::anyhow!("the graph has no variable {}", variable.index())
                 })?;
                 row.check(inputs.iter().any(|input| held.contains(input)), || {
