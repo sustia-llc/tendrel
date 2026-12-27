@@ -30,7 +30,8 @@ configurations!(
         let handle = engine.spawn_run(Arc::clone(&graph), StaticScheduler);
         let result = timeout(LIMIT, handle)
             .await
-            .context("T2: spawn_run has no end")??;
+            .context("T2: spawn_run has no end")?
+            .context("T2: the task of the run did not end with a value")?;
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => anyhow::bail!("T2 {config}: observed Err({error:?}), expected Ok"),
@@ -76,10 +77,10 @@ configurations!(
         }
         failures.same(
             &format!(
-                "T2 {config} submitted(): 1 job of the schedule and the index + 4 levels of the static schedule of the star + 1 job of the beliefs"
+                "T2 {config} submitted(): 1 job of the schedule and the index + 1 job of the levels and the beliefs"
             ),
             &executor.submitted(),
-            &6,
+            &2,
         );
         failures.finish()
     }
@@ -191,9 +192,9 @@ async fn counted_clones_on_the_star() -> anyhow::Result<()> {
         );
     }
     failures.same(
-        "C1 submitted(), levels + 2",
+        "C1 submitted(): 1 job of the index + 1 job of the levels and the beliefs",
         &executor.submitted(),
-        &(levels.len() + 2),
+        &2,
     );
     failures.finish()
 }

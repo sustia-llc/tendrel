@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{
-    Engine, EngineError, Executor, ExecutorError, Outcome, Session, StaticScheduler, run,
-    run_normalized,
+    Engine, EngineError, Executor, ExecutorError, Outcome, ReactiveScheduler, Scheduler, Session,
+    StaticScheduler, run, run_normalized,
 };
 use tendrel_graph::{FactorGraph, FactorId, GraphError, HmmError, HmmModel, ScheduleError, levels};
 use thiserror::Error;
@@ -35,7 +35,7 @@ pub const HMM_DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/julia/data");
 pub const HMM_BOUND: f64 = 1e-14;
 
 /// The columns of the header line of `write_grid`, in order.
-pub const COLUMNS: [&str; 18] = [
+pub const COLUMNS: [&str; 19] = [
     "family",
     "size",
     "variables",
@@ -54,6 +54,7 @@ pub const COLUMNS: [&str; 18] = [
     "levels",
     "messages",
     "pool_calls",
+    "rule_calls",
 ];
 
 /// The family of a model: which of the three uniform functions builds its graph, or the hidden Markov model of the files under `HMM_DATA`.
@@ -242,7 +243,7 @@ pub struct Row {
     pub samples: usize,
 }
 
-/// What `measure` returns for one cell: five counts and the time of each sample.
+/// What `measure` returns for one cell: six counts and the time of each sample.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Measurement {
     /// The count of the warm-up calls that ran, each with its result checked and with no record of its time.
@@ -255,6 +256,8 @@ pub struct Measurement {
     pub messages: usize,
     /// The growth of `Executor::submitted()` over the last sample.
     pub pool_calls: usize,
+    /// The count of the messages of the schedule of the kind of the cell plus the count of the variables of the graph. The schedule is `levels(graph)` of the graph that the kind runs on for a kind that runs with `StaticScheduler`, and `ReactiveScheduler.schedule` of the model with factor 0 for `Kind::Update` and `Kind::UpdateNormalized`. `measure` computes it from the scheduler before the first call, and no call is counted for it.
+    pub rule_calls: usize,
     /// The time of each sample in nanoseconds, in the order of the calls.
     pub times_ns: Vec<u128>,
     /// The least value of `times_ns`.
@@ -296,7 +299,7 @@ pub enum BenchError {
     /// The count of the samples of a call of `measure` is 0.
     #[error("the count of the samples is 0")]
     NoSamples,
-    /// `levels` returned the error `0` for the graph of the cell.
+    /// `levels` returned the error `0` for the graph of the cell, or `ReactiveScheduler.schedule` returned it for the model of a cell of `Kind::Update` or of `Kind::UpdateNormalized` with factor 0.
     #[error("the graph of the cell has no schedule by levels")]
     Schedule(#[from] ScheduleError),
     /// `Executor::with_num_threads` returned the error `0`.
@@ -872,7 +875,7 @@ impl HandValue for Exact {
     }
 }
 
-/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. For `Family::Hmm` the next checks are `HmmCell`, for a kind other than `Kind::RunNormalized` and `Kind::BuildRunNormalized` or a carrier other than `Carrier::F64`, and `Size`, for a size of 0. Then, for `Family::Hmm`, it reads and parses the model file, the symbol file and the posterior file that `Family::Hmm` names, in that order and once, as `read_hmm_cell` does, and an error of one of them returns as `HmmRead`, `HmmParse` or `HmmModel`. Then it builds, once, the graph of the model, for `Family::Hmm` with `HmmModel::to_graph`, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `HmmModel`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: inside a task of `tokio::spawn` with `Drive::Spawned`, whose handle the `block_on` awaits, and polled by the `block_on` with `Drive::Direct`. An error of the handle returns as `SessionStart` with the source `Join`. An error of the start returns as `SessionStart` with the source `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below, where a failure returns as `SessionStart` with the source `BeliefCount`, `BeliefLength` or `BeliefEntry`. Then `Session::set_table` gives factor 0 the table of the changed model. For `Kind::BuildRunNormalized`, before each call and outside the clock, it copies the cardinalities and the factors of the model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine, and for `Kind::BuildRunNormalized` before `FactorGraph::new` of the copy, and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. For `Family::Hmm` an entry whose absolute difference from its hand value is not at most `HMM_BOUND`, or is NaN, returns as `BeliefBound` in place of `BeliefEntry`. The hand value of each kind is the one that `Kind` states, and for `Family::Hmm` the one that `Family::Hmm` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, and the counts `messages` and `pool_calls` of the last sample. With `Drive::Spawned`, a panic of a rule in the start of a session returns as `SessionStart` with the source `Join`, and a panic of a rule in a call returns as `Join`. With `Drive::Direct`, a panic of a rule in the start of a session or in a call resumes in `measure`.
+/// The measurement of `cell` from `warmups` calls with no record and then `samples` calls, for each cell and each pair of counts. The checks run in the order `ZeroPool`, `Cardinality`, `Workers`, `NoSamples`. For `Family::Hmm` the next checks are `HmmCell`, for a kind other than `Kind::RunNormalized` and `Kind::BuildRunNormalized` or a carrier other than `Carrier::F64`, and `Size`, for a size of 0. Then, for `Family::Hmm`, it reads and parses the model file, the symbol file and the posterior file that `Family::Hmm` names, in that order and once, as `read_hmm_cell` does, and an error of one of them returns as `HmmRead`, `HmmParse` or `HmmModel`. Then it builds, once, the graph of the model, for `Family::Hmm` with `HmmModel::to_graph`, and the graph of the changed model for a kind that runs on it, the schedule `levels(graph)` of the graph that the kind runs on, for `Kind::Update` and `Kind::UpdateNormalized` the schedule `ReactiveScheduler.schedule` of the model with factor 0, the executor with `Executor::with_num_threads(cell.pool)`, the tokio runtime of the flavor and an engine on the executor, and an error of one of them returns as `Size`, `VariableCount`, `TableSize`, `Graph`, `HmmModel`, `Schedule`, `Executor` or `Runtime`. For `Kind::Update` and `Kind::UpdateNormalized`, before each call and outside the clock, it builds a session on the executor with `Session::start` or `Session::start_normalized` of the model and a new `CancellationToken`, in one `block_on`: inside a task of `tokio::spawn` with `Drive::Spawned`, whose handle the `block_on` awaits, and polled by the `block_on` with `Drive::Direct`. An error of the handle returns as `SessionStart` with the source `Join`. An error of the start returns as `SessionStart` with the source `Engine`, and the beliefs of its outcome are checked against the hand value of `Kind::Run` or of `Kind::RunNormalized` as below, where a failure returns as `SessionStart` with the source `BeliefCount`, `BeliefLength` or `BeliefEntry`. Then `Session::set_table` gives factor 0 the table of the changed model. For `Kind::BuildRunNormalized`, before each call and outside the clock, it copies the cardinalities and the factors of the model. A call is one `block_on` of the runtime. Inside it, the clock is an `Instant` that starts before the call of the engine, and for `Kind::BuildRunNormalized` before `FactorGraph::new` of the copy, and stops after its await and after the result went through `std::hint::black_box`, before the result is checked and dropped. After each call, warm-up or sample, the result is checked outside the clock: an error of the run returns as `Join` or `Engine`, and a list of beliefs that has not one belief for each variable, with one entry with the bits of the hand value for each value of the variable, returns as `BeliefCount`, `BeliefLength` or `BeliefEntry`. For `Family::Hmm` an entry whose absolute difference from its hand value is not at most `HMM_BOUND`, or is NaN, returns as `BeliefBound` in place of `BeliefEntry`. The hand value of each kind is the one that `Kind` states, and for `Family::Hmm` the one that `Family::Hmm` states. The measurement holds the time of each sample, the count of the warm-up calls that ran, the counts `messages` and `pool_calls` of the last sample, and `rule_calls`: the count of the messages of `ReactiveScheduler.schedule` of the model with factor 0 for `Kind::Update` and `Kind::UpdateNormalized`, and of `levels(graph)` for each other kind, plus the count of the variables. `rule_calls` is computed once from that schedule, outside the clock, and no call is counted for it. With `Drive::Spawned`, a panic of a rule in the start of a session returns as `SessionStart` with the source `Join`, and a panic of a rule in a call returns as `Join`. With `Drive::Direct`, a panic of a rule in the start of a session or in a call resumes in `measure`.
 pub fn measure(cell: &Cell, warmups: usize, samples: usize) -> Result<Measurement, BenchError> {
     measure_in(Path::new(HMM_DATA), cell, warmups, samples)
 }
@@ -890,7 +893,7 @@ fn measure_in(
     }
 }
 
-/// Writes to `out` the header line, the names of `COLUMNS`, and then, for each row of `rows` in order, the line of its measurement `measure(&row.cell, row.warmups, row.samples)`, for each list of rows and each writer. A line ends with `\n` and holds 18 columns with a tab between two columns: the family, the size, the variable count, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, the counts of the warm-up calls and of the samples, `min_ns`, `median_ns` and `max_ns`, and the counts of the levels, of the messages and of the pool calls. It flushes `out` after each line, and it measures a row after the line of the row before it is flushed. It returns at the first error: `Row` with the row, its columns and the error of `measure`, with no line for that row, or `Write` with the step, `Header`, `Line` with the row and its columns, `Flush` for the flush after the header line, or `LineFlush` with the row and its columns, and the error of the writer.
+/// Writes to `out` the header line, the names of `COLUMNS`, and then, for each row of `rows` in order, the line of its measurement `measure(&row.cell, row.warmups, row.samples)`, for each list of rows and each writer. A line ends with `\n` and holds 19 columns with a tab between two columns: the family, the size, the variable count, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, the counts of the warm-up calls and of the samples, `min_ns`, `median_ns` and `max_ns`, the counts of the levels, of the messages and of the pool calls, and `rule_calls`. It flushes `out` after each line, and it measures a row after the line of the row before it is flushed. It returns at the first error: `Row` with the row, its columns and the error of `measure`, with no line for that row, or `Write` with the step, `Header`, `Line` with the row and its columns, `Flush` for the flush after the header line, or `LineFlush` with the row and its columns, and the error of the writer.
 pub fn write_grid<W: Write>(rows: &[Row], mut out: W) -> Result<(), BenchError> {
     writeln!(out, "{}", COLUMNS.join("\t")).map_err(|source| BenchError::Write {
         step: GridStep::Header,
@@ -930,6 +933,7 @@ pub fn write_grid<W: Write>(rows: &[Row], mut out: W) -> Result<(), BenchError> 
             measured.levels.to_string(),
             measured.messages.to_string(),
             measured.pool_calls.to_string(),
+            measured.rule_calls.to_string(),
         ];
         writeln!(out, "{}", columns.join("\t")).map_err(|source| BenchError::Write {
             step: GridStep::Line {
@@ -1001,7 +1005,15 @@ fn measure_on<P: HandValue>(
         check,
     } = plan;
     let variables = graph.cardinalities().len();
-    let level_count = levels(&graph)?.levels().len();
+    let schedule = levels(&graph)?;
+    let level_count = schedule.levels().len();
+    let scheduled = match &change {
+        Some(SessionPlan { base, first, .. }) => {
+            ReactiveScheduler.schedule(base, &[*first])?.message_count()
+        }
+        None => schedule.message_count(),
+    };
+    let rule_calls = scheduled + variables;
     let executor = Arc::new(Executor::with_num_threads(cell.pool)?);
     let runtime = match cell.flavor {
         Flavor::CurrentThread => Builder::new_current_thread().build(),
@@ -1071,6 +1083,7 @@ fn measure_on<P: HandValue>(
         levels: level_count,
         messages,
         pool_calls,
+        rule_calls,
         times_ns,
         min_ns,
         median_ns,
@@ -1083,7 +1096,7 @@ type Check<P> = Box<dyn Fn(&[Vec<P>]) -> Result<(), BenchError>>;
 
 /// What the calls of a cell run on and how their beliefs are checked, built once by `measure_on` before the first call.
 struct Plan<P> {
-    /// The graph that a call of `Kind::Run`, `Kind::RunNormalized`, `Kind::RunChanged` or `Kind::RunNormalizedChanged` runs on. The measurement counts its variables and its levels.
+    /// The graph that a call of `Kind::Run`, `Kind::RunNormalized`, `Kind::RunChanged` or `Kind::RunNormalizedChanged` runs on. The measurement counts its variables and its levels, and for each of these kinds and for `Kind::BuildRunNormalized` the messages of its schedule.
     graph: Arc<FactorGraph<P>>,
     /// For `Kind::BuildRunNormalized`, the cardinalities and the factors of `graph`, of which each call gets a copy.
     build: Option<Factors<P>>,

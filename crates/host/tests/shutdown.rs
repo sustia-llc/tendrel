@@ -1,10 +1,11 @@
-//! The shutdown of a host while a job of a run of the star waits at a gate: the bounded wait with real time on pools of 1 and 4 threads, the count `remaining` of the report, the bound under paused time, the rule entries of the jobs after the cancel, and a drop of each `Arc<Executor>` while the job is held. Each wait is under `tokio::time::timeout`, and a test under paused time resumes the clock before it awaits the run after the gate opened.
+//! The shutdown of a host while a job of a run of the star waits at a gate: the bounded wait with real time on pools of 1 and 4 threads, the count `remaining` of the report, the bound under paused time, the rule entries, the factors that the `mul` calls named and the count of `submit` calls after the cancel, and a drop of each `Arc<Executor>` while the job is held. Each wait is under `tokio::time::timeout`, and a test under paused time resumes the clock before it awaits the run after the gate opened.
 
 #[macro_use]
 mod common;
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -12,7 +13,7 @@ use anyhow::Context;
 use common::{Failures, Flag, Gate, LIMIT, star};
 use tendrel_core::{Exact, Semiring};
 use tendrel_engine::{EngineError, Executor, StaticScheduler};
-use tendrel_graph::FactorGraph;
+use tendrel_graph::{FactorGraph, MessageId};
 use tendrel_host::Host;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
@@ -289,8 +290,32 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
     static ENTRIES: AtomicUsize = AtomicUsize::new(0);
     static ARMED: AtomicBool = AtomicBool::new(false);
     static ENTRIES_AFTER: AtomicUsize = AtomicUsize::new(0);
+    /// The positions of the factors that the `mul` calls of `Counted` named.
+    static NAMED: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
+    /// For each factor of the star, in the order of the positions, the entries of its table that are not 1 and that the table of no other factor holds.
+    static MARKERS: LazyLock<Vec<Vec<Exact>>> = LazyLock::new(|| {
+        let one = <Exact as Semiring>::one();
+        let tables: Vec<Vec<Exact>> = star().factors.into_iter().map(|(_, table)| table).collect();
+        tables
+            .iter()
+            .enumerate()
+            .map(|(factor, table)| {
+                table
+                    .iter()
+                    .filter(|&entry| {
+                        *entry != one
+                            && tables
+                                .iter()
+                                .enumerate()
+                                .all(|(other, table)| other == factor || !table.contains(entry))
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .collect()
+    });
 
-    /// Counts one rule entry, and one entry after the cancel when the count is armed.
+    /// Counts one rule entry, which is one call of `zero` or of `one`, and one entry after the cancel when the count is armed.
     fn entry() {
         ENTRIES.fetch_add(1, Ordering::SeqCst);
         if ARMED.load(Ordering::SeqCst) {
@@ -298,7 +323,14 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
         }
     }
 
-    /// A carrier over `Exact` whose `zero` and `one` count a rule entry, and whose `mul` passes the gate first. Each rule calls `zero` or `one` once before its first `mul`.
+    /// A copy of the set of `NAMED`. It is `Err` when the lock of the set is poisoned.
+    fn named_factors() -> anyhow::Result<BTreeSet<usize>> {
+        NAMED.lock().map(|named| named.clone()).map_err(|_| {
+            anyhow::anyhow!("PJ3: the lock of the set of the named factors is poisoned")
+        })
+    }
+
+    /// A carrier over `Exact` whose `zero` and `one` count a rule entry. Its `mul` names each factor whose list of `MARKERS` holds an operand: with one factor or more named, it adds their positions to `NAMED` and then passes the gate, and with no factor named it does neither.
     #[derive(Debug, Clone, PartialEq)]
     struct Counted(Exact);
 
@@ -318,17 +350,31 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
         }
 
         fn mul(&self, other: &Self) -> Self {
-            GATE.pass();
+            let named: Vec<usize> = MARKERS
+                .iter()
+                .enumerate()
+                .filter(|(_, entries)| entries.contains(&self.0) || entries.contains(&other.0))
+                .map(|(factor, _)| factor)
+                .collect();
+            if !named.is_empty() {
+                NAMED
+                    .lock()
+                    .expect("invariant: no thread panics while it holds the lock of the set")
+                    .extend(named);
+                GATE.pass();
+            }
             Self(<Exact as Semiring>::mul(&self.0, &other.0))
         }
     }
 
+    for (factor, entries) in MARKERS.iter().enumerate() {
+        anyhow::ensure!(
+            !entries.is_empty(),
+            "fixture: each entry of the table of factor {factor} of the star is 1 or an entry of the table of another factor"
+        );
+    }
     let graph = star().graph(|entry| Counted(entry.clone()))?;
-    let widths: Vec<usize> = tendrel_graph::levels(&graph)?
-        .levels()
-        .iter()
-        .map(Vec::len)
-        .collect();
+    let schedule = tendrel_graph::levels(&graph)?;
     let executor = Arc::new(Executor::with_num_threads(1)?);
     let host = Host::new(Arc::clone(&executor));
     let handle = host.engine().spawn_run(graph, StaticScheduler);
@@ -351,20 +397,53 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
     failures.record("PJ3 shutdown_within(SHORT)", &report);
     let entries_at_cancel = ENTRIES.load(Ordering::SeqCst);
     let submitted_at_cancel = executor.submitted();
+    let named_at_cancel = match named_factors() {
+        Ok(named) => named,
+        Err(error) => {
+            GATE.open();
+            return failures.finish_after(Err(error));
+        }
+    };
     failures.record("PJ3 rule entries at the cancel", &entries_at_cancel);
-    failures.record("PJ3 submitted() at the cancel", &submitted_at_cancel);
-    let queued = submitted_at_cancel
-        .checked_sub(1)
-        .and_then(|level_jobs| widths.get(..level_jobs))
-        .map(|submitted_levels| submitted_levels.iter().sum::<usize>())
-        .and_then(|messages| messages.checked_sub(entries_at_cancel));
-    failures.record(
-        "PJ3 jobs queued behind the held job at the cancel (the messages of the first submitted - 1 levels of the static schedule, one pool job each after the schedule job, - rule entries)",
-        &queued,
+    failures.same(
+        "PJ3 factors that the mul calls named at the cancel, with the job of a message at the gate",
+        &named_at_cancel,
+        &BTreeSet::from([0]),
     );
     failures.same(
+        "PJ3 submitted() at the cancel (the schedule job, and the pool job of the levels and the beliefs)",
+        &submitted_at_cancel,
+        &2,
+    );
+    let held_factor = if named_at_cancel.len() == 1 {
+        named_at_cancel.first().copied()
+    } else {
+        None
+    };
+    let held = held_factor.and_then(|held_factor| {
+        schedule
+            .levels()
+            .iter()
+            .enumerate()
+            .find_map(|(level, messages)| {
+                let place = messages.iter().position(|message| {
+                    matches!(message, MessageId::FactorToVariable { factor, .. } if factor.index() == held_factor)
+                })?;
+                Some((
+                    level,
+                    messages[place].to_string(),
+                    messages.len() - place - 1,
+                ))
+            })
+    });
+    failures.record(
+        "PJ3 held job at the cancel (the level of the static schedule, the first message of the one named factor in the order of the schedule, the count of the messages after it in its level)",
+        &held,
+    );
+    let queued = held.map(|(_, _, after)| after);
+    failures.same(
         &format!(
-            "PJ3 at least one job is queued behind the held job at the cancel (queued {queued:?}, submitted() {submitted_at_cancel}, rule entries {entries_at_cancel})"
+            "PJ3 one message or more of the static schedule is after the message of the held job in its level (messages after it {queued:?}, factors named {named_at_cancel:?})"
         ),
         &queued.is_some_and(|queued| queued >= 1),
         &true,
@@ -390,7 +469,19 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
         )));
     };
     failures.record("PJ3 second shutdown_within(LIMIT)", &drained);
-    failures.record("PJ3 submitted() at the end", &executor.submitted());
+    failures.same(
+        "PJ3 submitted() at the end, against the count at the cancel",
+        &executor.submitted(),
+        &submitted_at_cancel,
+    );
+    match named_factors() {
+        Ok(named) => failures.same(
+            "PJ3 factors that the mul calls named at the end, after the gate opened and the run ended",
+            &named,
+            &BTreeSet::from([0]),
+        ),
+        Err(error) => return failures.finish_after(Err(error)),
+    }
     failures.same(
         "PJ3 rule entries of jobs that started after the cancel",
         &ENTRIES_AFTER.load(Ordering::SeqCst),

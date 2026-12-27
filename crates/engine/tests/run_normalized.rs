@@ -1,4 +1,4 @@
-//! `run_normalized` with the static scheduler, on a current-thread runtime with a new pool of 4 threads for each run. On the chain, the star and T3 over `Exact`: the belief count against the variable count of the model, and each belief against `normalize` of the belief of `run`. On the chain over `Exact`: each of the 8 messages of the store against its hand value, `normalize` of the value of its rule. On `zero_pair` over `Exact`: the beliefs of `run`, and the error of `run_normalized` with its text. On `dyadic_chain(1076)` and on `skewed_chain(n)` for `n` of 536, 537, 538 and 4096 over `f64`: the bits of each belief against its hand value. On the lifts of the chain, the star and T3 to `f64`: the belief count against the variable count of the model, and each belief entry against `normalize` of the belief of `run` over `Exact`, within `2 * E + c + 1` rounded operations, with `E` of `error_exponents(graph, 1)` and `c` the cardinality of the variable. Through `Engine::spawn_run_normalized` on the chain over `Exact`: each belief against its hand value, and a second run that is spawned before a shutdown.
+//! `run_normalized` with the static scheduler, on a current-thread runtime with a new pool of 4 threads for each run. On the chain, the star and T3 over `Exact`: the belief count against the variable count of the model, and each belief against `normalize` of the belief of `run`. On the chain over `Exact`: each of the 8 messages of the store against its hand value, `normalize` of the value of its rule. On `zero_pair` over `Exact`: the beliefs of `run`, and the error of `run_normalized` with its text. On `dyadic_chain(1076)` and on `skewed_chain(n)` for `n` of 536, 537, 538 and 4096 over `f64`: the bits of each belief against its hand value. On the lifts of the chain, the star and T3 to `f64`: the belief count against the variable count of the model, and each belief entry against `normalize` of the belief of `run` over `Exact`, within `2 * E + c + 1` rounded operations, with `E` of `error_exponents(graph, 1)` and `c` the cardinality of the variable. Through `Engine::spawn_run_normalized` on the chain over `Exact`: each belief against its hand value, the count of pool calls, and a second run that is spawned before a shutdown.
 
 mod common;
 mod fast;
@@ -375,7 +375,8 @@ async fn spawned_normalized_run_on_the_chain() -> anyhow::Result<()> {
     let handle = engine.spawn_run_normalized(Arc::clone(&graph), StaticScheduler);
     let first = timeout(LIMIT, handle)
         .await
-        .context("chain: the first spawn_run_normalized has no end")??;
+        .context("chain: the first spawn_run_normalized has no end")?
+        .context("chain: the task of the first run has no value")?;
     match first {
         Ok(outcome) => {
             failures.same(
@@ -397,7 +398,11 @@ async fn spawned_normalized_run_on_the_chain() -> anyhow::Result<()> {
         ),
     }
 
-    let submitted = executor.submitted();
+    failures.same(
+        "chain, submitted() after the first spawn_run_normalized: 1 job of the schedule and the index + 1 job of the levels and the beliefs",
+        &executor.submitted(),
+        &2,
+    );
     let handle = engine.spawn_run_normalized(graph, StaticScheduler);
     let shutdown = timeout(LIMIT, engine.shutdown()).await;
     failures.same(
@@ -424,9 +429,9 @@ async fn spawned_normalized_run_on_the_chain() -> anyhow::Result<()> {
         &Err(EngineError::Cancelled),
     );
     failures.same(
-        "chain, submitted() after the second spawn_run_normalized",
+        "chain, submitted() after the second spawn_run_normalized: the 2 jobs of the first run + no job of the second run, whose token is cancelled before its first job",
         &executor.submitted(),
-        &submitted,
+        &2,
     );
     failures.finish()
 }

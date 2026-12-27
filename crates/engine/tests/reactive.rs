@@ -1,4 +1,4 @@
-//! `ReactiveScheduler` on the star, on the trees of the seeds 0 to 199 with no zero entry and with zero entries, and on a chain of 100 000 variables: the levels of the star with factor 0 changed, each factor changed against `levels`, no factor changed, the message count with one factor changed, an affected belief input of each variable, the level count and the message count of the deep chain on the test thread, the error `UnknownFactor`, and `run` and `run_normalized` with `ReactiveScheduler` against `StaticScheduler` over `Exact` by `==` and over `f64` by the bits.
+//! `ReactiveScheduler` on the star, on the trees of the seeds 0 to 199 with no zero entry and with zero entries, and on a chain of 100 000 variables: the levels of the star with factor 0 changed, each factor changed against `levels`, no factor changed, the message count with one factor changed, an affected belief input of each variable, the level count and the message count of the deep chain on the test thread, the error `UnknownFactor`, and `run` and `run_normalized` with `ReactiveScheduler` against `StaticScheduler` over `Exact` by `==` and over `f64` by the bits, with the counts of the `Ok` runs and of the `ZeroSum` runs of each scheduler.
 
 mod common;
 mod fast;
@@ -15,6 +15,7 @@ use tendrel_engine::{
     run_normalized,
 };
 use tendrel_graph::{FactorGraph, FactorId, MessageId, Schedule, ScheduleError, levels};
+use tendrel_rules::RulesError;
 use tokio_util::sync::CancellationToken;
 
 /// The distinct positions `(7 * seed + 3 * j) mod factor_count` for `j` below `1 + seed mod 3`, in the order of `j`.
@@ -339,7 +340,29 @@ where
     }
 }
 
-/// On each of the 400 trees, `run` or `run_normalized` with `ReactiveScheduler` against the same with `StaticScheduler`, on the carrier that `convert` lifts and `key` compares.
+/// The counts of the runs of one scheduler: the `Ok` ones, the `Err(Rule)` ones with the source `ZeroSum`, and the ones with another `Err`.
+#[derive(Debug, Default, PartialEq)]
+struct Ends {
+    ok: usize,
+    zero_sum: usize,
+    other_err: usize,
+}
+
+impl Ends {
+    /// Adds the run `result` to its count.
+    fn add<T>(&mut self, result: &Result<T, EngineError>) {
+        match result {
+            Ok(_) => self.ok += 1,
+            Err(EngineError::Rule {
+                source: RulesError::ZeroSum,
+                ..
+            }) => self.zero_sum += 1,
+            Err(_) => self.other_err += 1,
+        }
+    }
+}
+
+/// On each of the 400 trees, `run` or `run_normalized` with `ReactiveScheduler` against the same with `StaticScheduler`, on the carrier that `convert` lifts and `key` compares. The rows, in order: the counts of the runs of `ReactiveScheduler`, the counts of the runs of `StaticScheduler`, and the two results of each tree by `==`. The counts of each scheduler are 400 `Ok` runs with `run`, and 370 `Ok` runs and 30 `Err(Rule)` runs with the source `ZeroSum` with `run_normalized`.
 async fn reactive_run_is_static<P, K>(
     carrier: &str,
     convert: fn(&Exact) -> P,
@@ -353,7 +376,21 @@ where
     let executor = Arc::new(Executor::with_num_threads(4)?);
     let mut failures = Failures::default();
     let mut row = Row::default();
+    let (mut reactive_ends, mut fixed_ends) = (Ends::default(), Ends::default());
     let kind = if normalized { "run_normalized" } else { "run" };
+    let expected_ends = if normalized {
+        Ends {
+            ok: 370,
+            zero_sum: 30,
+            other_err: 0,
+        }
+    } else {
+        Ends {
+            ok: 400,
+            zero_sum: 0,
+            other_err: 0,
+        }
+    };
     let early: anyhow::Result<()> = async {
         for (seed, model) in trees() {
             let graph = model.graph(convert)?;
@@ -368,6 +405,8 @@ where
                 &ids,
                 key,
             );
+            reactive_ends.add(&reactive);
+            fixed_ends.add(&fixed);
             row.check(reactive == fixed, || {
                 format!(
                     "{} seed {seed}: ReactiveScheduler {reactive:?}, StaticScheduler {fixed:?}",
@@ -378,6 +417,20 @@ where
         Ok(())
     }
     .await;
+    failures.same(
+        &format!(
+            "{carrier} {kind}: ReactiveScheduler runs that are Ok, Err(Rule) with the source ZeroSum, and another Err"
+        ),
+        &reactive_ends,
+        &expected_ends,
+    );
+    failures.same(
+        &format!(
+            "{carrier} {kind}: StaticScheduler runs that are Ok, Err(Rule) with the source ZeroSum, and another Err"
+        ),
+        &fixed_ends,
+        &expected_ends,
+    );
     row.report(
         &mut failures,
         &format!("{carrier} {kind}: ReactiveScheduler against StaticScheduler"),
