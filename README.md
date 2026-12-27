@@ -452,6 +452,9 @@ take the Cargo dependency.
   from `lean/lakefile.lean` for the other scripts.
 - `scripts/check_copies.py`: each file that `scripts/lean-bridge.sha256`
   lists, against the sha256 hash of its line.
+- `scripts/check_model.py`, `scripts/model_files.py`,
+  `scripts/model_selftest.py` and `scripts/regenerate_model.py`: the gates
+  of a model root. This repo has none.
 - `scripts/lean-bridge.sha256`: the list of the files that the plugin
   `lean-bridge` writes, each with its sha256 hash. They are the files
   `scripts/*.py`, `lean/TendrelLint.lean`, `Audit.lean`, `Lint.lean` and
