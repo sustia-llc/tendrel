@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.14] - 2026-12-27
+
 ### Changed
 
 - `GraphError::Allocation` gains the field `list`, with the value
