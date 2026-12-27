@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.13] - 2026-12-27
+
 ### Changed
 
 - `run`, `run_normalized`, `run_schedule` and `Session::update` submit one
