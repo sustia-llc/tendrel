@@ -26,7 +26,9 @@ Run each command in its own shell call, with its output in a log file.
   `rg -n 'unused dependency' <log1> <log2>` (must print nothing and
   exit 1),
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`,
-  ``rg -n --hidden --no-ignore '^\s*(///|//!).*`{3}' crates/`` (must print
+  ``rg -n --hidden --no-ignore '^\s*(///|//!).*(`{3}|~{3})' crates/`` (must
+  print nothing and exit 1),
+  `rg -n --hidden --no-ignore '/\*[*!]|#!?\[doc\s*=' crates/` (must print
   nothing and exit 1),
   `cargo tree --duplicates --all-features` (must exit 0 and print nothing
   on stdout),
@@ -36,10 +38,12 @@ Run each command in its own shell call, with its output in a log file.
   `cargo run --locked -p tendrel-bench --example scaling -- smoke` (must
   exit 0) and
   `cargo run --locked -p tendrel-host --example host -- 2 4 1000 signal`
-  (must exit 0).
+  (must exit 0 on Linux; on another system it prints one line and
+  exits 1).
 - Wasm gate:
-  `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`
-  and `cargo check --locked --lib -p tendrel-core --target wasm32-wasip1`.
+  `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`,
+  `cargo check --locked --lib -p tendrel-core --target wasm32-wasip1`,
+  and the same two commands with `--all-features`.
 - Bridge gate: `python3 -I scripts/check_copies.py`,
   `sha256sum --check --strict scripts/lean-bridge.sha256`,
   `python3 -I scripts/test_lakefile_names.py`,
@@ -54,8 +58,10 @@ Run each command in its own shell call, with its output in a log file.
   `python3 -I scripts/test_model_files.py`,
   `python3 -I scripts/test_regenerate_model.py`,
   `python3 -I scripts/test_check_model.py`,
-  `python3 -I scripts/test_model_selftest.py`, then
+  `python3 -I scripts/test_model_selftest.py`,
+  `python3 -I scripts/check_lean_source.py`, then
   `python3 -I scripts/check_theorem_map.py`.
+  These are the steps of `.github/workflows/theorem-map.yml`, in its order.
   The plugin `lean-bridge` writes these files: the files `scripts/*.py`,
   the linter `lean/TendrelLint.lean`, `Audit.lean`, `Lint.lean` and
   `Plant/*.lean` under `lean/TendrelTest/`, and the workflow files
@@ -174,7 +180,8 @@ Run each command in its own shell call, with its output in a log file.
 - Each dependency that a member takes has one entry in
   `[workspace.dependencies]`, also when it is another member. A member
   takes it with `workspace = true`.
-- Docstrings hold no code block (`[lib] doctest = false`).
+- Docstrings hold no code block (`[lib] doctest = false`). A docstring is a
+  line doc: the crates hold no block doc and no `doc =` attribute.
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run
   `lake update`. The header of `THEOREM_MAP.lock` holds the pair too, so

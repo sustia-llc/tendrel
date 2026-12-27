@@ -107,7 +107,10 @@ tree test. A run reads the inputs of each job from it. The rules
 
 The function `run_schedule` takes a schedule from its caller. It submits
 one job that builds the index, and then does the last two steps. It returns
-`NotATree` for a graph that is not a tree.
+`NotATree` for a graph that is not a tree. The tree test reserves one list,
+and a refused reservation is `GraphError::Allocation`: `run_schedule`
+returns it in `EngineError::Graph`, and a scheduler returns it in
+`ScheduleError::Graph`.
 
 A run whose future is polled to its end awaits the job of a level before it
 goes on or returns. That job ends after the rule of each message ended.
@@ -302,9 +305,10 @@ and the task wait for a free slot. Each step is one `run_normalized` of
 a graph of two variables, spawned on the engine. The stream ends after
 the first error item; an observation of mass 0 fails with `ZeroSum`.
 After the cancel of the root token, the queued observations are
-dropped, and so are the items `Err(Run)` with the source `Cancelled`
-and `Err(RunAborted)`. Any other item of a step that ended is sent when
-a slot is free, and dropped otherwise.
+dropped, and so are the items `Err(Run)` with the source `Cancelled`.
+A run whose task handle ends as cancelled gives that item too. Any other
+item of a step that ended is sent when a slot is free, and dropped
+otherwise.
 `shutdown_within(bound)` cancels the root, closes both trackers, and
 then waits at most `bound`. Its report gives `drained` and
 `remaining`, the count of the live tasks of the host and of the runs of
@@ -340,7 +344,8 @@ take the Cargo dependency.
   `f64`. `ProbCarrier` is a `Semiring` with the method `div_checked`.
   `Exact` and `f64` implement it, and `Tropical` does not.
 - `crates/graph`: the package `tendrel-graph`.
-  - `FactorGraph` and its tree test `is_tree`.
+  - `FactorGraph` and its tree test `is_tree`, with the error type
+    `GraphError`.
   - `MessageId`, `Schedule` and `levels`.
   - `FactorGraph::inputs` and `FactorGraph::belief_inputs`, the messages that
     a message or a belief reads.
