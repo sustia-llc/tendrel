@@ -1,4 +1,4 @@
-//! The greatest mixture variance over all weights, against closed forms and against the values at the weights of a grid.
+//! The greatest mixture variance over all weights, against closed forms and against the values at the weights of a grid. One test holds the gap at which the search ends, on two models whose gap at equal weights is 1e-8 and 1e-10 of the value.
 
 use crate::common::Generator;
 use tendrel_sensors::{SensorsError, greatest_mixture_variance};
@@ -50,6 +50,24 @@ fn closed_forms() -> anyhow::Result<()> {
             "{name}: observed {observed}, expected {expected}"
         );
     }
+    Ok(())
+}
+
+/// Two models with the variances `v + 2` and `v` and the means 0 and 2. At equal weights the value is `v + 2` and the optimality gap is 1. The greatest value is `v + 2.25`, at the weights 0.75 and 0.25: `(a + b) / 2 + d / 4 + (a - b)^2 / (4 d)` with the variances `a` and `b` and the squared distance `d` = 4. With `v` = 1e8 the gap is 1e-8 of the value, and the search goes on to the greatest value. With `v` = 1e10 the gap is 1e-10 of the value, and the search ends at the equal weights.
+#[test]
+fn the_search_ends_at_a_gap_of_1e_9_of_the_value() -> anyhow::Result<()> {
+    let means = [vec![0.0], vec![2.0]];
+    let observed = greatest_mixture_variance(&[100_000_002.0, 1e8], &means)?;
+    let expected = 100_000_002.25;
+    assert!(
+        (observed - expected).abs() <= 1e-9 * expected,
+        "a gap of 1e-8 of the value: observed {observed}, expected {expected}"
+    );
+    let observed = greatest_mixture_variance(&[10_000_000_002.0, 1e10], &means)?;
+    assert_eq!(
+        observed, 10_000_000_002.0,
+        "a gap of 1e-10 of the value: the value at the equal weights"
+    );
     Ok(())
 }
 

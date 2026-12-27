@@ -1,4 +1,4 @@
-//! The stages `folds`, `export` and `run` on the synthetic network, against the lines that a second implementation gives. It takes the fitted models from the crate and computes each condition from the joint covariance of the readings.
+//! The stages `folds`, `export` and `run` on the synthetic network, against the lines that a second implementation gives. It takes the fitted models from the crate and computes each condition from the joint covariance of the readings. One test holds the error `NotFinite` of the error of a day, with a source that gives the value 1e200 at one target of the first decision row.
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -196,7 +196,7 @@ fn export_text(design: &Design, source: &Text) -> anyhow::Result<String> {
 /// The text that `run` writes, and its result, with the check file `check`.
 fn run_text(
     design: &Design,
-    source: &Text,
+    source: &impl Source,
     check: &str,
     count: usize,
 ) -> anyhow::Result<(String, Result<(), SensorsError>)> {
@@ -506,6 +506,57 @@ fn an_adequacy_part_with_constant_targets_is_an_error() -> anyhow::Result<()> {
         *source.calls.borrow(),
         [Part::Fit, Part::Adequacy],
         "the parts whose values are read"
+    );
+    Ok(())
+}
+
+/// A source whose first row of the decision part has the value `value` at the position `position`.
+struct Changed {
+    text: Text,
+    position: usize,
+    value: f64,
+}
+
+impl Source for Changed {
+    fn presence(&self) -> Result<Layout, SensorsError> {
+        self.text.presence()
+    }
+
+    fn values(&self, part: Part, layout: &Layout) -> Result<Vec<Row>, SensorsError> {
+        let mut rows = self.text.values(part, layout)?;
+        let first = rows.first_mut().filter(|_| part == Part::Decision);
+        if let Some(entry) = first.and_then(|row| row.values.get_mut(self.position)) {
+            *entry = self.value;
+        }
+        Ok(rows)
+    }
+}
+
+/// The first decision row has the value 1e200 at the first target, which no rule reads. The square of its distance from a predicted mean is above each finite `f64`, and so is the error of its day.
+#[test]
+fn an_error_of_a_day_that_is_not_finite_is_an_error() -> anyhow::Result<()> {
+    let text = Text::new(network(SEED, 0.2, &DAYS));
+    let design = design(FAR, 24);
+    let check = reference(&export_text(&design, &text)?)?;
+    let position = *text.presence()?.targets.first().context("no target")?;
+    let source = Changed {
+        text,
+        position,
+        value: 1e200,
+    };
+    let (observed, result) = run_text(&design, &source, &check, 4)?;
+    let errors: Vec<&str> = observed
+        .lines()
+        .filter(|line| line.starts_with("E rule=") && line.ends_with(" inf"))
+        .collect();
+    assert!(
+        matches!(
+            result,
+            Err(SensorsError::NotFinite {
+                what: "error of a day"
+            })
+        ),
+        "observed {result:?}, with the lines {errors:?}"
     );
     Ok(())
 }
