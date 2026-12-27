@@ -34,7 +34,7 @@ pub enum RulesError {
     /// The product of the cardinalities of all variables of the graph overflows `usize`, and no cardinality is 0.
     #[error("the assignment count of the graph overflows usize")]
     AssignmentCountOverflow,
-    /// The reservation of a result of `cardinality` entries failed with `source`.
+    /// The reservation of a result of `cardinality` entries failed with `source`. For a carrier whose values take no memory, no reservation fails.
     #[error("no memory for a result of {cardinality} entries")]
     Allocation {
         cardinality: usize,

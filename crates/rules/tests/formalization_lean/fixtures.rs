@@ -123,7 +123,7 @@ pub fn chain_with_a_zero_row() -> anyhow::Result<FactorGraph<Exact>> {
     chain_with_factor_0(&[1, 2, 0, 0])
 }
 
-/// `graph` with one more factor, last in the list of factors. Its scope is `[e]`, and its table holds 1 at the value `y` and 0 at each other value. The result is `Err` when `graph` has no variable at the position `e`, and when `y` is not below the cardinality of that variable.
+/// `graph` with one more factor, last in the list of factors. Its scope is `[e]`, and its table holds 1 at the value `y` and 0 at each other value. The result is `Err` when `graph` has no variable at the position `e`, when `y` is not below the cardinality of that variable, and when `factor` of `graph` is `None` for an identifier of `factors()`.
 pub fn clamped(
     graph: &FactorGraph<Exact>,
     e: usize,
@@ -139,9 +139,18 @@ pub fn clamped(
     );
     let mut factors: Vec<(Vec<usize>, Vec<Exact>)> = graph
         .factors()
-        .filter_map(|factor| graph.factor(factor))
-        .map(|(scope, table)| (scope.to_vec(), table.to_vec()))
-        .collect();
+        .map(|factor| {
+            graph
+                .factor(factor)
+                .map(|(scope, table)| (scope.to_vec(), table.to_vec()))
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "`factor` of the graph is None for the factor {} of `factors()`",
+                        factor.index()
+                    )
+                })
+        })
+        .collect::<anyhow::Result<_>>()?;
     let indicator = (0..cardinality)
         .map(|value| q(i64::from(value == y), 1))
         .collect();

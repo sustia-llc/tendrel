@@ -2,7 +2,7 @@
 
 use std::fmt::Debug;
 
-use tendrel_core::{Exact, Semiring};
+use tendrel_core::Exact;
 use tendrel_graph::{FactorGraph, FactorId, GraphError, Incidence, VarId};
 use tendrel_rules::{RulesError, factor_to_variable, variable_to_factor};
 
@@ -392,54 +392,26 @@ pub fn apply(inputs: &[&Option<Rule>], rule: impl FnOnce(&[&[Exact]]) -> Rule) -
     Some(rule(&values))
 }
 
-/// The belief at the variable at the position `variable` of `graph`: the entry-wise product of `messages` with `Semiring::mul`, which is 1 at each entry when `messages` is empty. Each message has a name. The result is `Err` of a text with that name when a message is not `Some(Ok(_))` and when a message does not hold one entry for each value of the variable, and `Err` when the graph has no variable at that position.
+/// The belief at the variable at the position `variable` of `graph`: the result of the rule `tendrel_rules::belief` with the index `graph.incidence()` on the entries of `messages`, in their order. Each message has a name. The result is `Err` of a text with the name of the first message that is not `Some(Ok(_))`, with no call of the rule. It is `Err` of a text when `variables()` of the graph yields no identifier at that position, and `Err` of a text that holds the position and the debug form of the `RulesError` for a rule result `Err`.
 #[allow(dead_code, reason = "the test target `messages` calls no `belief`")]
 pub fn belief(
     graph: &FactorGraph<Exact>,
     variable: usize,
     messages: &[(&str, &Option<Rule>)],
 ) -> Belief {
-    let entries: Vec<(&str, Result<&[Exact], String>)> = messages
+    let incoming: Vec<&[Exact]> = messages
         .iter()
-        .map(|&(name, message)| {
-            let values = match message {
-                Some(Ok(values)) => Ok(values.as_slice()),
-                Some(Err(error)) => Err(format!("the message {name} is Err({error:?})")),
-                None => Err(format!("the message {name} was not computed")),
-            };
-            (name, values)
+        .map(|&(name, message)| match message {
+            Some(Ok(values)) => Ok(values.as_slice()),
+            Some(Err(error)) => Err(format!("the message {name} is Err({error:?})")),
+            None => Err(format!("the message {name} was not computed")),
         })
-        .collect();
-    product(graph, variable, &entries)
-}
-
-/// The entry-wise product, with `Semiring::mul`, of `messages` at the variable at the position `variable` of `graph`, which is 1 at each entry when `messages` is empty. Each message has a name, and is `Ok` of its entries or `Err` of a text. The result is `Err` when the graph has no variable at that position, `Err` of the text of the first message that is `Err`, and `Err` of a text with the name of the first message that does not hold one entry for each value of the variable.
-#[allow(dead_code, reason = "the test target `messages` calls no `product`")]
-fn product(
-    graph: &FactorGraph<Exact>,
-    variable: usize,
-    messages: &[(&str, Result<&[Exact], String>)],
-) -> Belief {
-    let Some(&cardinality) = graph.cardinalities().get(variable) else {
-        return Err(format!("the graph has no variable {variable}"));
-    };
-    let mut out = vec![<Exact as Semiring>::one(); cardinality];
-    for (name, message) in messages {
-        let values = match message {
-            Ok(values) => *values,
-            Err(reason) => return Err(reason.clone()),
-        };
-        if values.len() != cardinality {
-            return Err(format!(
-                "the message {name} has {} entries, and the variable has {cardinality} values",
-                values.len()
-            ));
-        }
-        for (entry, other) in out.iter_mut().zip(values) {
-            *entry = Semiring::mul(entry, other);
-        }
-    }
-    Ok(out)
+        .collect::<Result<_, String>>()?;
+    let id = graph.variables().nth(variable).ok_or_else(|| {
+        format!("`variables()` of the graph yields no identifier for the variable {variable}")
+    })?;
+    tendrel_rules::belief(graph, &graph.incidence(), id, &incoming)
+        .map_err(|error| format!("the belief at the variable {variable} is Err({error:?})"))
 }
 
 /// The first failure behind a message of a round that has no entries: the count of the round where it happened, and a text that says what failed.

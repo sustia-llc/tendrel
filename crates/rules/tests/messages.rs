@@ -543,6 +543,10 @@ fn rules_error_texts() -> anyhow::Result<()> {
             },
             "no memory for a result of 5 entries",
         ),
+        (
+            RulesError::ZeroSum,
+            "the sum of the values is zero, or a value has no quotient by the sum",
+        ),
     ];
     let failures: Vec<String> = cases
         .iter()

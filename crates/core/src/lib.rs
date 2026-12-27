@@ -37,7 +37,7 @@ impl Semiring for Exact {
 
 /// A `Semiring` with the method `div_checked`.
 pub trait ProbCarrier: Semiring {
-    /// The quotient of `self` by `other`, or `None` when `other` is `Self::zero()`.
+    /// The quotient of `self` by `other`. The result is `None` when `other` is `Self::zero()`, and when the carrier has no quotient of `self` by `other`.
     fn div_checked(&self, other: &Self) -> Option<Self>;
 }
 
