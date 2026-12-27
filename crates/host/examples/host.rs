@@ -1,21 +1,29 @@
-//! A host on a multi-thread runtime of `<workers>` workers and a pool of `<pool>` threads. It prints the `Threads:` line of `/proc/self/status` after the build of the runtime, after the build of the executor, after a stream of `<observations>` observations through `spawn_filter` on `f64`, and, with the argument `signal`, after the first poll of `tokio::signal::ctrl_c()`. The model has 3 hidden values and 2 observations, and observation `t` is 1 when `(7 t + 3) mod 5 < 2` and 0 in other cases. It prints each `Err` item of the stream, the end of the task of the filter or the panic of its handle, the last posterior and the report of `shutdown_within(BOUND)`. It exits with an error when `<workers>`, `<pool>` or `<observations>` is 0, when the count of the `Threads:` line after the build of the executor is not `1 + <workers> + <pool>`, when the send of an observation fails or the handle of the task of the filter holds no end, each after the prints of the `Err` items and of the end or the panic, when the stream does not give one `Ok` posterior for each observation with its index in order, when the task of the filter does not end with `InputClosed` after `<observations>` steps, with the argument `signal` when the first poll of `ctrl_c()` returns an error or the count of the `Threads:` line after it differs from the count before it, and when the report is not `drained: true, remaining: 0`.
+//! A host on a multi-thread runtime of `<workers>` workers and a pool of `<pool>` threads. It prints the `Threads:` line of `/proc/self/status` after the build of the runtime, after the build of the executor, after a stream of `<observations>` observations through `spawn_filter` on `f64`, and, with the argument `signal`, after the first poll of `tokio::signal::ctrl_c()`. The model has 3 hidden values and 2 observations, and observation `t` is 1 when `(7 t + 3) mod 5 < 2` and 0 in other cases. It prints each `Err` item of the stream, the end of the task of the filter or the panic of its handle, the last posterior and the report of `shutdown_within(BOUND)`. It exits with an error when `<workers>`, `<pool>` or `<observations>` is 0, when the count of the `Threads:` line after the build of the executor is not `1 + <workers> + <pool>`, when the send of an observation fails or the handle of the task of the filter holds no end, each after the prints of the `Err` items and of the end or the panic, when the stream does not give one `Ok` posterior for each observation with its index in order, when the task of the filter does not end with `InputClosed` after `<observations>` steps, with the argument `signal` when the first poll of `ctrl_c()` returns an error or the count of the `Threads:` line after it differs from the count before it, and when the report is not `drained: true, remaining: 0`. On a target whose OS is not Linux, it prints the line `the host example runs on Linux only` to stderr and exits with the code 1.
 //!
 //! Usage: `host <workers> <pool> <observations> [signal]`.
 
+#[cfg(target_os = "linux")]
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 use anyhow::Context;
+#[cfg(target_os = "linux")]
 use tendrel_engine::Executor;
+#[cfg(target_os = "linux")]
 use tendrel_host::{Filter, FilterEnd, FilterModel, Host, ShutdownReport};
 
 /// The bound of the wait of the shutdown.
+#[cfg(target_os = "linux")]
 const BOUND: Duration = Duration::from_secs(5);
 
 /// The usage line.
+#[cfg(target_os = "linux")]
 const USAGE: &str = "usage: host <workers> <pool> <observations> [signal]";
 
 /// The model of the stream: the prior `(1/2, 1/3, 1/6)`, the transition with the rows `(1/2, 1/4, 1/4)`, `(1/3, 1/3, 1/3)` and `(0, 1/2, 1/2)`, and the emission with the rows `(3/4, 1/4)`, `(1/2, 1/2)` and `(1/5, 4/5)`.
+#[cfg(target_os = "linux")]
 fn model() -> anyhow::Result<FilterModel<f64>> {
     Ok(FilterModel::new(
         3,
@@ -44,11 +52,13 @@ fn model() -> anyhow::Result<FilterModel<f64>> {
 }
 
 /// The observation at index `t`: 1 when `(7 t + 3) mod 5 < 2` and 0 in other cases, computed from `t mod 5`.
+#[cfg(target_os = "linux")]
 fn observation(t: usize) -> usize {
     usize::from((7 * (t % 5) + 3) % 5 < 2)
 }
 
 /// The text of the payload of a panic: a `&str` or a `String`, and a fixed note in other cases.
+#[cfg(target_os = "linux")]
 fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(text) = payload.downcast_ref::<&str>() {
         (*text).to_owned()
@@ -60,6 +70,7 @@ fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 /// The count of an argument.
+#[cfg(target_os = "linux")]
 fn count(arg: Option<String>, name: &str) -> anyhow::Result<usize> {
     arg.context(USAGE)?
         .parse()
@@ -67,6 +78,7 @@ fn count(arg: Option<String>, name: &str) -> anyhow::Result<usize> {
 }
 
 /// The `Threads:` line of `/proc/self/status`.
+#[cfg(target_os = "linux")]
 fn threads() -> anyhow::Result<String> {
     let status =
         std::fs::read_to_string("/proc/self/status").context("reading /proc/self/status")?;
@@ -78,6 +90,7 @@ fn threads() -> anyhow::Result<String> {
 }
 
 /// The count of a `Threads:` line of `/proc/self/status`.
+#[cfg(target_os = "linux")]
 fn thread_count(line: &str) -> anyhow::Result<usize> {
     line.strip_prefix("Threads:")
         .context("the line does not start with Threads:")?
@@ -86,6 +99,14 @@ fn thread_count(line: &str) -> anyhow::Result<usize> {
         .with_context(|| format!("the line `{line}` holds no count"))
 }
 
+/// Prints one line to stderr and exits with the code 1.
+#[cfg(not(target_os = "linux"))]
+fn main() -> std::process::ExitCode {
+    eprintln!("the host example runs on Linux only");
+    std::process::ExitCode::from(1)
+}
+
+#[cfg(target_os = "linux")]
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let workers = count(args.next(), "workers")?;
@@ -221,7 +242,7 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     //! `observation` against `(7 t + 3) mod 5 < 2` in `u128`, at the indices `0..1000` and at the 1000 indices up to `usize::MAX`.
 
