@@ -29,9 +29,16 @@ a word of `NAME_BEFORE`. The keyword scan reads a file to the bracket that
 stays open: no `axiom` after that bracket is a hit, and the file is one failure
 line. The walk does not enter a folder named `.lake` and
 does not follow a symlink to a folder; a lean/ that is a symlink to a folder is
-one failure line, and no file is read. Exit 0 when lean/ is a directory that
-holds such a file, the walk lists every folder that it enters and meets no
-symlink to a folder outside `.lake`,
+one failure line, and no file is read. A lean/ that cannot be examined is the
+one failure line `<path>: cannot be read (<class>)`, with the class of the
+error, and no file is read. A path that the walk lists below lean/, whose
+name is not `.lake` and which cannot be examined, is one such line: a folder,
+which the walk does not enter, a file, and a symlink, also when it is the
+target of the symlink that cannot be examined, as for a symlink in a loop. A
+symlink whose target does not exist is no such line. Exit 0 when lean/ is a
+directory that holds such a file, the walk lists every folder that it enters
+and meets no symlink to a folder outside `.lake` and no path that cannot be
+examined,
 `lakefile_names.library_names` reads the library names of
 lean/lakefile.lean, every file is read as UTF-8, no hit occurs and no file
 ends inside a block comment, a
@@ -42,9 +49,11 @@ file that ends inside one of those, with the line where the innermost one
 opens, or, for a file that ends inside none of the first four, the line of the
 first bracket that stays open,
 one line with the path per file that cannot be read or is not UTF-8,
-per folder that the walk cannot list and per symlink to a folder; or those
-folder and symlink lines and the one failure line of `library_names`, with no
-file scanned; exit
+per folder that the walk cannot list, per path that cannot be examined and
+per symlink to a folder; or those
+lines of the walk and the one failure line of `library_names`, with no
+file scanned, and without that line when a line of the walk is for the path
+of lean/lakefile.lean; exit
 2, printing the usage line on stderr, when the argument count is not 0 or 1.
 The last line of an exit 0 is `check_lean_source: ok (<n> file(s))`, and the
 last line of an exit 1 is `check_lean_source: <n> failure(s)`, with the number
@@ -336,8 +345,17 @@ def lean_sources(lean: Path) -> tuple[list[Path], list[tuple[Path, str]]]:
     The walk does not enter a folder named `.lake`, and it reports nothing for it. It does not follow a symlink
     to a folder. The failures: one for each folder that it cannot list, and one for each symlink to a folder
     whose name is not `.lake`. When `lean` itself is a symlink, it gives no file and the one failure
-    (`lean`, `lakefile_names.SYMLINKED`), and lists no folder."""
-    if lean.is_symlink():
+    (`lean`, `lakefile_names.SYMLINKED`), and lists no folder. A path that cannot be examined
+    (`lakefile_names.link_there`) is one failure with the reason `cannot be read (<class>)`: `lean` itself,
+    and then it gives no file and lists no folder; a folder below it whose name is not `.lake`, which the
+    walk does not enter; and each other name that the walk lists and that is not `.lake`, which is then no
+    file of the result. Such a name that is a symlink whose target cannot be examined
+    (`lakefile_names.folder_there`), a symlink in a loop included, is one failure with that reason too, and
+    is no file of the result. A symlink whose target does not exist has no failure of the walk."""
+    linked, error = lakefile_names.link_there(lean)
+    if error is not None:
+        return [], [(lean, f"cannot be read ({error})")]
+    if linked:
         return [], [(lean, lakefile_names.SYMLINKED)]
     found: list[Path] = []
     failures: list[tuple[Path, str]] = []
@@ -351,12 +369,24 @@ def lean_sources(lean: Path) -> tuple[list[Path], list[tuple[Path, str]]]:
         for d in sorted(dirs):
             if d == ".lake":
                 continue
-            if (here / d).is_symlink():
+            linked, error = lakefile_names.link_there(here / d)
+            if error is not None:
+                failures.append((here / d, f"cannot be read ({error})"))
+            elif linked:
                 failures.append((here / d, lakefile_names.SYMLINKED))
             else:
                 entered.append(d)
         dirs[:] = entered
-        found.extend(here / f for f in files if f.endswith(".lean"))
+        for f in sorted(files):
+            if f != ".lake":
+                linked, error = lakefile_names.link_there(here / f)
+                if linked:
+                    error = lakefile_names.folder_there(here / f)[1]
+                if error is not None:
+                    failures.append((here / f, f"cannot be read ({error})"))
+                    continue
+            if f.endswith(".lean"):
+                found.append(here / f)
     return sorted(found), failures
 
 
@@ -389,9 +419,12 @@ def check(root: Path) -> list[str]:
 
 def report(root: Path) -> tuple[list[str], int]:
     """The failures of the repo at `root` and the number of `.lean` files that `lean_sources(root / "lean")`
-    finds. The failures: `lean/` is not a directory, with the number 0; else each failure of the walk; then,
+    finds. The failures: `lean/` cannot be examined (`lakefile_names.folder_there`), the line
+    `<root>/lean: cannot be read (<class>)`, with the number 0; else `lean/` is not a directory, with the
+    number 0; else each failure of the walk; then,
     when the walk finds no file and has no failure, that `lean/` holds no `.lean` file outside `.lake`; else,
-    when it finds a file, the failure line of `lakefile_names.library_names(root)`, with no source file read;
+    when it finds a file, the failure line of `lakefile_names.library_names(root)`, with no source file read,
+    and that line is left out when a failure of the walk has the path `root / "lean" / "lakefile.lean"`;
     else, per file, one line when `read_source` does not read it, or, in line order, each hit of its blanked
     source and, when the file ends inside a block comment, a string literal, a `{…}` hole or a raw string
     literal, that construct at the line where it opens, or, when it ends inside none of those and a bracket
@@ -401,7 +434,10 @@ def report(root: Path) -> tuple[list[str], int]:
     is left out for the file that `is_lint_file` accepts with the linter library name of `library_names`.
     Each path under `lean/` is printed from `root`."""
     lean = root / "lean"
-    if not lean.is_dir():
+    is_folder, error = lakefile_names.folder_there(lean)
+    if error is not None:
+        return [f"{lean}: cannot be read ({error})"], 0
+    if not is_folder:
         return [f"{lean}: not a directory"], 0
     sources, unwalked = lean_sources(lean)
     failures = [f"{path.relative_to(root)}: {reason}" for path, reason in unwalked]
@@ -409,7 +445,9 @@ def report(root: Path) -> tuple[list[str], int]:
         return failures or [f"{lean}: no `.lean` file outside `.lake`"], 0
     names, failure = lakefile_names.library_names(root)
     if names is None:
-        return [*failures, failure], len(sources)
+        if not any(path == lean / "lakefile.lean" for path, _ in unwalked):
+            failures.append(failure)
+        return failures, len(sources)
     for path in sources:
         text, unread = read_source(path)
         if text is None:

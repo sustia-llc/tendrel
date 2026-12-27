@@ -17,7 +17,16 @@ and one has the name `<L>Lint`.
 `library_names(root)` gives the three names of `root/lean/lakefile.lean`. It
 gives one failure line that names the lakefile when the file cannot be read or
 does not fit, and one failure line that names `root/lean`, with no file read,
-when `root/lean` is a symlink to a folder.
+when `root/lean` is a symlink to a folder, and when `root/lean` or the target
+of that symlink cannot be examined: `<root>/lean: not readable: <reason>`.
+
+`examined(path)` gives the mode of a path from one call of `os.stat` or of
+`os.lstat`. A path is not there when the call raises `FileNotFoundError`,
+`NotADirectoryError` or `ValueError`, and it cannot be examined when the call
+raises an `OSError` of another class. `file_there`, `folder_there`,
+`path_there` and `link_there` give whether a path is a file, is a folder,
+exists or is a symlink, and the class of the `OSError` of a path that cannot
+be examined.
 
 `run_script` runs the command line of a script that takes an optional
 REPO_ROOT as its last argument.
@@ -27,6 +36,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -46,6 +56,52 @@ class Names:
     lib: str
     lint: str
     test: str
+
+
+def examined(path: str | os.PathLike[str], follow: bool = True) -> tuple[int | None, OSError | None]:
+    """The mode of `path` and `None`; or `None` and `None` for a path that is not there; or `None` and the
+    error for a path that cannot be examined. The mode is `st_mode` of one call of `os.stat(path)`, or of
+    `os.lstat(path)` when `follow` does not hold. A path is not there when that call raises
+    `FileNotFoundError`, `NotADirectoryError` or `ValueError`. The error is each other `OSError` that the call
+    raises, that of a symlink in a loop included."""
+    try:
+        return (os.stat(path) if follow else os.lstat(path)).st_mode, None
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        return None, None
+    except OSError as error:
+        return None, error
+
+
+def answered(
+    path: str | os.PathLike[str], kind: Callable[[int], bool], follow: bool = True
+) -> tuple[bool, str | None]:
+    """Whether `kind` holds for the mode of `path` (`examined` with `follow`), and `None`; or `False` and the
+    class name of the error for a path that cannot be examined. A path that is not there gives `False` and
+    `None`."""
+    mode, error = examined(path, follow)
+    if error is not None:
+        return False, type(error).__name__
+    return mode is not None and kind(mode), None
+
+
+def file_there(path: str | os.PathLike[str]) -> tuple[bool, str | None]:
+    """Whether `path`, its symbolic links followed, is a regular file, as `answered` gives it."""
+    return answered(path, stat.S_ISREG)
+
+
+def folder_there(path: str | os.PathLike[str]) -> tuple[bool, str | None]:
+    """Whether `path`, its symbolic links followed, is a folder, as `answered` gives it."""
+    return answered(path, stat.S_ISDIR)
+
+
+def path_there(path: str | os.PathLike[str]) -> tuple[bool, str | None]:
+    """Whether `path`, its symbolic links followed, exists, as `answered` gives it."""
+    return answered(path, lambda mode: True)
+
+
+def link_there(path: str | os.PathLike[str]) -> tuple[bool, str | None]:
+    """Whether `path` itself is a symbolic link, as `answered` gives it without `follow`."""
+    return answered(path, stat.S_ISLNK, follow=False)
 
 
 def read(path: str) -> tuple[str | None, str | None]:
@@ -138,14 +194,22 @@ def library_names(root: Path) -> tuple[Names | None, str | None]:
     """The names of the Lake configuration file `root/lean/lakefile.lean` and `None`; or `None` and the first
     failure line. `test` is the test library name `<T>`, `lib` is `<T>` without `Test`, and `lint` is `lib`
     followed by `Lint`. The failures, in order: `root/lean` is a symlink to a folder, a line that starts with
-    the path `root/lean` and ends with `SYMLINKED`, and then the file is not opened; the failure of `read` on
+    the path `root/lean` and ends with `SYMLINKED`, and then the file is not opened; `root/lean`, or the
+    target of `root/lean` when it is a symlink, cannot be examined (`examined`), the line
+    `<root/lean>: not readable: <reason>` with the `strerror` of the error, and then the file is not opened;
+    the failure of `read` on
     the file; the failure of `pick_test_library` on its library lines (`library_lines`); `lib` is empty; the
     number of library lines with the name `lib` is not 1; the number of library lines with the name `lint` is
-    not 1. Each failure after the first starts with the path of the file. The file is opened at most one
+    not 1. Each failure after the first two starts with the path of the file. The file is opened at most one
     time."""
     lean = root / "lean"
-    if lean.is_symlink() and lean.is_dir():
-        return None, f"{lean}: {SYMLINKED}"
+    mode, error = examined(lean, follow=False)
+    if mode is not None and stat.S_ISLNK(mode):
+        mode, error = examined(lean)
+        if mode is not None and stat.S_ISDIR(mode):
+            return None, f"{lean}: {SYMLINKED}"
+    if error is not None:
+        return None, f"{lean}: not readable: {error.strerror or error}"
     lakefile = str(lean / "lakefile.lean")
     text, failure = read(lakefile)
     if text is None:
@@ -171,18 +235,18 @@ def run_script(
     is the argument list with the script name first, and `script` is the path of the script file. When the
     number of arguments after the script name is neither `fixed` nor `fixed + 1`, it prints `usage` on stderr
     and returns 2. Otherwise it returns `report(<the fixed arguments>, root)`. `root` is the REPO_ROOT argument
-    as a `Path`, with its symbolic links resolved when `resolve` holds. With no REPO_ROOT argument, `root` is
-    the parent of the folder of the absolute path of `script`, `.` and `..` segments removed, symbolic links
-    not resolved. While `report` runs, the error handler of `sys.stdout` is `backslashreplace` when that stream
-    has a `reconfigure` method. After `report`, the stream is flushed and gets the error handler that it had,
-    also when `report` or the flush raises."""
+    as a `Path`, and with `resolve` the path that `os.path.realpath` gives for it. With no REPO_ROOT argument,
+    `root` is the parent of the folder of the absolute path of `script`, `.` and `..` segments removed,
+    symbolic links not resolved. While `report` runs, the error handler of `sys.stdout` is `backslashreplace`
+    when that stream has a `reconfigure` method. After `report`, the stream is flushed and gets the error
+    handler that it had, also when `report` or the flush raises."""
     if len(argv) not in (fixed + 1, fixed + 2):
         print(usage, file=sys.stderr)
         return 2
     if len(argv) == fixed + 1:
         root = Path(os.path.abspath(script)).parent.parent
     else:
-        root = Path(argv[-1]).resolve() if resolve else Path(argv[-1])
+        root = Path(os.path.realpath(argv[-1])) if resolve else Path(argv[-1])
     args = argv[1 : fixed + 1]
     stdout = sys.stdout
     reconfigure = getattr(stdout, "reconfigure", None)

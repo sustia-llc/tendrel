@@ -15,7 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_lean_source as cls  # noqa: E402
-from test_lakefile_names import ascii_stdout, linked_lean, linked_script, tree_bytes, write_lakefile  # noqa: E402
+from test_lakefile_names import ascii_stdout, denied, linked_lean, linked_script, tree_bytes, write_lakefile  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -404,6 +404,13 @@ class KindWords(unittest.TestCase):
             with self.subTest(src=src):
                 self.assert_scan(src, [(1, kind)])
 
+    def test_guillemet_form_with_a_digit_or_an_underscore_directly_before_or_after_it_is_a_hit(self) -> None:
+        for word in ("implemented_by", "sorryAx"):
+            for char in ("0", "_"):
+                for src in (f"def a := f{char}«{word}» x\n", f"def a := f «{word}»{char} x\n", f"def a := {char}«{word}»{char}\n"):
+                    with self.subTest(src=src):
+                        self.assert_scan(src, [(1, word)])
+
     def test_guillemet_form_after_a_dot_a_backtick_or_a_guillemet_is_no_hit(self) -> None:
         for word in ("sorryAx", "implemented_by"):
             for before in ("Foo.", "`", "``", "«", "x_root_.", "Foo._root_."):
@@ -565,6 +572,113 @@ class Check(unittest.TestCase):
                 failures = cls.check(root)
         expected = ["lean/Demo/Locked: cannot be read (PermissionError)", "lean/Demo/B.lean:1: sorry"]
         self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_lean_or_a_folder_below_it_that_cannot_be_examined_is_one_line_and_is_not_entered(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on `lean`; then `os.lstat` on `lean`; then `os.lstat`
+        on the one folder `lean/Demo/Locked`. `ROOT` stands for the path of the root in the expected lines."""
+        unexamined = "cannot be read (PermissionError)"
+        for where, link, lines in (
+            ("lean", False, [f"ROOT/lean: {unexamined}"]),
+            ("lean", True, [f"lean: {unexamined}"]),
+            ("lean/Demo/Locked", True, [f"lean/Demo/Locked: {unexamined}", "lean/Demo/B.lean:1: sorry"]),
+        ):
+            with self.subTest(where=where, link=link), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                write_lakefile(root)
+                (root / "lean" / "Demo" / "Locked").mkdir(parents=True)
+                (root / "lean" / "Demo" / "Locked" / "A.lean").write_text("theorem t : False := sorry\n", encoding="utf-8")
+                (root / "lean" / "Demo" / "B.lean").write_text("theorem u : False := sorry\n", encoding="utf-8")
+                with denied(root / where, link=link):
+                    failures = cls.check(root)
+                    code, out, err = main_output(["check_lean_source.py", str(root)])
+                got = ([f.replace(str(root), "ROOT") for f in failures], code, out.replace(str(root), "ROOT"), err)
+                tail = f"check_lean_source: {len(lines)} failure(s)"
+                expected = (lines, 1, "".join(f"{line}\n" for line in [*lines, tail]), "")
+                self.assertEqual(got, expected, f"{where}: expected {expected!r}, observed {got!r}")
+
+    def test_symlink_below_lean_in_a_loop_is_one_line_and_a_dangling_one_and_one_named_lake_are_none(self) -> None:
+        """Each row makes its symlinks, path → target, with no patch, and gives the lines of the run. The tree
+        holds `lean/Demo.lean`, the lakefile and `lean/Sorry.txt`, which holds a `sorry`."""
+        unexamined = "cannot be read (OSError)"
+        for links, lines in (
+            ({"lean/Loop": "Loop"}, [f"lean/Loop: {unexamined}"]),
+            ({"lean/Demo/Sub/Loop": "Loop"}, [f"lean/Demo/Sub/Loop: {unexamined}"]),
+            ({"lean/Demo/Loop.lean": "Loop.lean"}, [f"lean/Demo/Loop.lean: {unexamined}"]),
+            ({"lean/A": "B", "lean/B": "A"}, [f"lean/A: {unexamined}", f"lean/B: {unexamined}"]),
+            ({"lean/Gone": "missing"}, []),
+            ({"lean/.lake": ".lake"}, []),
+            ({"lean/Demo/.lake": ".lake"}, []),
+            ({"lean/Demo/Linked.lean": "../Sorry.txt"}, ["lean/Demo/Linked.lean:1: sorry"]),
+        ):
+            with self.subTest(links=links), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                write_lakefile(root)
+                (root / "lean" / "Demo.lean").write_text("", encoding="utf-8")
+                (root / "lean" / "Sorry.txt").write_text("theorem t : False := sorry\n", encoding="utf-8")
+                for link, target in links.items():
+                    (root / link).parent.mkdir(parents=True, exist_ok=True)
+                    os.symlink(target, root / link)
+                found, unwalked = cls.lean_sources(root / "lean")
+                failures = cls.check(root)
+                code, out, err = main_output(["check_lean_source.py", str(root)])
+                tail = f"check_lean_source: {len(lines)} failure(s)" if lines else "check_lean_source: ok (2 file(s))"
+                expected = (lines, 1 if lines else 0, "".join(f"{line}\n" for line in [*lines, tail]), "")
+                got = (failures, code, out, err)
+                self.assertEqual(got, expected, f"{links}: expected {expected!r}, observed {got!r}")
+                walked = (
+                    sorted(p.relative_to(root).as_posix() for p in found),
+                    [f"{p.relative_to(root).as_posix()}: {reason}" for p, reason in unwalked],
+                )
+                linked = [link for link in links if link.endswith("Linked.lean")]
+                wanted = (sorted(["lean/Demo.lean", "lean/lakefile.lean", *linked]), [x for x in lines if x.endswith(unexamined)])
+                self.assertEqual(walked, wanted, f"{links}: lean_sources: expected {wanted!r}, observed {walked!r}")
+
+    def test_lakefile_that_is_a_symlink_in_a_loop_is_one_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write_lakefile(root)
+            (root / "lean" / "Demo.lean").write_text("theorem t : False := sorry\n", encoding="utf-8")
+            lakefile = root / "lean" / "lakefile.lean"
+            lakefile.unlink()
+            os.symlink("lakefile.lean", lakefile)
+            failures = cls.check(root)
+            got = main_output(["check_lean_source.py", str(root)])
+        line = "lean/lakefile.lean: cannot be read (OSError)"
+        expected = ([line], (1, f"{line}\ncheck_lean_source: 1 failure(s)\n", ""))
+        self.assertEqual((failures, got), expected, f"expected {expected!r}, observed {(failures, got)!r}")
+
+    def test_second_lakefile_below_lean_that_cannot_be_examined_keeps_the_line_of_library_names(self) -> None:
+        """`os.lstat` is patched to raise `PermissionError` on `lean/Demo/lakefile.lean`. The tree holds no
+        `lean/lakefile.lean`. `ROOT` stands for the path of the root in the expected lines."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "lean" / "Demo").mkdir(parents=True)
+            (root / "lean" / "Demo.lean").write_text("theorem t : False := sorry\n", encoding="utf-8")
+            (root / "lean" / "Demo" / "lakefile.lean").write_text("", encoding="utf-8")
+            with denied(root / "lean" / "Demo" / "lakefile.lean", link=True):
+                failures = cls.check(root)
+                code, out, err = main_output(["check_lean_source.py", str(root)])
+        lines = ["lean/Demo/lakefile.lean: cannot be read (PermissionError)", "ROOT/lean/lakefile.lean: missing"]
+        got = ([f.replace(str(root), "ROOT") for f in failures], code, out.replace(str(root), "ROOT"), err)
+        expected = (lines, 1, "".join(f"{line}\n" for line in [*lines, "check_lean_source: 2 failure(s)"]), "")
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_name_below_lean_that_cannot_be_examined_is_one_line_and_is_not_read(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on `lean/Demo/Sub`, a symlink to a file; then
+        `os.lstat` on the file `lean/Demo/B.lean`, which holds a `sorry`."""
+        unexamined = "cannot be read (PermissionError)"
+        for where, link in (("lean/Demo/Sub", False), ("lean/Demo/B.lean", True)):
+            with self.subTest(where=where), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                write_lakefile(root)
+                (root / "lean" / "Demo").mkdir()
+                (root / "lean" / "Demo" / "B.lean").write_text("theorem u : False := sorry\n", encoding="utf-8")
+                (root / "lean" / "Demo" / "C.lean").write_text("theorem v : False := sorry\n", encoding="utf-8")
+                os.symlink("C.lean", root / "lean" / "Demo" / "Sub")
+                with denied(root / where, link=link):
+                    failures = cls.check(root)
+                lines = [f"{where}: {unexamined}", *(["lean/Demo/B.lean:1: sorry"] if not link else []), "lean/Demo/C.lean:1: sorry"]
+                self.assertEqual(failures, lines, f"{where}: expected {lines!r}, observed {failures!r}")
 
     def test_file_that_is_not_utf8_or_cannot_be_read_is_one_line_and_the_other_files_are_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

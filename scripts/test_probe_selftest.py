@@ -17,7 +17,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import probe_selftest as ps  # noqa: E402
-from test_lakefile_names import ascii_stdout, linked_lean, linked_script, tree_bytes, write_lakefile  # noqa: E402
+from test_lakefile_names import ascii_stdout, denied, linked_lean, linked_script, tree_bytes, write_lakefile  # noqa: E402
+from test_print_axioms import model_lakefile, model_tree  # noqa: E402
 
 LIB = "Demo"
 IMPORT = ps.IMPORT.replace("@L@", LIB)
@@ -78,6 +79,7 @@ def not_planted(name: str, kinds: str, lib: str = LIB) -> str:
 KIND_FAILURES = [kind_line(name, kinds) for name, kinds in KIND_ROWS]
 PLANTED_FAILURES = AXIOM_FAILURES + KIND_FAILURES
 LEAN_FILES = ["Demo.lean", "lakefile.lean"]
+CACHE_CHECK = ["build", "--no-build", "Mathlib"]
 
 
 class FakeLake:
@@ -108,6 +110,32 @@ class Build(unittest.TestCase):
         with mock.patch.object(ps.pa, "run_lake", FakeLake(1)):
             failures = ps.build(Path("lean"), "x", LIB)
         self.assertEqual(failures, ["lake build (x) failed (1):\nouterr"], f"failures: {failures}")
+
+
+class CacheFailure(unittest.TestCase):
+    def test_check_is_no_line_for_the_exit_code_0_and_one_line_for_another_code_and_for_a_lake_that_cannot_run(self) -> None:
+        lean = Path("some") / "lean"
+        calls: list[tuple[list[str], Path]] = []
+        timeout = subprocess.TimeoutExpired(["lake"], 900)
+        for result, expected in (
+            (0, []),
+            (1, ["lake build --no-build Mathlib failed (1):\nout\nerr"]),
+            (3, ["lake build --no-build Mathlib failed (3):\nout\nerr"]),
+            (OSError("no lake"), ["lake build --no-build Mathlib could not run: no lake"]),
+            (timeout, [f"lake build --no-build Mathlib could not run: {timeout}"]),
+        ):
+
+            def run_lake(args: list[str], lean_dir: Path, env: dict[str, str] | None = None, result: object = result) -> subprocess.CompletedProcess[str]:
+                calls.append((args, lean_dir))
+                if isinstance(result, BaseException):
+                    raise result
+                return subprocess.CompletedProcess(["lake", *args], result, "out\n", "err\n\n")
+
+            with self.subTest(result=result), mock.patch.object(ps.pa, "run_lake", run_lake):
+                got = ps.cache_failure(lean)
+                self.assertEqual(got, expected, f"a check that gives {result!r}: expected {expected!r}, observed {got!r}")
+        expected_calls = [(CACHE_CHECK, lean)] * 5
+        self.assertEqual(calls, expected_calls, f"lake calls: expected {expected_calls!r}, observed {calls!r}")
 
 
 class WithImport(unittest.TestCase):
@@ -465,10 +493,10 @@ class Run(unittest.TestCase):
                 ps.run(Path(tmp))
             restored = root_file.read_text(encoding="utf-8")
         planted = "module\n" + IMPORT + "\n/-! doc -/\n"
-        self.assertEqual(seen, [source, planted, source], f"lean/Demo.lean at each lake call: {seen}")
+        self.assertEqual(seen, [source, source, planted, source], f"lean/Demo.lean at each lake call: {seen}")
         self.assertEqual(restored, source, f"lean/Demo.lean after run: {restored!r}")
 
-    def test_builds_linter_then_library_twice_and_restores_the_tree(self) -> None:
+    def test_checks_the_cache_then_builds_linter_then_library_twice_and_restores_the_tree(self) -> None:
         lake = FakeLake(0)
         with tempfile.TemporaryDirectory() as tmp:
             lean = write_lakefile(Path(tmp)).parent
@@ -478,9 +506,8 @@ class Run(unittest.TestCase):
                 ps.run(Path(tmp))
             restored = root_file.read_text(encoding="utf-8")
             leftovers = sorted(p.name for p in lean.iterdir())
-        self.assertEqual(
-            lake.calls, [["build", "DemoLint"], ["build", "Demo"], ["build", "Demo"]], f"lake calls were {lake.calls}"
-        )
+        expected = [CACHE_CHECK, ["build", "DemoLint"], ["build", "Demo"], ["build", "Demo"]]
+        self.assertEqual(lake.calls, expected, f"expected the lake calls {expected}, observed {lake.calls}")
         self.assertEqual(restored, ROOT_SOURCE, f"lean/Demo.lean after run: {restored!r}")
         self.assertEqual(leftovers, LEAN_FILES, f"lean/ after run: {leftovers}")
 
@@ -542,13 +569,13 @@ class Run(unittest.TestCase):
         self.assertEqual(outcome, expected, f"expected {expected}, observed {outcome}")
 
     def test_failed_planted_build_restores_the_tree(self) -> None:
-        lake = FakeLake(0, {1: 1})
+        lake = FakeLake(0, {2: 1})
         check = mock.Mock(return_value=(0, []))
         outcome, restored, leftovers, handler = self.run_in_tree(lake, check)
         expected = ["lake build (with the fixture) failed (1):\nouterr"]
         self.assertEqual(outcome, expected, f"expected {expected}, observed {outcome}")
         self.assertEqual(check.call_count, 0, f"pa.check ran {check.call_count} time(s) after a failed planted build")
-        self.assertEqual(lake.calls[2:], [["build", "Demo"]], f"lake calls were {lake.calls}")
+        self.assertEqual(lake.calls[3:], [["build", "Demo"]], f"lake calls were {lake.calls}")
         self.assert_restored(restored, leftovers, handler)
 
     def test_raising_check_restores_the_tree(self) -> None:
@@ -557,7 +584,7 @@ class Run(unittest.TestCase):
         outcome, restored, leftovers, handler = self.run_in_tree(lake, check)
         self.assertIsInstance(outcome, RuntimeError, f"run returned or raised {outcome!r}")
         self.assertEqual(str(outcome), "probe broke", f"run raised {outcome!r}")
-        self.assertEqual(lake.calls[2:], [["build", "Demo"]], f"lake calls were {lake.calls}")
+        self.assertEqual(lake.calls[3:], [["build", "Demo"]], f"lake calls were {lake.calls}")
         self.assert_restored(restored, leftovers, handler)
 
     def test_sigterm_during_the_planted_build_restores_the_tree(self) -> None:
@@ -565,7 +592,7 @@ class Run(unittest.TestCase):
 
         def killing(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
             result = lake(args, lean_dir, env)
-            if len(lake.calls) == 2:
+            if len(lake.calls) == 3:
                 os.kill(os.getpid(), signal.SIGTERM)
             return result
 
@@ -573,16 +600,16 @@ class Run(unittest.TestCase):
         outcome, restored, leftovers, handler = self.run_in_tree(killing, check)
         self.assertIsInstance(outcome, SystemExit, f"run returned or raised {outcome!r}")
         self.assertEqual(outcome.code, 128 + signal.SIGTERM, f"run raised {outcome!r}")
-        self.assertEqual(lake.calls[2:], [["build", "Demo"]], f"lake calls were {lake.calls}")
+        self.assertEqual(lake.calls[3:], [["build", "Demo"]], f"lake calls were {lake.calls}")
         self.assert_restored(restored, leftovers, handler)
 
-    def killing_unlink(self) -> object:
-        """A `Path.unlink` that sends SIGTERM to this process before it unlinks the fixture."""
+    def killing_unlink(self, signum: int = signal.SIGTERM) -> object:
+        """A `Path.unlink` that sends the signal `signum` to this process before it unlinks the fixture."""
         real_unlink = Path.unlink
 
         def unlink(self: Path, missing_ok: bool = False) -> None:
             if self.name == "ProbeSelfTest.lean":
-                os.kill(os.getpid(), signal.SIGTERM)
+                os.kill(os.getpid(), signum)
             real_unlink(self, missing_ok=missing_ok)
 
         return unlink
@@ -594,22 +621,31 @@ class Run(unittest.TestCase):
             outcome, restored, leftovers, handler = self.run_in_tree(lake, check)
         self.assertIsInstance(outcome, SystemExit, f"run returned or raised {outcome!r}")
         self.assertEqual(outcome.code, 128 + signal.SIGTERM, f"run raised {outcome!r}")
-        self.assertEqual(lake.calls[2:], [["build", "Demo"]], f"lake calls were {lake.calls}")
+        self.assertEqual(lake.calls[3:], [["build", "Demo"]], f"lake calls were {lake.calls}")
         self.assert_restored(restored, leftovers, handler)
 
-    def test_failed_restoring_build_is_a_note_on_the_deferred_sigterm_exit(self) -> None:
-        lake = FakeLake(0, {2: 1})
-        check = mock.Mock(return_value=(0, PLANTED_FAILURES))
-        with mock.patch.object(Path, "unlink", self.killing_unlink()):
-            outcome, restored, leftovers, handler = self.run_in_tree(lake, check)
-        self.assertIsInstance(outcome, SystemExit, f"run returned or raised {outcome!r}")
-        notes = getattr(outcome, "__notes__", [])
-        expected = ["while restoring the tree: lake build (after restoring) failed (1):\nouterr"]
-        self.assertEqual(notes, expected, f"notes on {outcome!r}: expected {expected}, observed {notes}")
-        self.assert_restored(restored, leftovers, handler)
+    def test_failed_restoring_build_is_a_note_on_the_deferred_exit_of_a_signal(self) -> None:
+        """Each signal of `SIGNALS` has a handler of this test around the run."""
+        for signum in SIGNALS:
+            with self.subTest(signal=signum.name):
+                lake = FakeLake(0, {3: 1})
+                check = mock.Mock(return_value=(0, PLANTED_FAILURES))
+                unhandled: list[int] = []
+                before = {number: signal.signal(number, lambda got, frame: unhandled.append(got)) for number in SIGNALS}
+                try:
+                    with mock.patch.object(Path, "unlink", self.killing_unlink(signum)):
+                        outcome, restored, leftovers, handler = self.run_in_tree(lake, check)
+                finally:
+                    for number, was in before.items():
+                        signal.signal(number, was)
+                got = (type(outcome).__name__, getattr(outcome, "code", None), getattr(outcome, "__notes__", []), unhandled)
+                note = "while restoring the tree: lake build (after restoring) failed (1):\nouterr"
+                expected = ("SystemExit", 128 + signum, [note], [])
+                self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+                self.assert_restored(restored, leftovers, handler)
 
     def test_failed_restoring_build_is_a_note_on_the_raised_exception(self) -> None:
-        lake = FakeLake(0, {2: 1})
+        lake = FakeLake(0, {3: 1})
         check = mock.Mock(side_effect=RuntimeError("probe broke"))
         outcome, restored, leftovers, handler = self.run_in_tree(lake, check)
         self.assertIsInstance(outcome, RuntimeError, f"run returned or raised {outcome!r}")
@@ -648,7 +684,7 @@ class Run(unittest.TestCase):
             outcome, restored, leftovers, handler = self.run_in_tree(lake, check)
         self.assertIsInstance(outcome, OSError, f"run returned or raised {outcome!r}")
         self.assertEqual(str(outcome), "unlink broke", f"run raised {outcome!r}")
-        self.assertEqual(lake.calls[2:], [["build", "Demo"]], f"lake calls were {lake.calls}")
+        self.assertEqual(lake.calls[3:], [["build", "Demo"]], f"lake calls were {lake.calls}")
         self.assert_restored(restored, leftovers, handler)
 
 
@@ -746,6 +782,77 @@ class LibraryName(unittest.TestCase):
                 self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
                 self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")
 
+    def test_fixture_path_that_is_a_dangling_symlink_is_one_refusal_line_and_no_file_appears_at_its_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = Path(tmp).resolve()
+            write_lakefile(root)
+            (root / "lean" / "Demo.lean").write_text(ROOT_SOURCE, encoding="utf-8")
+            fixture = root / "lean" / "Demo" / "ProbeSelfTest.lean"
+            fixture.parent.mkdir()
+            target = Path(other).resolve() / "target.lean"
+            os.symlink(target, fixture)
+            before = tree_bytes(root)
+            lake = FakeLake(0)
+            check = mock.Mock(return_value=(0, PLANTED_FAILURES))
+            with mock.patch.object(ps.pa, "run_lake", lake), mock.patch.object(ps.pa, "check", check):
+                code, out, err = main_output(["probe_selftest.py", str(root)])
+            after = tree_bytes(root)
+            got = (code, out, err, lake.calls, check.call_count, os.path.lexists(target), os.path.islink(fixture))
+            line = f"{fixture} already exists; refusing to overwrite it"
+            expected = (1, f"{line}\nprobe_selftest: 1 problem(s)\n", "", [], 0, False, True)
+            self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+            self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")
+
+    def test_path_that_cannot_be_examined_is_one_line_and_no_file_is_written_and_no_lake_runs(self) -> None:
+        """`os.lstat` is patched to raise `PermissionError` on the fixture path, then `os.stat` on
+        lean/Demo.lean."""
+        for name, link in (("Demo/ProbeSelfTest.lean", True), ("Demo.lean", False)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                write_lakefile(root)
+                (root / "lean" / "Demo.lean").write_text(ROOT_SOURCE, encoding="utf-8")
+                path = root / "lean" / name
+                before = tree_bytes(root)
+                lake = FakeLake(0)
+                check = mock.Mock(return_value=(0, PLANTED_FAILURES))
+                with denied(path, link=link), mock.patch.object(ps.pa, "run_lake", lake), mock.patch.object(ps.pa, "check", check):
+                    code, out, err = main_output(["probe_selftest.py", str(root)])
+                after = tree_bytes(root)
+                got = (code, out, err, lake.calls, check.call_count)
+                line = f"{path}: cannot be read (PermissionError)"
+                expected = (1, f"{line}\nprobe_selftest: 1 problem(s)\n", "", [], 0)
+                self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+                self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")
+
+    def test_cache_check_that_does_not_exit_0_is_one_line_and_no_file_is_written_and_no_other_lake_call_runs(self) -> None:
+        for code_or_error, line in (
+            (3, "lake build --no-build Mathlib failed (3):\nouterr"),
+            (OSError("no lake"), "lake build --no-build Mathlib could not run: no lake"),
+        ):
+            with self.subTest(result=code_or_error), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                write_lakefile(root)
+                (root / "lean" / "Demo.lean").write_text(ROOT_SOURCE, encoding="utf-8")
+                before = tree_bytes(root)
+                lake = FakeLake(0, {0: code_or_error} if isinstance(code_or_error, int) else None)
+                folders: list[Path] = []
+
+                def run_lake(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+                    folders.append(lean_dir)
+                    result = lake(args, lean_dir, env)
+                    if isinstance(code_or_error, BaseException):
+                        raise code_or_error
+                    return result
+
+                check = mock.Mock(return_value=(0, PLANTED_FAILURES))
+                with mock.patch.object(ps.pa, "run_lake", run_lake), mock.patch.object(ps.pa, "check", check):
+                    code, out, err = main_output(["probe_selftest.py", str(root)])
+                after = tree_bytes(root)
+                got = (code, out, err, lake.calls, folders, check.call_count)
+                expected = (1, f"{line}\nprobe_selftest: 1 problem(s)\n", "", [CACHE_CHECK], [root / "lean"], 0)
+                self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+                self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")
+
     def test_root_file_with_carriage_returns_is_restored_with_them(self) -> None:
         source = b"module\r\n\r\npublic import Demo.Sub\r\n"
         with tempfile.TemporaryDirectory() as tmp:
@@ -762,12 +869,12 @@ class LibraryName(unittest.TestCase):
     def run_other(self, failures: list[str]) -> tuple[object, list[list[str]], list[tuple[str, str]], dict[str, bytes | None]]:
         """`ps.run` on a tree whose lakefile names the library `Other` and whose `lean/Other.lean` holds
         `ROOT_SOURCE`, with `pa.check` giving `failures`: what it returned, the lake calls, the texts of the
-        fixture and of the root file at the second lake call, and the tree afterwards."""
+        fixture and of the root file at the third lake call, and the tree afterwards."""
         seen: list[tuple[str, str]] = []
         lake = FakeLake(0)
 
         def recording(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-            if len(lake.calls) == 1:
+            if len(lake.calls) == 2:
                 fixture = lean_dir / "Other" / "ProbeSelfTest.lean"
                 seen.append((fixture.read_text(encoding="utf-8"), (lean_dir / "Other.lean").read_text(encoding="utf-8")))
             return lake(args, lean_dir, env)
@@ -786,9 +893,9 @@ class LibraryName(unittest.TestCase):
         reported += [kind_line(name, kinds, "Other") for name, kinds in KIND_ROWS]
         outcome, calls, seen, tree = self.run_other(reported)
         self.assertEqual(outcome, [], f"expected [], observed {outcome!r}")
-        expected_calls = [["build", "OtherLint"], ["build", "Other"], ["build", "Other"]]
+        expected_calls = [CACHE_CHECK, ["build", "OtherLint"], ["build", "Other"], ["build", "Other"]]
         self.assertEqual(calls, expected_calls, f"expected {expected_calls}, observed {calls}")
-        self.assertEqual(len(seen), 1, f"expected 1 read at the second lake call, observed {len(seen)}")
+        self.assertEqual(len(seen), 1, f"expected 1 read at the third lake call, observed {len(seen)}")
         fixture, root_text = seen[0]
         marks = (fixture.count("@L@"), fixture.count("namespace Other.ProbeSelfTest\n"), fixture.count("end Other.ProbeSelfTest\n"))
         self.assertEqual(marks, (0, 2, 2), f"expected (0, 2, 2), observed {marks} in {fixture!r}")
@@ -804,6 +911,358 @@ class LibraryName(unittest.TestCase):
         expected += [not_reported(name, "no kind", "Other") for name in KIND_NAMES]
         expected += [not_planted(name, kinds) for name, kinds in KIND_ROWS]
         self.assertEqual(outcome, expected, f"expected {expected!r}, observed {outcome!r}")
+
+
+GEN_ROOT_SOURCE = "module\n\npublic import DemoGen.Funs\n"
+GEN_IMPORT = "public import DemoGen.ProbeSelfTest\n"
+GEN_AXIOM_NAMES = ("genSorry", "genThm")
+GEN_KIND_ROWS = (("genOpaque", "opaque"), ("genPartial", "opaque, partial"))
+
+
+def gen_kind_line(name: str, kinds: str) -> str:
+    """The kind failure line of print_axioms for the constant `DemoGen.ProbeSelfTest.<name>` and the kinds text
+    `kinds`."""
+    return f"`DemoGen.ProbeSelfTest.{name}`: has the kind {kinds} (a constant of a `DemoGen` / `DemoGen.*` {NO_KIND}"
+
+
+GEN_AXIOM_FAILURES = [f"`DemoGen.ProbeSelfTest.{name}`: depends on sorryAx (allowed: propext)" for name in GEN_AXIOM_NAMES]
+GEN_KIND_FAILURES = [gen_kind_line(name, kinds) for name, kinds in GEN_KIND_ROWS]
+MODEL_FAILURES = PLANTED_FAILURES + GEN_AXIOM_FAILURES + GEN_KIND_FAILURES
+MODEL_BUILD = ["build", "DemoGen", "Demo"]
+
+
+def model_root(root: Path, model_map: bool = True, gen_lines: int = 1) -> None:
+    """Writes into `root` the tree of `model_tree`, with `ROOT_SOURCE` in `lean/Demo.lean` and
+    `GEN_ROOT_SOURCE` in `lean/DemoGen.lean`, and the folder `lean/DemoGen` with an empty `Funs.lean`."""
+    model_tree(root, gen_lines=gen_lines, model_map=model_map)
+    (root / "lean" / "Demo.lean").write_text(ROOT_SOURCE, encoding="utf-8")
+    (root / "lean" / "DemoGen.lean").write_text(GEN_ROOT_SOURCE, encoding="utf-8")
+    (root / "lean" / "DemoGen").mkdir()
+    (root / "lean" / "DemoGen" / "Funs.lean").write_text("", encoding="utf-8")
+
+
+class ModelRoot(unittest.TestCase):
+    def run_model(self, failures: list[str], model_map: bool = True) -> tuple[object, list[list[str]], list[dict[str, bytes | None]], bool]:
+        """`ps.run` on the tree of `model_root`, with `pa.check` giving `failures`: what it returned, the lake
+        calls, the tree at the third lake call, and whether the tree afterwards is the tree of before."""
+        seen: list[dict[str, bytes | None]] = []
+        lake = FakeLake(0)
+
+        def recording(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+            if len(lake.calls) == 2:
+                seen.append(tree_bytes(lean_dir))
+            return lake(args, lean_dir, env)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            model_root(root, model_map)
+            before = tree_bytes(root)
+            with mock.patch.object(ps.pa, "run_lake", recording), mock.patch.object(ps.pa, "check", return_value=(0, failures)):
+                outcome = ps.run(root)
+            return outcome, lake.calls, seen, tree_bytes(root) == before
+
+    def test_model_root_plants_a_module_in_each_library_builds_both_and_restores_the_tree(self) -> None:
+        outcome, calls, seen, restored = self.run_model(MODEL_FAILURES)
+        self.assertEqual(outcome, [], f"expected [], observed {outcome!r}")
+        expected_calls = [CACHE_CHECK, ["build", "DemoLint"], MODEL_BUILD, MODEL_BUILD]
+        self.assertEqual(calls, expected_calls, f"expected the lake calls {expected_calls!r}, observed {calls!r}")
+        self.assertEqual(len(seen), 1, f"expected 1 read at the third lake call, observed {len(seen)}")
+        planted = seen[0]
+        texts = {name: planted.get(name) for name in ("Demo.lean", "DemoGen.lean", "Demo/ProbeSelfTest.lean", "DemoGen/ProbeSelfTest.lean")}
+        expected_texts = {
+            "Demo.lean": (ROOT_SOURCE + IMPORT).encode("utf-8"),
+            "DemoGen.lean": (GEN_ROOT_SOURCE + GEN_IMPORT).encode("utf-8"),
+            "Demo/ProbeSelfTest.lean": ps.FIXTURE.replace("@L@", LIB).encode("utf-8"),
+            "DemoGen/ProbeSelfTest.lean": ps.GEN_FIXTURE.replace("@L@", LIB).encode("utf-8"),
+        }
+        self.assertEqual(texts, expected_texts, f"the four files at the planted build: expected {expected_texts!r}, observed {texts!r}")
+        self.assertIs(restored, True, "the tree after the run is not the tree of before")
+
+    def test_library_root_with_a_generated_library_line_plants_one_module_and_builds_the_library_alone(self) -> None:
+        outcome, calls, seen, restored = self.run_model(PLANTED_FAILURES, model_map=False)
+        self.assertEqual(outcome, [], f"expected [], observed {outcome!r}")
+        expected_calls = [CACHE_CHECK, ["build", "DemoLint"], ["build", "Demo"], ["build", "Demo"]]
+        self.assertEqual(calls, expected_calls, f"expected the lake calls {expected_calls!r}, observed {calls!r}")
+        got = (seen[0].get("DemoGen.lean"), "DemoGen/ProbeSelfTest.lean" in seen[0], "Demo/ProbeSelfTest.lean" in seen[0])
+        expected = (GEN_ROOT_SOURCE.encode("utf-8"), False, True)
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+        self.assertIs(restored, True, "the tree after the run is not the tree of before")
+
+    def test_generated_plant_that_print_axioms_does_not_report_is_a_problem_in_a_model_root(self) -> None:
+        outcome, _, _, _ = self.run_model(PLANTED_FAILURES)
+        expected = [f"`DemoGen.ProbeSelfTest.{name}`: planted but not reported by print_axioms" for name in GEN_AXIOM_NAMES]
+        expected += [
+            "`DemoGen.ProbeSelfTest.genOpaque`: planted with the kind opaque, print_axioms reported no kind",
+            "`DemoGen.ProbeSelfTest.genPartial`: planted with the kind opaque, partial, print_axioms reported no kind",
+        ]
+        self.assertEqual(outcome, expected, f"expected {expected!r}, observed {outcome!r}")
+
+    def test_generated_lines_of_print_axioms_are_not_planted_in_a_library_root(self) -> None:
+        outcome, _, _, _ = self.run_model(MODEL_FAILURES, model_map=False)
+        expected = [f"`DemoGen.ProbeSelfTest.{name}`: reported by print_axioms but not planted" for name in GEN_AXIOM_NAMES]
+        expected += [f"`DemoGen.ProbeSelfTest.{name}`: kind {kinds} reported by print_axioms but not planted" for name, kinds in GEN_KIND_ROWS]
+        self.assertEqual(outcome, expected, f"expected {expected!r}, observed {outcome!r}")
+
+    def test_line_of_the_generated_control_or_another_failure_is_a_problem(self) -> None:
+        mismatch = "`DemoGen.ProbeSelfTest.genThm`: source theorem of the library that check_theorem_map does not scan"
+        for line, problem in (
+            (gen_kind_line("genRec", "partial"), "`DemoGen.ProbeSelfTest.genRec`: kind partial reported by print_axioms but not planted"),
+            (gen_kind_line("genRec._unsafe_rec", "partial"), "`DemoGen.ProbeSelfTest.genRec._unsafe_rec`: kind partial reported by print_axioms but not planted"),
+            (mismatch, f"unexpected print_axioms failure: {mismatch}"),
+        ):
+            with self.subTest(line=line):
+                outcome, _, _, restored = self.run_model([*MODEL_FAILURES, line])
+                self.assertEqual(outcome, [problem], f"expected {[problem]!r}, observed {outcome!r}")
+                self.assertIs(restored, True, "the tree after the run is not the tree of before")
+
+    def test_generated_fixture_holds_two_axiom_plants_two_kind_plants_and_one_control(self) -> None:
+        text = ps.GEN_FIXTURE
+        lines = (
+            "namespace @L@Gen.ProbeSelfTest\n",
+            "def genSorry : Nat := sorry\n",
+            "theorem genThm : (1 : Nat) = 2 := sorry\n",
+            "opaque genOpaque : Nat\n",
+            "partial def genPartial (n : Nat) : Nat := genPartial (n + 1)\n",
+            "def genRec : Nat → Nat\n",
+            "end @L@Gen.ProbeSelfTest\n",
+        )
+        counts = [text.count(line) for line in lines]
+        self.assertEqual(counts, [1] * len(lines), f"expected each line one time, observed {counts} in {text!r}")
+        got = (sorted(ps.GEN_PLANTED), sorted((name, sorted(kinds)) for name, kinds in ps.GEN_KIND_PLANTED.items()), ps.GEN_IMPORT)
+        expected = (
+            ["@L@Gen.ProbeSelfTest.genSorry", "@L@Gen.ProbeSelfTest.genThm"],
+            [("@L@Gen.ProbeSelfTest.genOpaque", ["opaque"]), ("@L@Gen.ProbeSelfTest.genPartial", ["opaque", "partial"])],
+            "public import @L@Gen.ProbeSelfTest\n",
+        )
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def refused(self, prepare: object, patch: object = None) -> tuple[int, str, str, list[list[str]], int, bool]:
+        """`ps.main` on the tree of `model_root` after `prepare(root)`, inside the context manager
+        `patch(root)` when it is given: the exit code, stdout with the path of `root` as `ROOT`, stderr, the
+        lake calls, the number of `pa.check` calls, and whether the tree afterwards is the tree of before."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            model_root(root)
+            prepare(root)
+            before = tree_bytes(root)
+            lake = FakeLake(0)
+            check = mock.Mock(return_value=(0, MODEL_FAILURES))
+            with contextlib.ExitStack() as stack:
+                if patch is not None:
+                    stack.enter_context(patch(root))
+                stack.enter_context(mock.patch.object(ps.pa, "run_lake", lake))
+                stack.enter_context(mock.patch.object(ps.pa, "check", check))
+                code, out, err = main_output(["probe_selftest.py", str(root)])
+            return code, out.replace(str(root), "ROOT"), err, lake.calls, check.call_count, tree_bytes(root) == before
+
+    def test_path_of_the_generated_plant_that_does_not_fit_is_one_line_and_no_file_is_written_and_no_lake_runs(self) -> None:
+        no_anchor = "the root file has no `public import` line and no `module` line"
+        gen_fixture = "ROOT/lean/DemoGen/ProbeSelfTest.lean"
+        cases = (
+            ("a fixture file", lambda root: (root / "lean" / "DemoGen" / "ProbeSelfTest.lean").write_text("-- kept\n", encoding="utf-8"), f"{gen_fixture} already exists; refusing to overwrite it"),
+            ("a fixture folder", lambda root: (root / "lean" / "DemoGen" / "ProbeSelfTest.lean").mkdir(), f"{gen_fixture} already exists; refusing to overwrite it"),
+            ("a fixture symlink", lambda root: os.symlink(root / "nothing.lean", root / "lean" / "DemoGen" / "ProbeSelfTest.lean"), f"{gen_fixture} already exists; refusing to overwrite it"),
+            ("no root file", lambda root: (root / "lean" / "DemoGen.lean").unlink(), "ROOT/lean/DemoGen.lean: missing"),
+            ("a root file that is not UTF-8", lambda root: (root / "lean" / "DemoGen.lean").write_bytes(b"module\n\xff"), "ROOT/lean/DemoGen.lean: is not UTF-8"),
+            ("a root file with no anchor", lambda root: (root / "lean" / "DemoGen.lean").write_text("/-! doc -/\n", encoding="utf-8"), f"ROOT/lean/DemoGen.lean: {no_anchor}"),
+        )
+        for case, prepare, line in cases:
+            with self.subTest(case=case):
+                got = self.refused(prepare)
+                expected = (1, f"{line}\nprobe_selftest: 1 problem(s)\n", "", [], 0, True)
+                self.assertEqual(got, expected, f"{case}: expected {expected!r}, observed {got!r}")
+
+    def test_line_of_the_library_plant_comes_before_the_line_of_the_generated_plant(self) -> None:
+        def prepare(root: Path) -> None:
+            (root / "lean" / "Demo").mkdir()
+            (root / "lean" / "Demo" / "ProbeSelfTest.lean").write_text("-- kept\n", encoding="utf-8")
+            (root / "lean" / "DemoGen" / "ProbeSelfTest.lean").write_text("-- kept\n", encoding="utf-8")
+
+        got = self.refused(prepare)
+        line = "ROOT/lean/Demo/ProbeSelfTest.lean already exists; refusing to overwrite it"
+        expected = (1, f"{line}\nprobe_selftest: 1 problem(s)\n", "", [], 0, True)
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_path_of_the_generated_plant_that_cannot_be_examined_is_one_line(self) -> None:
+        """`os.lstat` is patched to raise `PermissionError` on the fixture path of the generated library, then
+        `os.stat` on lean/DemoGen.lean, then `os.stat` on MODEL_MAP.md."""
+        for name, link in (("lean/DemoGen/ProbeSelfTest.lean", True), ("lean/DemoGen.lean", False), ("MODEL_MAP.md", False)):
+            with self.subTest(name=name):
+                got = self.refused(lambda root: None, lambda root, name=name, link=link: denied(root / name, link=link))
+                expected = (1, f"ROOT/{name}: cannot be read (PermissionError)\nprobe_selftest: 1 problem(s)\n", "", [], 0, True)
+                self.assertEqual(got, expected, f"{name}: expected {expected!r}, observed {got!r}")
+
+    def test_model_root_with_no_one_library_line_of_the_generated_library_is_one_line(self) -> None:
+        for gen_lines in (0, 2):
+            with self.subTest(gen_lines=gen_lines):
+                text = model_lakefile("Demo", gen_lines)
+                got = self.refused(lambda root, text=text: (root / "lean" / "lakefile.lean").write_text(text, encoding="utf-8"))
+                line = f"ROOT/lean/lakefile.lean: {gen_lines} lean_lib line(s) with the name `DemoGen`, expected exactly 1"
+                expected = (1, f"{line}\nprobe_selftest: 1 problem(s)\n", "", [], 0, True)
+                self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_failed_restoring_step_of_one_plant_does_not_skip_the_steps_of_the_other_or_the_build(self) -> None:
+        real_unlink = Path.unlink
+        for folder in ("Demo", "DemoGen"):
+
+            def unlink(self: Path, missing_ok: bool = False, folder: str = folder) -> None:
+                real_unlink(self, missing_ok=missing_ok)
+                if self.name == "ProbeSelfTest.lean" and self.parent.name == folder:
+                    raise OSError("unlink broke")
+
+            lake = FakeLake(0)
+            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                model_root(root)
+                before = tree_bytes(root)
+                with (
+                    mock.patch.object(ps.pa, "run_lake", lake),
+                    mock.patch.object(ps.pa, "check", return_value=(0, MODEL_FAILURES)),
+                    mock.patch.object(Path, "unlink", unlink),
+                    self.assertRaises(OSError) as raised,
+                ):
+                    ps.run(root)
+                got = (str(raised.exception), lake.calls[3:], tree_bytes(root) == before)
+                expected = ("unlink broke", [MODEL_BUILD], True)
+                self.assertEqual(got, expected, f"{folder}: expected {expected!r}, observed {got!r}")
+
+    def test_failed_build_with_the_fixtures_restores_both_plants(self) -> None:
+        lake = FakeLake(0, {2: 1})
+        check = mock.Mock(return_value=(0, MODEL_FAILURES))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            model_root(root)
+            before = tree_bytes(root)
+            with mock.patch.object(ps.pa, "run_lake", lake), mock.patch.object(ps.pa, "check", check):
+                outcome = ps.run(root)
+            got = (outcome, check.call_count, lake.calls[2:], tree_bytes(root) == before)
+        expected = (["lake build (with the fixture) failed (1):\nouterr"], 0, [MODEL_BUILD, MODEL_BUILD], True)
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_build_takes_each_target_in_one_lake_call(self) -> None:
+        lake = FakeLake(0)
+        with mock.patch.object(ps.pa, "run_lake", lake):
+            failures = ps.build(Path("lean"), "x", "DemoGen", "Demo")
+        self.assertEqual((lake.calls, failures), ([MODEL_BUILD], []), f"observed {(lake.calls, failures)!r}")
+
+    def test_line_of_exit_0_counts_the_plants_of_a_model_root_and_of_a_library_root(self) -> None:
+        for model_map, line in ((True, "probe_selftest: ok (8 axiom plants, 8 kind plants reported)\n"), (False, "probe_selftest: ok (6 axiom plants, 6 kind plants reported)\n")):
+            with self.subTest(model_map=model_map), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                model_root(root, model_map)
+                with mock.patch.object(ps, "run", return_value=[]):
+                    got = main_output(["probe_selftest.py", str(root)])
+                self.assertEqual(got, (0, line, ""), f"MODEL_MAP.md {model_map}: expected {(0, line, '')!r}, observed {got!r}")
+
+
+SIGNAL_CHILD = """\
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, sys.argv[1])
+import probe_selftest as ps
+
+root, signum = Path(sys.argv[2]), getattr(signal, sys.argv[3])
+calls = []
+
+
+def lake(args, lean_dir, env=None):
+    calls.append(args)
+    if len(calls) == 3:
+        os.kill(os.getpid(), signum)
+    return subprocess.CompletedProcess(["lake", *args], 0, "out", "err")
+
+
+with mock.patch.object(ps.pa, "run_lake", lake), mock.patch.object(ps.pa, "check", return_value=(0, [])):
+    sys.exit(ps.main(["probe_selftest.py", str(root)]))
+"""
+SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+
+
+class Signals(unittest.TestCase):
+    def test_signal_at_the_build_with_the_fixtures_restores_the_tree_of_a_library_root_and_of_a_model_root(self) -> None:
+        """A child process runs `ps.main` with a `run_lake` that sends the signal to that process at its third
+        call, the build with the fixtures."""
+        scripts = str(Path(ps.__file__).resolve().parent)
+        for model_map in (False, True):
+            for signum in SIGNALS:
+                with self.subTest(model_map=model_map, signal=signum.name), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp).resolve()
+                    model_root(root, model_map)
+                    before = tree_bytes(root)
+                    done = subprocess.run(
+                        [sys.executable, "-I", "-B", "-c", SIGNAL_CHILD, scripts, str(root), signum.name],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        check=False,
+                    )
+                    after = tree_bytes(root)
+                    changed = sorted(path for path in set(before) | set(after) if before.get(path, b"-") != after.get(path, b"-"))
+                    got = (done.returncode, done.stdout, changed)
+                    expected = (128 + signum, b"", [])
+                    self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}, stderr {done.stderr!r}")
+
+    def run_marked(self, lake: object, unlink: object = Path.unlink) -> tuple[object, list[int], list[bool], bool]:
+        """`ps.run` on the tree of `model_root` with `pa.run_lake` = `lake`, `Path.unlink` = `unlink` and a
+        handler of this test for each signal of `SIGNALS`: what it returned or raised, the signals that the
+        handlers of this test got, whether each signal has that handler afterwards, and whether the tree
+        afterwards is the tree of before."""
+        unhandled: list[int] = []
+        marks = {signum: (lambda number, frame: unhandled.append(number)) for signum in SIGNALS}
+        before = {signum: signal.signal(signum, marks[signum]) for signum in SIGNALS}
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                model_root(root)
+                tree = tree_bytes(root)
+                try:
+                    with (
+                        mock.patch.object(ps.pa, "run_lake", lake),
+                        mock.patch.object(ps.pa, "check", return_value=(0, MODEL_FAILURES)),
+                        mock.patch.object(Path, "unlink", unlink),
+                    ):
+                        outcome: object = ps.run(root)
+                except BaseException as e:
+                    outcome = e
+                kept = [signal.getsignal(signum) is marks[signum] for signum in SIGNALS]
+                return outcome, unhandled, kept, tree_bytes(root) == tree
+        finally:
+            for signum, handler in before.items():
+                signal.signal(signum, handler)
+
+    def test_three_signals_have_the_handler_of_with_plants_at_the_build_with_the_fixtures_and_their_own_after_the_run(self) -> None:
+        lake = FakeLake(0)
+        during: list[list[object]] = []
+
+        def recording(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+            if len(lake.calls) == 2:
+                during.append([signal.getsignal(signum) for signum in SIGNALS])
+            return lake(args, lean_dir, env)
+
+        got = (*self.run_marked(recording), during)
+        expected = ([], [], [True, True, True], True, [[ps.terminate] * 3])
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_signal_during_a_restoring_step_is_raised_after_the_steps_with_the_number_of_the_first_one(self) -> None:
+        real_unlink = Path.unlink
+        for first, second in ((signal.SIGHUP, signal.SIGQUIT), (signal.SIGQUIT, signal.SIGTERM), (signal.SIGTERM, signal.SIGHUP)):
+            lake = FakeLake(0)
+
+            def unlink(self: Path, missing_ok: bool = False, first: int = first, second: int = second) -> None:
+                if self.name == "ProbeSelfTest.lean":
+                    os.kill(os.getpid(), first if self.parent.name == "Demo" else second)
+                real_unlink(self, missing_ok=missing_ok)
+
+            with self.subTest(first=first.name):
+                outcome, unhandled, kept, restored = self.run_marked(lake, unlink)
+                got = (type(outcome).__name__, getattr(outcome, "code", None), unhandled, kept, restored, lake.calls[3:])
+                expected = ("SystemExit", 128 + first, [], [True, True, True], True, [MODEL_BUILD])
+                self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
 
 def main_output(argv: list[str]) -> tuple[int, str, str]:

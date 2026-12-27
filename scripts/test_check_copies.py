@@ -697,6 +697,32 @@ class Copies(unittest.TestCase):
         )
         self.assertEqual((got, seen), expected, f"expected {expected!r}, observed {(got, seen)!r}")
 
+    def test_listed_paths_below_a_model_root_are_compared_and_no_lakefile_of_that_root_is_opened(self) -> None:
+        linter, plant = "crates/x/model/lean/SimLint.lean", "crates/x/model/lean/SimTest/Plant/P.lean"
+        files = {".github/workflows/lean-model.yml": A, linter: B, plant: C, "scripts/a.py": A}
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = Path(tmp).resolve()
+            make_tree(root, files, listing(files))
+            with watched_opens(root) as seen:
+                fits = run(root)
+            (root / linter).write_bytes(b"other\n")
+            (root / plant).rename(Path(other) / "P.lean")
+            (root / plant).parent.rmdir()
+            (root / plant).parent.symlink_to(other, target_is_directory=True)
+            got = run(root)
+        expected = (
+            (0, "check_copies: ok (4 file(s), lean-bridge 0.3.0)\n", ""),
+            ["lean/lakefile.lean", M, ".github/workflows/lean-model.yml", linter, plant, "scripts/a.py"],
+            (
+                1,
+                "crates/x/model/lean/SimLint.lean: differs from scripts/lean-bridge.sha256\n"
+                "crates/x/model/lean/SimTest/Plant/P.lean: is behind the symlink `crates/x/model/lean/SimTest/Plant`\n"
+                "check_copies: failed (2 failure(s))\n",
+                "",
+            ),
+        )
+        self.assertEqual((fits, seen, got), expected, f"expected {expected!r}, observed {(fits, seen, got)!r}")
+
 
 class Lakefile(unittest.TestCase):
     CASES = (
