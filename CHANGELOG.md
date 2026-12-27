@@ -4,12 +4,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.11] - 2026-12-26
+
 ### Changed
 
 - `THEOREM_MAP.md`: each anchor in Kschischang, Frey, Loeliger 2001 has the
   PDF page of its passage. The rows of `toVar_iterate_one_pair_false` and
   `toVar_iterate_one_chain_two` cite eq. (6).
 - `docs/diagrams/bridge.svg`: the anchor of its row has the page.
+- The copies of the plugin `lean-bridge` are those of `0.14.0`:
+  `scripts/lean-bridge.sha256` lists 34 files. A path that a gate script
+  cannot examine is one failure line. `scripts/probe_selftest.py` runs
+  `lake build --no-build Mathlib` before its first build.
+- `.github/workflows/theorem-map.yml` runs its job under Python 3.12 and
+  3.14. The three workflow files use `actions/checkout@v7`, and the two of
+  the plugin use `actions/setup-python@v7` and `actions/cache@v6`.
+
+### Added
+
+- Four scripts of the plugin for a model root, with their test files:
+  `scripts/check_model.py`, `scripts/model_files.py`,
+  `scripts/model_selftest.py` and `scripts/regenerate_model.py`. This repo
+  has no model root.
 
 ## [0.6.10] - 2026-12-22
 

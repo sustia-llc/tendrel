@@ -9,7 +9,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/sensors` (`tendrel-sensors`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.6.10` the Lean library holds 98 theorems, and
+above it. At `v0.6.11` the Lean library holds 98 theorems, and
 `THEOREM_MAP.md` has 33 rows.
 
 ## Build & Test
@@ -50,7 +50,11 @@ Run each command in its own shell call, with its output in a log file.
   `python3 -I scripts/test_probe_selftest.py`,
   `python3 -I scripts/test_check_lake_log.py`,
   `python3 -I scripts/test_check_fingerprints.py`,
-  `python3 -I scripts/test_fingerprint_selftest.py`, then
+  `python3 -I scripts/test_fingerprint_selftest.py`,
+  `python3 -I scripts/test_model_files.py`,
+  `python3 -I scripts/test_regenerate_model.py`,
+  `python3 -I scripts/test_check_model.py`,
+  `python3 -I scripts/test_model_selftest.py`, then
   `python3 -I scripts/check_theorem_map.py`.
   The plugin `lean-bridge` writes these files: the files `scripts/*.py`,
   the linter `lean/TendrelLint.lean`, `Audit.lean`, `Lint.lean` and

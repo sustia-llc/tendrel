@@ -18,7 +18,7 @@ example and section numbers.
 
 ## Results
 
-Release `v0.6.10` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.11` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -71,7 +71,7 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.10`, the Lean library holds 98 theorems in eight modules, and
+At `v0.6.11`, the Lean library holds 98 theorems in eight modules, and
 `THEOREM_MAP.md` has 33 rows. Each row pairs one theorem with a Rust test.
 Sixty-five theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
@@ -495,6 +495,10 @@ python3 -I scripts/test_probe_selftest.py
 python3 -I scripts/test_check_lake_log.py
 python3 -I scripts/test_check_fingerprints.py
 python3 -I scripts/test_fingerprint_selftest.py
+python3 -I scripts/test_model_files.py
+python3 -I scripts/test_regenerate_model.py
+python3 -I scripts/test_check_model.py
+python3 -I scripts/test_model_selftest.py
 python3 -I scripts/check_lean_source.py
 python3 -I scripts/check_theorem_map.py
 # Lean (each lake command runs with lean/ as the working directory)
