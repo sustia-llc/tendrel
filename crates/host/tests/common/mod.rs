@@ -396,8 +396,8 @@ pub async fn stream<P: tendrel_core::ProbCarrier + 'static>(
     let mut items = Vec::new();
     while let Some(item) = tokio::time::timeout(LIMIT, posteriors.recv())
         .await
-        .map_err(|_| {
-            anyhow::anyhow!(
+        .with_context(|| {
+            format!(
                 "{what}: the stream has no item and no end within {LIMIT:?} after {} item(s)",
                 items.len()
             )
@@ -407,11 +407,11 @@ pub async fn stream<P: tendrel_core::ProbCarrier + 'static>(
     }
     let end = tokio::time::timeout(LIMIT, task)
         .await
-        .map_err(|_| anyhow::anyhow!("{what}: the task of the filter has no end within {LIMIT:?}"))?
+        .with_context(|| format!("{what}: the task of the filter has no end within {LIMIT:?}"))?
         .with_context(|| format!("{what}: the task of the filter did not end with a value"))?;
     tokio::time::timeout(LIMIT, sender)
         .await
-        .map_err(|_| anyhow::anyhow!("{what}: the sender task has no end within {LIMIT:?}"))?
+        .with_context(|| format!("{what}: the sender task has no end within {LIMIT:?}"))?
         .with_context(|| format!("{what}: the sender task did not end with a value"))?;
     Ok(Streamed { items, end })
 }

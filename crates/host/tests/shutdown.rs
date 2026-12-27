@@ -40,9 +40,11 @@ where
         spawn_blocking(move || gate.highest_after_wait_for(1)),
     )
     .await
-    .with_context(|| format!("{config}: the wait at the gate has no end"))?
-    .with_context(|| format!("{config}: the wait at the gate did not end with a value"))?
-    .with_context(|| format!("{config}: no job came to the gate"))?;
+    .with_context(|| format!("bounded wait {config}: the wait at the gate has no end"))?
+    .with_context(|| {
+        format!("bounded wait {config}: the wait at the gate did not end with a value")
+    })?
+    .with_context(|| format!("bounded wait {config}: no job came to the gate"))?;
     let mut failures = Failures::default();
     failures.record(&format!("{config} jobs at the gate together"), &at_gate);
     let report = timeout(LIMIT, host.shutdown_within(SHORT)).await;

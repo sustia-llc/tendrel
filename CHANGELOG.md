@@ -15,7 +15,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The text of `ScheduleError::Graph` is "the index of the graph or a list
   of the schedule was not built".
 - The docstring code-block guard of the workflow `rust` also fails on a
-  doc line with a tab, or with five spaces or more, after its marker.
+  doc line that starts, after its marker, with five spaces or more, or
+  with a tab after its spaces.
 - Tests: the count of the rule calls in five error tests of the engine; a
   cancel while the first job of a run waits; two `Rule` errors in one
   level; a carrier with no uniform weight; the host copy of `lift`; and

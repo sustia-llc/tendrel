@@ -27,7 +27,7 @@ impl FactorId {
     }
 }
 
-/// The reason for which `FactorGraph::new` or `FactorGraph::with_table` rejects its input, for which `FactorGraph::incidence`, `FactorGraph::is_tree`, `FactorGraph::inputs` or `FactorGraph::belief_inputs` builds no index, or for which `levels` or `ReactiveScheduler` of `tendrel-engine` does not reserve a list of a schedule.
+/// The reason for which `FactorGraph::new` or `FactorGraph::with_table` rejects its input, for which `FactorGraph::incidence`, `FactorGraph::is_tree`, `FactorGraph::inputs` or `FactorGraph::belief_inputs` builds no index, or for which `levels`, or `ReactiveScheduler` of `tendrel-engine`, does not reserve a list of a schedule.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum GraphError {
     /// The graph of `FactorGraph::with_table` has no factor at position `factor`.
@@ -49,7 +49,7 @@ pub enum GraphError {
         expected: usize,
         found: usize,
     },
-    /// The reservation of the list that `list` names failed with `source`, where `count` is the length of that list with the entries that the reservation is for. With the `list` value `"index"`, the list is a list of the index of `FactorGraph::incidence`: the list with one entry for each variable of the graph, where `count` is the count of the variables, or the list of the factors of one variable, where `count` is its length plus 1. With `"tree test"`, the list is the list of the tree test of `FactorGraph::incidence`, and `count` is the count of the variables plus the count of the factors of the graph. With `"schedule"`, the list is a list of `levels` or of `ReactiveScheduler` of `tendrel-engine`, and `count` is the whole length of a list that is reserved once, the length plus 1 of a list that grows by one entry, and the length plus 2 of the list of the message identifiers, which grows by the two messages of a pair of a factor and a variable.
+    /// The reservation of the list that `list` names failed with `source`, where `count` is the length of that list with the entries that the reservation is for. With the `list` value `"index"`, the list is a list of the index of `FactorGraph::incidence`: the list with one entry for each variable of the graph, where `count` is the count of the variables, or the list of the factors of one variable, where `count` is its length plus 1. With `"tree test"`, the list is the list of the tree test of `FactorGraph::incidence`, and `count` is the count of the variables plus the count of the factors of the graph. With `"schedule"`, the list is a list of `levels`, or of `ReactiveScheduler` of `tendrel-engine`, and `count` is the whole length of a list that is reserved once, the length plus 1 of a list that grows by one entry, and the length plus 2 of the list of the message identifiers, which grows by the two messages of a pair of a factor and a variable.
     #[error("no memory for the {list} list of {count} entries")]
     Allocation {
         list: &'static str,

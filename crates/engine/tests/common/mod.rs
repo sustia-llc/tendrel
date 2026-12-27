@@ -14,6 +14,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
+use anyhow::Context as _;
 use tendrel_core::{Exact, Semiring};
 use tendrel_engine::Executor;
 use tendrel_graph::{FactorGraph, FactorId, MessageId, VarId};
@@ -464,8 +465,10 @@ pub async fn check_configuration(
         executor.submit(tokio_rayon::rayon::current_num_threads),
     )
     .await
-    .map_err(|_| {
-        anyhow::anyhow!("{config}: a job on a pool of {pool} thread(s) has no end within {LIMIT:?}")
+    .with_context(|| {
+        format!(
+            "check_configuration {config}: a job on a pool of {pool} thread(s) has no end within {LIMIT:?}"
+        )
     })?;
     failures.same(
         &format!("{config} thread count of the pool"),

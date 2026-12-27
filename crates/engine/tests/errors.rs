@@ -861,7 +861,7 @@ async fn first_panic_in_list_order_comes_before_a_later_one() -> anyhow::Result<
     failures.finish()
 }
 
-/// A5: a `run_schedule` on a pool of 4 threads, on the cardinalities `[usize::MAX, usize::MAX, 0]` with one factor on `[0, 1, 2]` with an empty table, with the one level `[v1→f0, v0→f0]`. The rule of each of the two messages returns `Allocation` with the list `"result"`. The error of the run names `v1→f0`, the first job of the level in list order, and `v0→f0` is the lesser `MessageId` of the two.
+/// A5: a `run_schedule` on a pool of 4 threads, on the cardinalities `[usize::MAX, usize::MAX, 0]` with one factor on `[0, 1, 2]` with an empty table, with the one level `[v1→f0, v0→f0]`. The rule of each of the two messages returns `Allocation` with the list `"result"`. The error of the run names `v1→f0`, the first job of the level in list order, and `v0→f0` is the lesser `MessageId` of the two. A second run on the same graph with the one level `[v0→f0]` returns the error of `v0→f0`.
 #[tokio::test(flavor = "current_thread")]
 async fn first_rule_error_in_list_order_comes_before_a_later_one() -> anyhow::Result<()> {
     let graph = Arc::new(FactorGraph::<Exact>::new(
@@ -899,6 +899,25 @@ async fn first_rule_error_in_list_order_comes_before_a_later_one() -> anyhow::Re
         "A5 submitted(): 1 job of the index + 1 job of the levels and the beliefs, where the two rules of level 0 return Err",
         &executor.submitted(),
         &2,
+    );
+    let alone = scheduled(
+        "A5 the one level v0→f0",
+        &Arc::new(Executor::with_num_threads(4)?),
+        &graph,
+        vec![vec![later]],
+    )
+    .await?;
+    failures.same(
+        "A5 the same graph with the one level v0→f0: run_schedule result",
+        &alone,
+        &Err(EngineError::Rule {
+            job: Job::Message(later),
+            source: RulesError::Allocation {
+                list: "result",
+                cardinality: usize::MAX,
+                source: reservation_failure()?,
+            },
+        }),
     );
     failures.finish()
 }

@@ -281,7 +281,7 @@ async fn trees(config: &str, pool: usize) -> anyhow::Result<()> {
     let early: anyhow::Result<()> = async {
         check_configuration(&mut failures, config, pool)
             .await
-            .with_context(|| format!("{config}: the checks of the runtime and the pool"))?;
+            .with_context(|| format!("trees {config}: the checks of the runtime and the pool"))?;
         let (_, _, threads) = configuration(config)?;
         let observed = timeout(
             LIMIT,

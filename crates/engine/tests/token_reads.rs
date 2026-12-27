@@ -191,7 +191,7 @@ impl Held {
     }
 }
 
-/// One case of TK3 on `executor`, whose pool has 1 thread. It submits a job that waits at a gate, and waits until one thread is inside the gate. It then reads `submitted()` and `entries()`, and polls `work` until `submitted()` grew, where `work` is pending and the growth is 1. It cancels `token`, opens the gate, and awaits `work` within `LIMIT`. The gate opens on each path, and the job at the gate ends within `LIMIT`. `entries` reads the count of the rule entries, and `what` names the case in an error.
+/// One case of TK3 on `executor`, whose pool has 1 thread. It submits a job that waits at a gate, and waits until one thread is inside the gate. It then reads `submitted()` and `entries()`, and polls `work` until `submitted()` grew, where `work` is pending and the growth is 1. It cancels `token`, opens the gate, and awaits `work` within `LIMIT`. The gate opens on each path. When `work` gave its end, the function is `Err` if the job at the gate has no end within `LIMIT`. `entries` reads the count of the rule entries, and `what` names the case in an error.
 async fn cancelled_behind_a_held_job<F>(
     what: &str,
     executor: &Executor,
