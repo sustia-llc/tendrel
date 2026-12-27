@@ -859,7 +859,7 @@ async fn pr16_jobs_of_an_update() -> anyhow::Result<()> {
             }
         }
         println!(
-            "OBS PR16 trees: updates that compute each message of the graph: {whole} of {checked}"
+            "OBS PR16 trees: trees where ReactiveScheduler.schedule on the changed graph holds each message of the graph: {whole} of {checked}"
         );
         failures.same("PR16 trees: count of checks", &checked, &400);
         failures.same(

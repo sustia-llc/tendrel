@@ -884,6 +884,21 @@ async fn first_rule_error_in_list_order_comes_before_a_later_one() -> anyhow::Re
     });
     let executor = Arc::new(Executor::with_num_threads(4)?);
     let result = scheduled("A5", &executor, &graph, vec![vec![first, later]]).await?;
+    let alone = scheduled(
+        "A5 the one level v0→f0",
+        &Arc::new(Executor::with_num_threads(4)?),
+        &graph,
+        vec![vec![later]],
+    )
+    .await?;
+    let expected_alone = Err(EngineError::Rule {
+        job: Job::Message(later),
+        source: RulesError::Allocation {
+            list: "result",
+            cardinality: usize::MAX,
+            source: reservation_failure()?,
+        },
+    });
     let mut failures = Failures::default();
     failures.same(
         "A5 cardinalities [usize::MAX, usize::MAX, 0] with one factor on [0, 1, 2] and the one level v1→f0, v0→f0, where the rule of each message returns Err: run_schedule result",
@@ -900,24 +915,10 @@ async fn first_rule_error_in_list_order_comes_before_a_later_one() -> anyhow::Re
         &executor.submitted(),
         &2,
     );
-    let alone = scheduled(
-        "A5 the one level v0→f0",
-        &Arc::new(Executor::with_num_threads(4)?),
-        &graph,
-        vec![vec![later]],
-    )
-    .await?;
     failures.same(
         "A5 the same graph with the one level v0→f0: run_schedule result",
         &alone,
-        &Err(EngineError::Rule {
-            job: Job::Message(later),
-            source: RulesError::Allocation {
-                list: "result",
-                cardinality: usize::MAX,
-                source: reservation_failure()?,
-            },
-        }),
+        &expected_alone,
     );
     failures.finish()
 }
