@@ -30,8 +30,10 @@ configurations!(
         let handle = engine.spawn_run(Arc::clone(&graph), StaticScheduler);
         let result = timeout(LIMIT, handle)
             .await
-            .context("T2: spawn_run has no end")?
-            .context("T2: the task of the run did not end with a value")?;
+            .with_context(|| format!("T2 {config}: spawn_run has no end"))?
+            .with_context(|| {
+                format!("T2 {config}: the task of the run did not end with a value")
+            })?;
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(error) => anyhow::bail!("T2 {config}: observed Err({error:?}), expected Ok"),

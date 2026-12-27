@@ -1,4 +1,4 @@
-//! The schedule by levels and the message identifiers: the hand levels of the chain, the star and T3; three graphs for which `levels` gives `NotATree`; two trees with no message; the order and the text of a message identifier; `inputs` and `belief_inputs` on the star; the accessors of a schedule from `from_levels`; and the text and the source of `ScheduleError::Graph`, built from a `GraphError::Allocation` with the error of a reservation of `usize::MAX` bytes.
+//! The schedule by levels and the message identifiers: the hand levels of the chain, the star and T3; three graphs for which `levels` gives `NotATree`; two trees with no message; the order and the text of a message identifier; `inputs` and `belief_inputs` on the star; the accessors of a schedule from `from_levels`; and the text and the source of `ScheduleError::Graph`, built from a `GraphError::Allocation` with the list `"schedule"` and the error of a reservation of `usize::MAX` bytes, with the text of that source.
 
 use std::error::Error;
 
@@ -201,14 +201,18 @@ fn graph_error_of_a_schedule_text_and_source() -> anyhow::Result<()> {
         Err(source) => source,
         Ok(()) => anyhow::bail!("the reservation of usize::MAX bytes succeeded"),
     };
-    let inner = GraphError::Allocation { count: 7, source };
+    let inner = GraphError::Allocation {
+        list: "schedule",
+        count: 7,
+        source,
+    };
     let error = ScheduleError::from(inner.clone());
     anyhow::ensure!(
         error == ScheduleError::Graph(inner.clone()),
-        "ScheduleError::from of Allocation with the count 7: observed {error:?}, expected Graph({inner:?})"
+        "ScheduleError::from of Allocation with the list \"schedule\" and the count 7: observed {error:?}, expected Graph({inner:?})"
     );
     let text = error.to_string();
-    let expected = "the index of the graph was not built";
+    let expected = "the index of the graph or a list of the schedule was not built";
     anyhow::ensure!(
         text == expected,
         "text of Graph: observed {text:?}, expected {expected:?}"
@@ -219,6 +223,12 @@ fn graph_error_of_a_schedule_text_and_source() -> anyhow::Result<()> {
     anyhow::ensure!(
         observed == Some(&inner),
         "source() of Graph: observed {observed:?}, expected Some({inner:?})"
+    );
+    let text = observed.map(ToString::to_string);
+    let expected = "no memory for the schedule list of 7 entries";
+    anyhow::ensure!(
+        text.as_deref() == Some(expected),
+        "text of source() of Graph: observed {text:?}, expected Some({expected:?})"
     );
     Ok(())
 }

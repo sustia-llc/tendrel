@@ -1,7 +1,7 @@
 //! The async engine of the inference engine: an executor on a rayon thread pool, the trait `Scheduler` with the static scheduler and the reactive scheduler, the run of a factor graph by a schedule with the index `Incidence` of the graph from a job of the pool, the run `run_normalized`, where each job returns `normalize` of the result of its rule, a session that holds a graph with the outcome of its last run and recomputes the messages that a change of tables affects, and an engine that spawns runs on a tokio runtime and shuts them down.
 
 use std::any::Any;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, TryReserveError, VecDeque};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
@@ -138,7 +138,7 @@ mod sealed {
 
 /// A source of a schedule for a factor graph. Its supertrait `Sealed` is in a private module of this crate.
 pub trait Scheduler: sealed::Sealed {
-    /// A schedule for `graph`, with a list `changed` of factors of the graph, or the reason for which the scheduler has none, which is `Graph` when `is_tree()` of the graph is an `Err`.
+    /// A schedule for `graph`, with a list `changed` of factors of the graph, or the reason for which the scheduler has none, which is `Graph` when `is_tree()` of the graph is an `Err`, and `Graph` of `Allocation` with the list `"schedule"` when the scheduler does not reserve a list of the schedule.
     fn schedule<R>(
         &self,
         graph: &FactorGraph<R>,
@@ -162,7 +162,7 @@ impl Scheduler for StaticScheduler {
     }
 }
 
-/// The scheduler that returns the levels of the messages that `changed` affects, by the level rule of the affected inputs. A message is affected when it goes from a factor of `changed`, when it goes from a variable to a factor of `changed` and has no input (`Incidence::inputs`), or when an input of it is affected. An affected message with no affected input has the level 0, and each other affected message has 1 plus the highest level of its affected inputs. The levels are in order from level 0, and the messages of one level are in the order of `MessageId`. A factor that `changed` names more than once counts once. It returns `Graph` when `is_tree()` of the graph is an `Err`, `NotATree` when it is `Ok(false)`, and else `UnknownFactor` for the first factor of `changed` in list order at a position with no factor of the graph. A schedule for a `changed` with no factor has no level.
+/// The scheduler that returns the levels of the messages that `changed` affects, by the level rule of the affected inputs. A message is affected when it goes from a factor of `changed`, when it goes from a variable to a factor of `changed` and has no input (`Incidence::inputs`), or when an input of it is affected. An affected message with no affected input has the level 0, and each other affected message has 1 plus the highest level of its affected inputs. The levels are in order from level 0, and the messages of one level are in the order of `MessageId`. A factor that `changed` names more than once counts once. It returns `Graph` when `is_tree()` of the graph is an `Err`, `NotATree` when it is `Ok(false)`, else `UnknownFactor` for the first factor of `changed` in list order at a position with no factor of the graph, and else `Graph` of `Allocation` with the list `"schedule"` and the first reservation of a list of the schedule that fails. A schedule for a `changed` with no factor has no level.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ReactiveScheduler;
 
@@ -174,8 +174,21 @@ impl Scheduler for ReactiveScheduler {
         graph: &FactorGraph<R>,
         changed: &[FactorId],
     ) -> Result<Schedule, ScheduleError> {
-        Ok(Affected::of(graph, changed)?.reactive_levels())
+        Affected::of(graph, changed)?.reactive_levels()
     }
+}
+
+/// `Ok(())` when `reservation`, the result of a reservation of a list, is `Ok`, and else `Allocation` with `list`, `count` and the error of `reservation`.
+fn reserved(
+    list: &'static str,
+    count: usize,
+    reservation: Result<(), TryReserveError>,
+) -> Result<(), GraphError> {
+    reservation.map_err(|source| GraphError::Allocation {
+        list,
+        count,
+        source,
+    })
 }
 
 /// The messages of a tree by number, with the messages that read each one and the messages that a list of changed factors affects. An edge is a pair of a factor and a place of its scope, numbered in the order of the factors and of the places. Message `2 * e` goes from the variable of edge `e` to its factor, and message `2 * e + 1` goes the other way.
@@ -186,7 +199,7 @@ struct Affected {
 }
 
 impl Affected {
-    /// The messages of `graph` and those that `changed` affects, found with an explicit queue. The queue starts with each message from a factor of `changed`, and each message to a factor of `changed` from a variable that is in the scope of no other factor. It returns `Graph` when `is_tree()` of the graph is an `Err`, `NotATree` when it is `Ok(false)`, and else `UnknownFactor` for the first factor of `changed` in list order at a position with no factor of the graph.
+    /// The messages of `graph` and those that `changed` affects, found with an explicit queue. The queue starts with each message from a factor of `changed`, and each message to a factor of `changed` from a variable that is in the scope of no other factor. It returns `Graph` when `is_tree()` of the graph is an `Err`, `NotATree` when it is `Ok(false)`, else `UnknownFactor` for the first factor of `changed` in list order at a position with no factor of the graph, and else `Graph` of `Allocation` with the list `"schedule"` and the first reservation of one of its lists that fails.
     fn of<R>(graph: &FactorGraph<R>, changed: &[FactorId]) -> Result<Self, ScheduleError> {
         if !graph.is_tree()? {
             return Err(ScheduleError::NotATree);
@@ -197,32 +210,70 @@ impl Affected {
                 factor: unknown.index(),
             });
         }
-        let variables: Vec<VarId> = graph.variables().collect();
-        let mut first_edge = Vec::with_capacity(factor_count);
-        let mut edges_at: Vec<Vec<usize>> = vec![Vec::new(); variables.len()];
-        let mut ids = Vec::new();
+        let variable_count = graph.cardinalities().len();
+        let mut variables: Vec<VarId> = Vec::new();
+        reserved(
+            "schedule",
+            variable_count,
+            variables.try_reserve_exact(variable_count),
+        )?;
+        variables.extend(graph.variables());
+        let mut first_edge: Vec<usize> = Vec::new();
+        reserved(
+            "schedule",
+            factor_count,
+            first_edge.try_reserve_exact(factor_count),
+        )?;
+        let mut edges_at: Vec<Vec<usize>> = Vec::new();
+        reserved(
+            "schedule",
+            variable_count,
+            edges_at.try_reserve_exact(variable_count),
+        )?;
+        edges_at.resize_with(variable_count, Vec::new);
+        let mut ids: Vec<MessageId> = Vec::new();
         for (factor, scope) in graph.scopes() {
             first_edge.push(ids.len() / 2);
             for &at in scope {
                 let variable = variables[at];
-                edges_at[at].push(ids.len() / 2);
+                let edges = &mut edges_at[at];
+                reserved("schedule", edges.len() + 1, edges.try_reserve(1))?;
+                edges.push(ids.len() / 2);
+                reserved("schedule", ids.len() + 2, ids.try_reserve(2))?;
                 ids.push(MessageId::VariableToFactor { variable, factor });
                 ids.push(MessageId::FactorToVariable { factor, variable });
             }
         }
-        let mut readers: Vec<Vec<usize>> = vec![Vec::new(); ids.len()];
+        let message_count = ids.len();
+        let mut readers: Vec<Vec<usize>> = Vec::new();
+        reserved(
+            "schedule",
+            message_count,
+            readers.try_reserve_exact(message_count),
+        )?;
+        readers.resize_with(message_count, Vec::new);
         for ((_, scope), &first) in graph.scopes().zip(&first_edge) {
             for (place, &at) in scope.iter().enumerate() {
                 let edge = first + place;
                 for &other in edges_at[at].iter().filter(|&&other| other != edge) {
-                    readers[2 * other + 1].push(2 * edge);
+                    let read_by = &mut readers[2 * other + 1];
+                    reserved("schedule", read_by.len() + 1, read_by.try_reserve(1))?;
+                    read_by.push(2 * edge);
                 }
                 for other in (first..first + scope.len()).filter(|&other| other != edge) {
-                    readers[2 * other].push(2 * edge + 1);
+                    let read_by = &mut readers[2 * other];
+                    reserved("schedule", read_by.len() + 1, read_by.try_reserve(1))?;
+                    read_by.push(2 * edge + 1);
                 }
             }
         }
-        let mut affected = vec![false; ids.len()];
+        let mut affected: Vec<bool> = Vec::new();
+        reserved(
+            "schedule",
+            message_count,
+            affected.try_reserve_exact(message_count),
+        )?;
+        affected.resize(message_count, false);
         let mut queue: VecDeque<usize> = VecDeque::new();
         for factor in changed {
             let first = first_edge[factor.index()];
@@ -231,13 +282,14 @@ impl Affected {
                 .expect("invariant: each factor of `changed` is below the factor count");
             for (place, &at) in scope.iter().enumerate() {
                 let edge = first + place;
-                let mut seeds = vec![2 * edge + 1];
-                if edges_at[at].len() == 1 {
-                    seeds.push(2 * edge);
-                }
-                for message in seeds {
+                let seeds = [
+                    Some(2 * edge + 1),
+                    (edges_at[at].len() == 1).then_some(2 * edge),
+                ];
+                for message in seeds.into_iter().flatten() {
                     if !affected[message] {
                         affected[message] = true;
+                        reserved("schedule", queue.len() + 1, queue.try_reserve(1))?;
                         queue.push_back(message);
                     }
                 }
@@ -247,6 +299,7 @@ impl Affected {
             for &reader in &readers[message] {
                 if !affected[reader] {
                     affected[reader] = true;
+                    reserved("schedule", queue.len() + 1, queue.try_reserve(1))?;
                     queue.push_back(reader);
                 }
             }
@@ -258,9 +311,16 @@ impl Affected {
         })
     }
 
-    /// The schedule of the affected messages by the level rule of `ReactiveScheduler`, found with an explicit queue.
-    fn reactive_levels(&self) -> Schedule {
-        let mut unread = vec![0usize; self.ids.len()];
+    /// The schedule of the affected messages by the level rule of `ReactiveScheduler`, found with an explicit queue, or `Graph` of `Allocation` with the list `"schedule"` and the first reservation of one of its lists that fails.
+    fn reactive_levels(&self) -> Result<Schedule, ScheduleError> {
+        let message_count = self.ids.len();
+        let mut unread: Vec<usize> = Vec::new();
+        reserved(
+            "schedule",
+            message_count,
+            unread.try_reserve_exact(message_count),
+        )?;
+        unread.resize(message_count, 0);
         for (message, readers) in self.readers.iter().enumerate() {
             if self.affected[message] {
                 for &reader in readers {
@@ -268,17 +328,29 @@ impl Affected {
                 }
             }
         }
-        let mut level_of = vec![0usize; self.ids.len()];
-        let mut ready: VecDeque<usize> = (0..self.ids.len())
-            .filter(|&message| self.affected[message] && unread[message] == 0)
-            .collect();
+        let mut level_of: Vec<usize> = Vec::new();
+        reserved(
+            "schedule",
+            message_count,
+            level_of.try_reserve_exact(message_count),
+        )?;
+        level_of.resize(message_count, 0);
+        let mut ready: VecDeque<usize> = VecDeque::new();
+        for message in
+            (0..message_count).filter(|&message| self.affected[message] && unread[message] == 0)
+        {
+            reserved("schedule", ready.len() + 1, ready.try_reserve(1))?;
+            ready.push_back(message);
+        }
         let mut placed: Vec<(usize, MessageId)> = Vec::new();
         while let Some(message) = ready.pop_front() {
+            reserved("schedule", placed.len() + 1, placed.try_reserve(1))?;
             placed.push((level_of[message], self.ids[message]));
             for &reader in &self.readers[message] {
                 level_of[reader] = level_of[reader].max(level_of[message] + 1);
                 unread[reader] -= 1;
                 if unread[reader] == 0 {
+                    reserved("schedule", ready.len() + 1, ready.try_reserve(1))?;
                     ready.push_back(reader);
                 }
             }
@@ -292,12 +364,15 @@ impl Affected {
         let mut out: Vec<Vec<MessageId>> = Vec::new();
         for (level, id) in placed {
             if level == out.len() {
+                reserved("schedule", out.len() + 1, out.try_reserve(1))?;
                 out.push(Vec::new());
             }
             // In bounds: the list is in the order of the level, and each level from 0 to the highest one holds a message.
-            out[level].push(id);
+            let messages = &mut out[level];
+            reserved("schedule", messages.len() + 1, messages.try_reserve(1))?;
+            messages.push(id);
         }
-        Schedule::from_levels(out)
+        Ok(Schedule::from_levels(out))
     }
 }
 
@@ -493,23 +568,6 @@ fn settle<T>(ended: Vec<(Job, Ended<T>)>) -> Result<Vec<T>, Stop> {
         return Err(Stop::Error(EngineError::Cancelled));
     }
     Ok(values)
-}
-
-/// Awaits each future of `jobs` in list order. After each one resolved, it takes `settle` of the ends: it resumes the panic of `Panic`, returns the error of `Error`, or returns the values.
-#[cfg(test)]
-async fn drain<F, T>(jobs: Vec<(Job, F)>) -> Result<Vec<T>, EngineError>
-where
-    F: Future<Output = Ended<T>>,
-{
-    let mut ended = Vec::with_capacity(jobs.len());
-    for (job, future) in jobs {
-        ended.push((job, future.await));
-    }
-    match settle(ended) {
-        Ok(values) => Ok(values),
-        Err(Stop::Panic(payload)) => resume_unwind(payload),
-        Err(Stop::Error(error)) => Err(error),
-    }
 }
 
 /// The steps of `run_schedule` after its first three, where `incidence` is the index in the `Ok` of `graph.incidence()`, where the store starts as `store` in place of no value, and where each job of a message and of a belief returns `finish` of the `Ok` entries of its rule. It makes the child `token.child_token()` and holds a drop guard on it, submits one pool job that calls `run_in_job` with a clone of the child, and awaits it. On `Panic` it resumes the payload on the thread that polls it, and on `Error` it returns the error. A drop of the future while it awaits the pool job drops the guard, which cancels the child and not `token`.
@@ -874,44 +932,34 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    //! The private `drain` on lists of jobs of beliefs whose futures are ready, from one poll with a waker that does nothing: an error after a value, two errors, a panic after an error, a job that called no rule between two values, and three values.
+    //! The private `settle` on lists of ends of jobs of beliefs: an error after a value, two errors, a panic after an error, a job that called no rule between two values, and three values. Also the private `reserved` on the result of a reservation of `usize::MAX` entries of `usize`: the error value, with the error of the reservation as its source, and its text, under the list names `"schedule"` and `"index"` with the count `usize::MAX`, and under `"tree test"` with the count 7. Also `reserved` on the result of a reservation of 3 entries.
 
     use std::any::Any;
-    use std::future::{Ready, ready};
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-    use std::pin::pin;
-    use std::task::{Context, Poll, Waker};
 
-    use tendrel_graph::{FactorGraph, VarId};
+    use tendrel_graph::{FactorGraph, GraphError, VarId};
     use tendrel_rules::RulesError;
 
-    use super::{Ended, EngineError, Job, drain};
+    use super::{Ended, EngineError, Job, Stop, reserved, settle};
 
-    /// What one poll of `drain` gave: the value of the future, the text of the payload of a panic, or a pending future.
+    /// What `settle` gave: `Value` with the values of its `Ok` or with the error of its `Error`, or `Panic` with the text of the payload of its `Panic`.
     #[derive(Debug, PartialEq)]
-    enum Polled {
+    enum Settled {
         Value(Result<Vec<u8>, EngineError>),
         Panic(String),
-        Pending,
     }
 
-    /// One poll of `drain` on `jobs`, with a waker that does nothing. The payload of a panic gives its text when it is a `&str` or a `String`, and a fixed note in other cases.
-    fn poll_drain(jobs: Vec<(Job, Ready<Ended<u8>>)>) -> Polled {
-        let mut context = Context::from_waker(Waker::noop());
-        let caught = catch_unwind(AssertUnwindSafe(|| {
-            let mut future = pin!(drain(jobs));
-            future.as_mut().poll(&mut context)
-        }));
-        match caught {
-            Ok(Poll::Ready(value)) => Polled::Value(value),
-            Ok(Poll::Pending) => Polled::Pending,
-            Err(payload) => {
+    /// `settle` of `ended`. The payload of a `Panic` gives its text when it is a `&str` or a `String`, and a fixed note in other cases.
+    fn settled(ended: Vec<(Job, Ended<u8>)>) -> Settled {
+        match settle(ended) {
+            Ok(values) => Settled::Value(Ok(values)),
+            Err(Stop::Error(error)) => Settled::Value(Err(error)),
+            Err(Stop::Panic(payload)) => {
                 if let Some(text) = payload.downcast_ref::<&str>() {
-                    Polled::Panic((*text).to_owned())
+                    Settled::Panic((*text).to_owned())
                 } else if let Some(text) = payload.downcast_ref::<String>() {
-                    Polled::Panic(text.clone())
+                    Settled::Panic(text.clone())
                 } else {
-                    Polled::Panic("a payload that is not a text".to_owned())
+                    Settled::Panic("a payload that is not a text".to_owned())
                 }
             }
         }
@@ -929,29 +977,29 @@ mod tests {
         })
     }
 
-    /// The future of a job whose rule returned `value`.
-    fn value(value: u8) -> Ready<Ended<u8>> {
-        ready(Ok(Some(Ok(value))))
+    /// The end of a job whose rule returned `value`.
+    fn value(value: u8) -> Ended<u8> {
+        Ok(Some(Ok(value)))
     }
 
-    /// The future of a job whose rule returned the error `source`.
-    fn error(source: RulesError) -> Ready<Ended<u8>> {
-        ready(Ok(Some(Err(source))))
+    /// The end of a job whose rule returned the error `source`.
+    fn error(source: RulesError) -> Ended<u8> {
+        Ok(Some(Err(source)))
     }
 
-    /// The future of a job that called no rule.
-    fn no_rule() -> Ready<Ended<u8>> {
-        ready(Ok(None))
+    /// The end of a job that called no rule.
+    fn no_rule() -> Ended<u8> {
+        Ok(None)
     }
 
-    /// The future of a job whose rule panicked with the payload `text`.
-    fn panicked(text: &'static str) -> Ready<Ended<u8>> {
+    /// The end of a job whose rule panicked with the payload `text`.
+    fn panicked(text: &'static str) -> Ended<u8> {
         let payload: Box<dyn Any + Send> = Box::new(text);
-        ready(Err(payload))
+        Err(payload)
     }
 
     /// `Err` with `what`, `observed` and `expected` when the two are not `==`.
-    fn same(what: &str, observed: &Polled, expected: &Polled) -> anyhow::Result<()> {
+    fn same(what: &str, observed: &Settled, expected: &Settled) -> anyhow::Result<()> {
         anyhow::ensure!(
             observed == expected,
             "{what}: observed {observed:?}, expected {expected:?}"
@@ -960,9 +1008,9 @@ mod tests {
     }
 
     #[test]
-    fn drain_error_after_a_value() -> anyhow::Result<()> {
+    fn settle_error_after_a_value() -> anyhow::Result<()> {
         let [v0, v1, _] = variables()?;
-        let observed = poll_drain(vec![
+        let observed = settled(vec![
             (Job::Belief(v0), value(1)),
             (
                 Job::Belief(v1),
@@ -972,7 +1020,7 @@ mod tests {
                 }),
             ),
         ]);
-        let expected = Polled::Value(Err(EngineError::Rule {
+        let expected = Settled::Value(Err(EngineError::Rule {
             job: Job::Belief(v1),
             source: RulesError::InputCount {
                 expected: 3,
@@ -980,16 +1028,16 @@ mod tests {
             },
         }));
         same(
-            "drain of [the value 1 for the belief of variable 0, InputCount for the belief of variable 1]",
+            "settle of [the value 1 for the belief of variable 0, InputCount for the belief of variable 1]",
             &observed,
             &expected,
         )
     }
 
     #[test]
-    fn drain_first_of_two_errors() -> anyhow::Result<()> {
+    fn settle_first_of_two_errors() -> anyhow::Result<()> {
         let [v0, _, v2] = variables()?;
-        let observed = poll_drain(vec![
+        let observed = settled(vec![
             (
                 Job::Belief(v2),
                 error(RulesError::UnknownVariable { variable: 7 }),
@@ -1002,21 +1050,21 @@ mod tests {
                 }),
             ),
         ]);
-        let expected = Polled::Value(Err(EngineError::Rule {
+        let expected = Settled::Value(Err(EngineError::Rule {
             job: Job::Belief(v2),
             source: RulesError::UnknownVariable { variable: 7 },
         }));
         same(
-            "drain of [UnknownVariable for the belief of variable 2, InputCount for the belief of variable 0]",
+            "settle of [UnknownVariable for the belief of variable 2, InputCount for the belief of variable 0]",
             &observed,
             &expected,
         )
     }
 
     #[test]
-    fn drain_panic_after_an_error() -> anyhow::Result<()> {
+    fn settle_panic_after_an_error() -> anyhow::Result<()> {
         let [v0, v1, _] = variables()?;
-        let observed = poll_drain(vec![
+        let observed = settled(vec![
             (
                 Job::Belief(v0),
                 error(RulesError::InputCount {
@@ -1026,39 +1074,91 @@ mod tests {
             ),
             (Job::Belief(v1), panicked("the rule of variable 1 panicked")),
         ]);
-        let expected = Polled::Panic("the rule of variable 1 panicked".to_owned());
+        let expected = Settled::Panic("the rule of variable 1 panicked".to_owned());
         same(
-            "drain of [InputCount for the belief of variable 0, a panic for the belief of variable 1]",
+            "settle of [InputCount for the belief of variable 0, a panic for the belief of variable 1]",
             &observed,
             &expected,
         )
     }
 
     #[test]
-    fn drain_job_with_no_rule_between_values() -> anyhow::Result<()> {
+    fn settle_job_with_no_rule_between_values() -> anyhow::Result<()> {
         let [v0, v1, v2] = variables()?;
-        let observed = poll_drain(vec![
+        let observed = settled(vec![
             (Job::Belief(v0), value(1)),
             (Job::Belief(v1), no_rule()),
             (Job::Belief(v2), value(3)),
         ]);
-        let expected = Polled::Value(Err(EngineError::Cancelled));
+        let expected = Settled::Value(Err(EngineError::Cancelled));
         same(
-            "drain of [the value 1, a job that called no rule, the value 3]",
+            "settle of [the value 1, a job that called no rule, the value 3]",
             &observed,
             &expected,
         )
     }
 
     #[test]
-    fn drain_values_in_list_order() -> anyhow::Result<()> {
+    fn settle_values_in_list_order() -> anyhow::Result<()> {
         let [v0, v1, v2] = variables()?;
-        let observed = poll_drain(vec![
+        let observed = settled(vec![
             (Job::Belief(v0), value(5)),
             (Job::Belief(v1), value(3)),
             (Job::Belief(v2), value(9)),
         ]);
-        let expected = Polled::Value(Ok(vec![5, 3, 9]));
-        same("drain of [the values 5, 3 and 9]", &observed, &expected)
+        let expected = Settled::Value(Ok(vec![5, 3, 9]));
+        same("settle of [the values 5, 3 and 9]", &observed, &expected)
+    }
+
+    #[test]
+    fn reserved_names_the_list_the_count_and_the_error() -> anyhow::Result<()> {
+        let source = match Vec::<usize>::new().try_reserve_exact(usize::MAX) {
+            Err(source) => source,
+            Ok(()) => anyhow::bail!("the reservation of usize::MAX entries of usize succeeded"),
+        };
+        let rows = [
+            (
+                "schedule",
+                usize::MAX,
+                "no memory for the schedule list of 18446744073709551615 entries",
+            ),
+            (
+                "index",
+                usize::MAX,
+                "no memory for the index list of 18446744073709551615 entries",
+            ),
+            (
+                "tree test",
+                7,
+                "no memory for the tree test list of 7 entries",
+            ),
+        ];
+        for (list, count, expected_text) in rows {
+            let observed = reserved(
+                list,
+                count,
+                Vec::<usize>::new().try_reserve_exact(usize::MAX),
+            );
+            let expected = Err(GraphError::Allocation {
+                list,
+                count,
+                source: source.clone(),
+            });
+            anyhow::ensure!(
+                observed == expected,
+                "reserved for the list {list:?} with the count {count}: observed {observed:?}, expected {expected:?}"
+            );
+            let text = observed.map_err(|error| error.to_string());
+            anyhow::ensure!(
+                text == Err(expected_text.to_owned()),
+                "text of reserved for the list {list:?} with the count {count}: observed {text:?}, expected Err({expected_text:?})"
+            );
+        }
+        let observed = reserved("index", 3, Vec::<usize>::new().try_reserve_exact(3));
+        anyhow::ensure!(
+            observed == Ok(()),
+            "reserved for the list \"index\" with a reservation of 3 entries: observed {observed:?}, expected Ok(())"
+        );
+        Ok(())
     }
 }

@@ -9,7 +9,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
-use common::{Failures, Flag, Gate, LIMIT, emission, emission_g0, filter_model, prior, transition};
+use common::{
+    Failures, Flag, Gate, LIMIT, emission, emission_g0, filter_model, payload_text, prior,
+    transition,
+};
 use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{EngineError, Executor};
 use tendrel_host::{Filter, FilterEnd, FilterModel, Host, ShutdownReport, StepError};
@@ -36,13 +39,16 @@ async fn held_step<P: ProbCarrier + 'static>(
     } = host.spawn_filter(model, 4);
     timeout(LIMIT, observations.send(0))
         .await
-        .context("PS1: the send of the observation has no end")??;
+        .context("PS1: the send of the observation has no end")?
+        .context("PS1: the send of the observation")?;
     let at_gate = timeout(
         LIMIT + LIMIT,
         spawn_blocking(move || gate.highest_after_wait_for(1)),
     )
     .await
-    .context("PS1: the wait at the gate has no end")???;
+    .context("PS1: the wait at the gate has no end")?
+    .context("PS1: the wait at the gate did not end with a value")?
+    .context("PS1: no job came to the gate")?;
     let mut failures = Failures::default();
     failures.record(&format!("PS1 {config} jobs at the gate together"), &at_gate);
     let report = timeout(LIMIT, host.shutdown_within(SHORT)).await;
@@ -143,7 +149,8 @@ async fn held_step_with_a_full_output() -> anyhow::Result<()> {
     } = host.spawn_filter(model, 1);
     timeout(LIMIT, observations.send(0))
         .await
-        .context("PS2: the send of the observation 0 has no end")??;
+        .context("PS2: the send of the observation 0 has no end")?
+        .context("PS2: the send of the observation 0")?;
     timeout(LIMIT, async {
         while posteriors.is_empty() {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -154,13 +161,16 @@ async fn held_step_with_a_full_output() -> anyhow::Result<()> {
     ARMED.store(true, Ordering::SeqCst);
     timeout(LIMIT, observations.send(1))
         .await
-        .context("PS2: the send of the observation 1 has no end")??;
+        .context("PS2: the send of the observation 1 has no end")?
+        .context("PS2: the send of the observation 1")?;
     let at_gate = timeout(
         LIMIT + LIMIT,
         spawn_blocking(|| GATE.highest_after_wait_for(1)),
     )
     .await
-    .context("PS2: the wait at the gate has no end")???;
+    .context("PS2: the wait at the gate has no end")?
+    .context("PS2: the wait at the gate did not end with a value")?
+    .context("PS2: no job came to the gate")?;
     let mut failures = Failures::default();
     failures.record("PS2 jobs at the gate together", &at_gate);
     let report = timeout(LIMIT, host.shutdown_within(SHORT)).await;
@@ -228,7 +238,8 @@ async fn cancel_after_a_step_ended_with_a_freed_slot() -> anyhow::Result<()> {
     } = host.spawn_filter(model, 1);
     timeout(LIMIT, observations.send(0))
         .await
-        .context("PS3: the send of the observation 0 has no end")??;
+        .context("PS3: the send of the observation 0 has no end")?
+        .context("PS3: the send of the observation 0")?;
     timeout(LIMIT, async {
         while posteriors.is_empty() {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -239,7 +250,8 @@ async fn cancel_after_a_step_ended_with_a_freed_slot() -> anyhow::Result<()> {
     ARMED.store(true, Ordering::SeqCst);
     timeout(LIMIT, observations.send(1))
         .await
-        .context("PS3: the send of the observation 1 has no end")??;
+        .context("PS3: the send of the observation 1 has no end")?
+        .context("PS3: the send of the observation 1")?;
     timeout(LIMIT, async {
         while !(STEP_ONE.is_set() && host.engine().running() == 0) {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -321,7 +333,8 @@ async fn cancel_after_a_step_ended_with_a_full_output() -> anyhow::Result<()> {
     } = host.spawn_filter(model, 1);
     timeout(LIMIT, observations.send(0))
         .await
-        .context("PS5: the send of the observation 0 has no end")??;
+        .context("PS5: the send of the observation 0 has no end")?
+        .context("PS5: the send of the observation 0")?;
     timeout(LIMIT, async {
         while posteriors.is_empty() {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -332,7 +345,8 @@ async fn cancel_after_a_step_ended_with_a_full_output() -> anyhow::Result<()> {
     ARMED.store(true, Ordering::SeqCst);
     timeout(LIMIT, observations.send(1))
         .await
-        .context("PS5: the send of the observation 1 has no end")??;
+        .context("PS5: the send of the observation 1 has no end")?
+        .context("PS5: the send of the observation 1")?;
     timeout(LIMIT, async {
         while !(STEP_ONE.is_set() && host.engine().running() == 0) {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -451,7 +465,8 @@ async fn cancel_after_a_step_failed_with_a_freed_slot() -> anyhow::Result<()> {
     } = host.spawn_filter(model, 1);
     timeout(LIMIT, observations.send(0))
         .await
-        .context("PS4: the send of the observation 0 has no end")??;
+        .context("PS4: the send of the observation 0 has no end")?
+        .context("PS4: the send of the observation 0")?;
     timeout(LIMIT, async {
         while posteriors.is_empty() {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -462,7 +477,8 @@ async fn cancel_after_a_step_failed_with_a_freed_slot() -> anyhow::Result<()> {
     ARMED.store(true, Ordering::SeqCst);
     timeout(LIMIT, observations.send(2))
         .await
-        .context("PS4: the send of the observation 2 has no end")??;
+        .context("PS4: the send of the observation 2 has no end")?
+        .context("PS4: the send of the observation 2")?;
     timeout(LIMIT, async {
         while !(STEP_ONE.is_set() && host.engine().running() == 0) {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -609,7 +625,8 @@ async fn step_after_engine_wait() -> anyhow::Result<()> {
     failures.record("item 4 carrier calls before the observation", &calls_before);
     timeout(LIMIT, observations.send(0))
         .await
-        .context("item 4: the send of the observation has no end")??;
+        .context("item 4: the send of the observation has no end")?
+        .context("item 4: the send of the observation")?;
     let item = timeout(LIMIT, posteriors.recv())
         .await
         .context("item 4: the posterior receiver has no item and no end")?;
@@ -654,17 +671,6 @@ async fn step_after_engine_wait() -> anyhow::Result<()> {
     failures.finish()
 }
 
-/// The text of the payload of a panic: a `&str` or a `String`, and a fixed note in other cases.
-fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
-    if let Some(text) = payload.downcast_ref::<&str>() {
-        (*text).to_owned()
-    } else if let Some(text) = payload.downcast_ref::<String>() {
-        text.clone()
-    } else {
-        "a payload that is not a text".to_owned()
-    }
-}
-
 /// The text of the result of a join of the task of the filter: `Ok(<end>)`, `panic: <payload>` for a panic, and `Err(<error>)` in other cases.
 fn joined_text(joined: Result<FilterEnd, JoinError>) -> String {
     match joined {
@@ -693,7 +699,8 @@ async fn panic_in_a_step() -> anyhow::Result<()> {
     } = host.spawn_filter(model, 4);
     timeout(LIMIT, observations.send(0))
         .await
-        .context("PH1: the send of the observation has no end")??;
+        .context("PH1: the send of the observation has no end")?
+        .context("PH1: the send of the observation")?;
     let mut failures = Failures::default();
     let next = timeout(LIMIT, posteriors.recv())
         .await
@@ -853,7 +860,9 @@ fn step_on_a_closed_runtime(
             )
             .await
         })
-        .with_context(|| format!("{config}: the wait at the gate has no end"))???;
+        .with_context(|| format!("{config}: the wait at the gate has no end"))?
+        .with_context(|| format!("{config}: the wait at the gate did not end with a value"))?
+        .with_context(|| format!("{config}: no task of the filter came to the gate"))?;
     if cancel {
         host.cancellation_token().cancel();
     }

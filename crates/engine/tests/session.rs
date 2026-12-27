@@ -1,4 +1,4 @@
-//! `Session`: an `update` with nothing pending; the outcome of `set_table` and `update` against `run` and `run_normalized` with `StaticScheduler` on the changed graph, over `Exact` by `==` and over `f64` by the bits, on the generated trees of the seeds 0 to 199 in two lanes of change; the errors of `set_table`; an `update` whose token is cancelled before it and during it; a drop of the future of an `update` while a job is held; and one `update` on the star with factor 0 changed, on the chain, T3 and `dyadic_chain(6)` with 11 lists of changed factors, and on the 400 generated trees: the count 2 of the jobs that it submits, the count of its rule entries against a hand count of the messages that it computes plus the count of the variables, and on the trees against the message count of `ReactiveScheduler` plus the count of the variables, and on the star and the 11 lists the count of the levels of `ReactiveScheduler` against a hand count.
+//! `Session`: an `update` with nothing pending; the outcome of `set_table` and `update` against `run` and `run_normalized` with `StaticScheduler` on the changed graph, over `Exact` by `==` and over `f64` by the bits, on the generated trees of the seeds 0 to 199 in two lanes of change; the errors of `set_table`; an `update` whose token is cancelled before it and during it; a drop of the future of an `update` while a job is held; and one `update` on the star with factor 0 changed, on the chain, T3 and `dyadic_chain(6)` with 11 lists of changed factors, and on the 400 generated trees: the count 2 of the jobs that it submits, the count of its rule entries against a hand count of the messages that it computes plus the count of the variables, and on the trees against the message count of `ReactiveScheduler` plus the count of the variables, on the star and the 11 lists the count of the levels of `ReactiveScheduler` against a hand count, and the count 44 of the generated trees whose update computes each message of the graph.
 
 #[macro_use]
 mod common;
@@ -270,8 +270,9 @@ async fn pr3_update_with_nothing_pending() -> anyhow::Result<()> {
     for model in [chain(), star(), t3()] {
         let graph = model.graph(Clone::clone)?;
         let token = CancellationToken::new();
-        let mut session =
-            Session::start(Arc::clone(&executor), (*graph).clone(), token.clone()).await?;
+        let mut session = Session::start(Arc::clone(&executor), (*graph).clone(), token.clone())
+            .await
+            .with_context(|| format!("PR3 {}: the start of the session", model.name))?;
         let before = session.outcome().clone();
         let start = executor.submitted();
         let after = session.update(&token).await.cloned();
@@ -331,8 +332,9 @@ async fn pr7_pr8_session_update_equals_static_run() -> anyhow::Result<()> {
                         "seed {seed} {} {lane:?} normalized {normalized}",
                         model.name
                     );
-                    let observed =
-                        through_session(&executor, &before, &exact_changes, normalized).await?;
+                    let observed = through_session(&executor, &before, &exact_changes, normalized)
+                        .await
+                        .with_context(|| format!("PR7 {what}: set_table of a change"))?;
                     let expected = direct(&executor, Arc::clone(&after), normalized).await;
                     record(
                         &format!("PR7 {what}"),
@@ -344,7 +346,9 @@ async fn pr7_pr8_session_update_equals_static_run() -> anyhow::Result<()> {
                         &mut exact_mismatches,
                     );
                     let observed =
-                        through_session(&executor, &before_f, &float_changes, normalized).await?;
+                        through_session(&executor, &before_f, &float_changes, normalized)
+                            .await
+                            .with_context(|| format!("PR8 {what}: set_table of a change"))?;
                     let expected = direct(&executor, Arc::clone(&after_f), normalized).await;
                     record(
                         &format!("PR8 {what}"),
@@ -391,12 +395,15 @@ async fn pr15_errors_change_nothing() -> anyhow::Result<()> {
     let model = star();
     let graph = model.graph(Clone::clone)?;
     let token = CancellationToken::new();
-    let mut session =
-        Session::start(Arc::clone(&executor), (*graph).clone(), token.clone()).await?;
+    let mut session = Session::start(Arc::clone(&executor), (*graph).clone(), token.clone())
+        .await
+        .context("PR15: the start of the session on the star")?;
     let f0 = fac(&graph, 0)?;
     let f1 = fac(&graph, 1)?;
     let new_f1 = ints(&[1, 2, 3, 4, 5, 6]);
-    session.set_table(f1, new_f1.clone())?;
+    session
+        .set_table(f1, new_f1.clone())
+        .context("PR15: set_table of f1 with 6 entries")?;
     let state = |session: &Session<Exact>| {
         (
             session.graph().clone(),
@@ -452,7 +459,9 @@ async fn pr15_errors_change_nothing() -> anyhow::Result<()> {
     let mut after_model = star();
     after_model.factors[1].1 = new_f1;
     let after = after_model.graph(Clone::clone)?;
-    let expected = direct(&executor, after, false).await?;
+    let expected = direct(&executor, after, false)
+        .await
+        .context("PR15: the static run on the star with the new table of f1")?;
     let observed = session.update(&CancellationToken::new()).await.cloned();
     failures.same(
         "PR15 update with a new token equals the static run on the changed graph",
@@ -484,10 +493,13 @@ async fn pr15_cancel_during_update_changes_nothing() -> anyhow::Result<()> {
         (*graph).clone(),
         CancellationToken::new(),
     )
-    .await?;
+    .await
+    .context("PR15: the start of the session on the star, before the token of the hook is set")?;
     let f0 = fac(&graph, 0)?;
     let new_f0 = ints(&[5, 6, 7, 8]);
-    session.set_table(f0, new_f0.iter().map(lift_hook).collect())?;
+    session
+        .set_table(f0, new_f0.iter().map(lift_hook).collect())
+        .context("PR15: set_table of f0 before the update that the hook cancels")?;
     let before = (
         session.graph().clone(),
         session.outcome().clone(),
@@ -533,7 +545,8 @@ async fn pr15_cancel_during_update_changes_nothing() -> anyhow::Result<()> {
         StaticScheduler,
         CancellationToken::new(),
     )
-    .await?;
+    .await
+    .context("PR15: the static run on the star with the new table of f0, after the cancel")?;
     let observed = session.update(&CancellationToken::new()).await.cloned();
     failures.same(
         "PR15 update with a new token after the cancel equals the static run",
@@ -560,9 +573,12 @@ fn pr15_drop_during_update_changes_nothing() -> anyhow::Result<()> {
         Arc::clone(&executor),
         (*graph).clone(),
         CancellationToken::new(),
-    ))?;
+    ))
+    .context("PR15: the start of the session on the star, before the gate is armed")?;
     let f0 = fac(&graph, 0)?;
-    session.set_table(f0, ints(&[5, 6, 7, 8]).iter().map(lift_hook).collect())?;
+    session
+        .set_table(f0, ints(&[5, 6, 7, 8]).iter().map(lift_hook).collect())
+        .context("PR15: set_table of f0 before the update that is dropped")?;
     let before = (
         session.graph().clone(),
         session.outcome().clone(),
@@ -595,7 +611,7 @@ fn pr15_drop_during_update_changes_nothing() -> anyhow::Result<()> {
     };
     ARMED.store(false, Ordering::SeqCst);
     GATE.open();
-    held?;
+    held.context("PR15: the update that is dropped while a job is at the gate")?;
     let mut failures = Failures::default();
     failures.same(
         "PR15 pending() after the drop of the update",
@@ -639,7 +655,9 @@ async fn observed_update<R: Semiring + 'static>(
         .with_context(|| format!("{what}: the start has no end within {LIMIT:?}"))?
         .map_err(|error| anyhow::anyhow!("{what}: start observed Err({error:?}), expected Ok"))?;
     for (position, table) in changes {
-        session.set_table(fac(&graph, *position)?, table.iter().map(lift).collect())?;
+        session
+            .set_table(fac(&graph, *position)?, table.iter().map(lift).collect())
+            .with_context(|| format!("{what}: set_table of factor {position}"))?;
     }
     let (jobs, rules) = (executor.submitted(), entries());
     let result = timeout(LIMIT, session.update(&token))
@@ -682,7 +700,7 @@ impl Tally {
     }
 }
 
-/// PR16: one `update` of a session on a carrier over `Exact` whose `zero` and `one` each add 1 to a count, on the star with factor 0 changed, on three fixed trees with 11 lists of changed factors in the lane "plus", and on the 400 generated trees with the changes of the seed in the lane "plus". The rows of each update: the message count of its outcome, on the star and the fixed trees; the growth of `submitted()` over it, which is 2, for 1 job of the schedule and the index and 1 job of the levels and the beliefs; and its rule entries, the growth of the count of the carrier over it, which is the count of the messages that it computes plus the count of the variables. Three helper rows on the star pin that one call of `variable_to_factor`, of `factor_to_variable` and of `belief` adds 1 to the count. On the star and the fixed trees, one more row is the count of the levels of `ReactiveScheduler.schedule` on the changed graph with the changed factors, against a hand count. A message is affected when it goes from a changed factor, when it goes to a changed factor from a variable in the scope of no other factor, or when an input of it is affected, and the update computes the affected messages. The level of an affected message is 0 when it has no affected input, and else 1 plus the highest level of its affected inputs. Each hand count of the levels has one longest list of affected messages where each reads the one before, and each hand count of the messages has their list. The star, where factor 0 is on `[1, 0]`, factor 1 on `[2, 1]` and factor 2 on `[1, 3]`, with 12 messages and 4 variables, for `[0]`: 4 levels (`v0→f0`, `f0→v1`, `v1→f1`, `f1→v2`), and 7 messages (`f0→v1`, `f0→v0`, `v0→f0`, `v1→f1`, `v1→f2`, `f1→v2`, `f2→v3`), 7 + 4 = 11 rule entries. The chain, where factor 0 is on `[0, 1]` and factor 1 on `[1, 2]`, with 8 messages and 3 variables: for `[0]`, 4 levels (`v0→f0`, `f0→v1`, `v1→f1`, `f1→v2`), and 5 messages (that list and `f0→v0`), 5 + 3 = 8 rule entries; for `[1]`, 4 levels (`v2→f1`, `f1→v1`, `v1→f0`, `f0→v0`), and 5 messages (that list and `f1→v2`), 5 + 3 = 8; for `[0, 1]`, 4 levels (`v0→f0`, `f0→v1`, `v1→f1`, `f1→v2`), and each of the 8 messages, 8 + 3 = 11. T3, where factor 0 is on `[2, 0, 1]`, factor 1 on `[3, 1]` and factor 2 on `[0]`, with 12 messages and 4 variables: for `[0]`, 4 levels (`v2→f0`, `f0→v1`, `v1→f1`, `f1→v3`), and 7 messages (that list, `f0→v2`, `f0→v0` and `v0→f2`), 7 + 4 = 11; for `[1]`, 5 levels (`v3→f1`, `f1→v1`, `v1→f0`, `f0→v0`, `v0→f2`), and 7 messages (that list, `f1→v3` and `f0→v2`), 7 + 4 = 11; for `[2]`, 5 levels (`f2→v0`, `v0→f0`, `f0→v1`, `v1→f1`, `f1→v3`), and 6 messages (that list and `f0→v2`), 6 + 4 = 10; for `[0, 2]`, 5 levels (the list of `[2]`), and 9 messages (the 12 without `v3→f1`, `f1→v1` and `v1→f0`), 9 + 4 = 13. `dyadic_chain(6)`, where factor `i` is on `[i, i + 1]` for `i` from 0 to 4, with 20 messages and 6 variables: for `[0]`, 10 levels (`v0→f0`, `f0→v1`, `v1→f1`, `f1→v2`, `v2→f2`, `f2→v3`, `v3→f3`, `f3→v4`, `v4→f4`, `f4→v5`), and 11 messages (that list and `f0→v0`), 11 + 6 = 17; for `[1]`, 7 levels (`f1→v2`, `v2→f2`, `f2→v3`, `v3→f3`, `f3→v4`, `v4→f4`, `f4→v5`), and 10 messages (that list, `f1→v1`, `v1→f0` and `f0→v0`), 10 + 6 = 16; for `[2]`, 5 levels (`f2→v3`, `v3→f3`, `f3→v4`, `v4→f4`, `f4→v5`), and 10 messages (that list, `f2→v2`, `v2→f1`, `f1→v1`, `v1→f0` and `f0→v0`), 10 + 6 = 16; for `[1, 3]`, 7 levels (the list of `[1]`), and 14 messages (the 20 without `v0→f0`, `f0→v1`, `v1→f1`, `v5→f4`, `f4→v4` and `v4→f3`), 14 + 6 = 20. On the 400 generated trees, the rule entries are against the message count of `ReactiveScheduler.schedule` on the changed graph with the changed factors plus the count of the variables. That row reads the scheduler for its expected value, and each expected value of the star and of the three fixed trees is a hand count. One line of the output holds the count of the trees whose update computes each message of the graph.
+/// PR16: one `update` of a session on a carrier over `Exact` whose `zero` and `one` each add 1 to a count, on the star with factor 0 changed, on three fixed trees with 11 lists of changed factors in the lane "plus", and on the 400 generated trees with the changes of the seed in the lane "plus". The rows of each update: the message count of its outcome, on the star and the fixed trees; the growth of `submitted()` over it, which is 2, for 1 job of the schedule and the index and 1 job of the levels and the beliefs; and its rule entries, the growth of the count of the carrier over it, which is the count of the messages that it computes plus the count of the variables. Three helper rows on the star pin that one call of `variable_to_factor`, of `factor_to_variable` and of `belief` adds 1 to the count. On the star and the fixed trees, one more row is the count of the levels of `ReactiveScheduler.schedule` on the changed graph with the changed factors, against a hand count. A message is affected when it goes from a changed factor, when it goes to a changed factor from a variable in the scope of no other factor, or when an input of it is affected, and the update computes the affected messages. The level of an affected message is 0 when it has no affected input, and else 1 plus the highest level of its affected inputs. Each hand count of the levels has one longest list of affected messages where each reads the one before, and each hand count of the messages has their list. The star, where factor 0 is on `[1, 0]`, factor 1 on `[2, 1]` and factor 2 on `[1, 3]`, with 12 messages and 4 variables, for `[0]`: 4 levels (`v0→f0`, `f0→v1`, `v1→f1`, `f1→v2`), and 7 messages (`f0→v1`, `f0→v0`, `v0→f0`, `v1→f1`, `v1→f2`, `f1→v2`, `f2→v3`), 7 + 4 = 11 rule entries. The chain, where factor 0 is on `[0, 1]` and factor 1 on `[1, 2]`, with 8 messages and 3 variables: for `[0]`, 4 levels (`v0→f0`, `f0→v1`, `v1→f1`, `f1→v2`), and 5 messages (that list and `f0→v0`), 5 + 3 = 8 rule entries; for `[1]`, 4 levels (`v2→f1`, `f1→v1`, `v1→f0`, `f0→v0`), and 5 messages (that list and `f1→v2`), 5 + 3 = 8; for `[0, 1]`, 4 levels (`v0→f0`, `f0→v1`, `v1→f1`, `f1→v2`), and each of the 8 messages, 8 + 3 = 11. T3, where factor 0 is on `[2, 0, 1]`, factor 1 on `[3, 1]` and factor 2 on `[0]`, with 12 messages and 4 variables: for `[0]`, 4 levels (`v2→f0`, `f0→v1`, `v1→f1`, `f1→v3`), and 7 messages (that list, `f0→v2`, `f0→v0` and `v0→f2`), 7 + 4 = 11; for `[1]`, 5 levels (`v3→f1`, `f1→v1`, `v1→f0`, `f0→v0`, `v0→f2`), and 7 messages (that list, `f1→v3` and `f0→v2`), 7 + 4 = 11; for `[2]`, 5 levels (`f2→v0`, `v0→f0`, `f0→v1`, `v1→f1`, `f1→v3`), and 6 messages (that list and `f0→v2`), 6 + 4 = 10; for `[0, 2]`, 5 levels (the list of `[2]`), and 9 messages (the 12 without `v3→f1`, `f1→v1` and `v1→f0`), 9 + 4 = 13. `dyadic_chain(6)`, where factor `i` is on `[i, i + 1]` for `i` from 0 to 4, with 20 messages and 6 variables: for `[0]`, 10 levels (`v0→f0`, `f0→v1`, `v1→f1`, `f1→v2`, `v2→f2`, `f2→v3`, `v3→f3`, `f3→v4`, `v4→f4`, `f4→v5`), and 11 messages (that list and `f0→v0`), 11 + 6 = 17; for `[1]`, 7 levels (`f1→v2`, `v2→f2`, `f2→v3`, `v3→f3`, `f3→v4`, `v4→f4`, `f4→v5`), and 10 messages (that list, `f1→v1`, `v1→f0` and `f0→v0`), 10 + 6 = 16; for `[2]`, 5 levels (`f2→v3`, `v3→f3`, `f3→v4`, `v4→f4`, `f4→v5`), and 10 messages (that list, `f2→v2`, `v2→f1`, `f1→v1`, `v1→f0` and `f0→v0`), 10 + 6 = 16; for `[1, 3]`, 7 levels (the list of `[1]`), and 14 messages (the 20 without `v0→f0`, `f0→v1`, `v1→f1`, `v5→f4`, `f4→v4` and `v4→f3`), 14 + 6 = 20. On the 400 generated trees, the rule entries are against the message count of `ReactiveScheduler.schedule` on the changed graph with the changed factors plus the count of the variables. That row reads the scheduler for its expected value, and each expected value of the star and of the three fixed trees is a hand count. One more row is the count of the trees whose update computes each message of the graph, which is 44, and one line of the output holds that count.
 #[tokio::test(flavor = "current_thread")]
 async fn pr16_jobs_of_an_update() -> anyhow::Result<()> {
     static ENTRIES: AtomicUsize = AtomicUsize::new(0);
@@ -844,6 +862,11 @@ async fn pr16_jobs_of_an_update() -> anyhow::Result<()> {
             "OBS PR16 trees: updates that compute each message of the graph: {whole} of {checked}"
         );
         failures.same("PR16 trees: count of checks", &checked, &400);
+        failures.same(
+            "PR16 trees: count of the updates that compute each message of the graph",
+            &whole,
+            &44,
+        );
         jobs.report(
             &mut failures,
             "PR16 trees: updates that are not Ok or whose submitted() is not 2, for 1 job of the schedule and the index + 1 job of the levels and the beliefs",
