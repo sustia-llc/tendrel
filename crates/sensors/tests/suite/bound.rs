@@ -1,4 +1,4 @@
-//! The greatest mixture variance over all weights, against closed forms and against the values at the weights of a grid. One test holds the gap at which the search ends, on two models whose gap at equal weights is 2e-9 and 5e-10 of the value.
+//! The greatest mixture variance over all weights, against closed forms and against the values at the weights of a grid. One test holds the gap at which the search ends, on two inputs of two models each, whose gap at equal weights is 2e-9 and 5e-10 of the value.
 
 use crate::common::Generator;
 use tendrel_sensors::{SensorsError, greatest_mixture_variance};

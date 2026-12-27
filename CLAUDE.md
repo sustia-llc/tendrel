@@ -28,7 +28,7 @@ Run each command in its own shell call, with its output in a log file.
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`,
   ``rg -n --hidden --no-ignore '^\s*(///|//!).*(`{3}|~{3})' crates/`` (must
   print nothing and exit 1),
-  `rg -n --hidden --no-ignore '^\s*/\*[*!]|#\s*!?\s*\[[^\]]*\bdoc\s*(=|$)' crates/`
+  `rg -U -n --hidden --no-ignore '^[ \t]*/\*[*!]|#\s*!?\s*\[[^\]]*\bdoc\s*=' crates/`
   (must print nothing and exit 1),
   `cargo tree --duplicates --all-features` (must exit 0 and print nothing
   on stdout),
