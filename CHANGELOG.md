@@ -15,8 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   job then calls no rule for a message or a belief that it starts after
   the drop, and its result is dropped.
 - The docstrings of `run`, `run_schedule` and `Session::update` state that,
-  on a pool of 2 or more threads, a run can end only after another job of
-  the same executor returned, such as the pool job of another run.
+  on a pool of 2 or more threads, a thread that waits for the jobs of a
+  level or of the beliefs can run another job of the same executor, such
+  as the pool job of another run. The run then ends only after that job
+  returns.
 - `tendrel-bench`: `Measurement` gains the field `rule_calls`, and
   `COLUMNS` gains the name `rule_calls` after `pool_calls`. The value is
   the count of the messages of the schedule that the kind runs plus the
