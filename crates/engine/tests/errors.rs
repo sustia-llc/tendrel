@@ -347,6 +347,7 @@ async fn rule_error_of_a_message_job() -> anyhow::Result<()> {
         &Err(EngineError::Rule {
             job: Job::Message(failed),
             source: RulesError::Allocation {
+                list: "result",
                 cardinality: usize::MAX,
                 source: reservation_failure()?,
             },
@@ -387,6 +388,7 @@ async fn rule_error_of_a_belief_job() -> anyhow::Result<()> {
         &Err(EngineError::Rule {
             job: Job::Belief(failed),
             source: RulesError::Allocation {
+                list: "result",
                 cardinality: usize::MAX,
                 source: reservation_failure()?,
             },
@@ -471,6 +473,7 @@ fn error_of_the_first_job<R>(graph: &FactorGraph<R>) -> anyhow::Result<EngineErr
     Ok(EngineError::Rule {
         job: Job::Message(fv(graph, 1, 0)?),
         source: RulesError::Allocation {
+            list: "result",
             cardinality: usize::MAX,
             source: reservation_failure()?,
         },

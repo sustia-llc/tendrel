@@ -284,6 +284,7 @@ fn belief_allocation_failure() -> anyhow::Result<()> {
     let lone = FactorGraph::<Exact>::new(vec![usize::MAX], vec![])?;
     let observed = belief(&lone, &lone.incidence()?, var(&lone, 0)?, &[]);
     let expected = Err(RulesError::Allocation {
+        list: "result",
         cardinality: usize::MAX,
         source: reservation_failure()?,
     });

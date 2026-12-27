@@ -430,6 +430,7 @@ fn variable_rule_allocation_failure() -> anyhow::Result<()> {
         "cardinalities [usize::MAX, 0], one factor, variable 0 to factor 0, no message",
         &variable_to_factor(&h, &hi, v0, f0, &[]),
         &RulesError::Allocation {
+            list: "result",
             cardinality: usize::MAX,
             source,
         },
@@ -449,6 +450,7 @@ fn factor_rule_allocation_failure() -> anyhow::Result<()> {
         "cardinalities [usize::MAX, 0], one factor, factor 0 to variable 0, one empty message",
         &factor_to_variable(&h, f0, v0, &[&empty]),
         &RulesError::Allocation {
+            list: "result",
             cardinality: usize::MAX,
             source,
         },
@@ -538,10 +540,19 @@ fn rules_error_texts() -> anyhow::Result<()> {
         ),
         (
             RulesError::Allocation {
+                list: "result",
                 cardinality: 5,
                 source: reservation_failure()?,
             },
-            "no memory for a list of 5 entries",
+            "no memory for the result list of 5 entries",
+        ),
+        (
+            RulesError::Allocation {
+                list: "scope",
+                cardinality: 3,
+                source: reservation_failure()?,
+            },
+            "no memory for the scope list of 3 entries",
         ),
         (
             RulesError::ZeroSum,

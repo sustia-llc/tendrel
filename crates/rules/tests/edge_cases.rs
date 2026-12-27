@@ -88,6 +88,7 @@ fn allocation_failure_is_an_error() -> anyhow::Result<()> {
     let graph = no_factor(vec![usize::MAX])?;
     let observed = brute_force_marginal(&graph, var(&graph, 0)?);
     let expected = Err(RulesError::Allocation {
+        list: "result",
         cardinality: usize::MAX,
         source: reservation_failure()?,
     });
@@ -117,6 +118,7 @@ fn joint_assignment_count_overflow_is_an_error() -> anyhow::Result<()> {
 fn joint_allocation_failure_is_an_error() -> anyhow::Result<()> {
     let observed = brute_force_joint(&no_factor(vec![usize::MAX])?);
     let expected = Err(RulesError::Allocation {
+        list: "result",
         cardinality: usize::MAX,
         source: reservation_failure()?,
     });
