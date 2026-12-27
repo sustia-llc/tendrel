@@ -13,9 +13,10 @@ use tendrel_graph::{FactorGraph, MessageId, levels};
 
 use crate::common::{Model, q};
 
-/// The `f64` value nearest to `x`, from `to_f64` of `x`, and a NaN when `to_f64` is `None`.
+/// The `f64` value nearest to `x`, from `to_f64` of `x`. When `to_f64` is `None`, it panics with a text that starts with `lift:` and holds the text of `x`.
 pub fn lift(x: &Exact) -> f64 {
-    x.to_f64().unwrap_or(f64::NAN)
+    x.to_f64()
+        .unwrap_or_else(|| panic!("lift: `to_f64` of {x} is `None`"))
 }
 
 /// The exact value of `x`, or `None` when `x` is a NaN or an infinity.

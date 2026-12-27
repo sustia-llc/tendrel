@@ -1,18 +1,22 @@
-//! The beliefs of a run on the `f64` lift of a generated model against the beliefs of a run on its `Exact` graph, both with the static scheduler. On the trees of the seeds 0 to 199 with no zero entry and with zero entries, in each configuration, and on the chains of 2, 4, 8, 16, 32, 64, 128 and 256 variables: each `f64` belief entry within the count of rounded operations of its variable, each entry after `normalize` within twice that count plus the cardinality plus 1, and `ZeroSum` on `f64` where the exact belief has the sum 0. On the chains: no infinite entry. Also the bits of the `f64` beliefs of the trees of the seeds 0 to 49 on a pool of 1 thread and on a pool of 4 threads, and the exact beliefs of the trees of the seeds 0 to 19 against `brute_force_marginal`.
+//! The beliefs of a run on the `f64` lift of a generated model against the beliefs of a run on its `Exact` graph, both with the static scheduler. On the trees of the seeds 0 to 199 with no zero entry and with zero entries, in each configuration, and on the chains of 2, 4, 8, 16, 32, 64, 128 and 256 variables: each `f64` belief entry within the count of rounded operations of its variable, each entry after `normalize` within twice that count plus the cardinality plus 1, and `ZeroSum` on `f64` where the exact belief has the sum 0. On the chains: no infinite entry. On the trees with zero entries, in each configuration: the count 178 of the checks of `ZeroSum`, one for each variable of the 30 trees whose total is 0. In each configuration of the trees: the runtime and the pool of the configuration, and the thread count of the pool of the runs. Also the bits of the `f64` beliefs of the trees of the seeds 0 to 49 on a pool of 1 thread and on a pool of 4 threads, with no entry that is not finite, the exact beliefs of the trees of the seeds 0 to 19 against `brute_force_marginal`, and the rows that pin the helper `lift`: the bits of the lift of 1/3, and a panic on a value whose `to_f64` is `None`.
 
 #[macro_use]
 mod common;
 mod fast;
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use common::{Failures, Model, q, var};
+use anyhow::Context;
+use common::{Failures, LIMIT, Model, check_configuration, configuration, payload_text, q, var};
 use fast::{error_exponents, generated_chain, generated_tree, lift, to_exact, within};
+use num_traits::ToPrimitive;
 use tendrel_core::{Exact, Semiring};
 use tendrel_engine::{Executor, StaticScheduler, run};
 use tendrel_graph::FactorGraph;
 use tendrel_rules::{RulesError, brute_force_marginal, normalize};
+use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 /// The beliefs of one `run` of `graph` with the static scheduler on the pool of `executor`, or `Err` with `what` when the run returns an error.
@@ -73,6 +77,11 @@ impl Tally {
                 row.first.push(detail());
             }
         }
+    }
+
+    /// The count of the checks of the row `row`, which is 0 for a row with no check.
+    fn checked(&self, row: &str) -> usize {
+        self.0.get(row).map_or(0, |row| row.checked)
     }
 
     /// Adds to `failures` one mismatch for each row whose count of failed checks is not 0, and one for each text that the row holds.
@@ -262,11 +271,29 @@ async fn compare(
     Ok(())
 }
 
-/// The checks of `compare` on the trees of the seeds 0 to 199, with no zero entry and then with zero entries, on a new pool of `pool` threads. It prints one line of `Greatest` for each of the two families.
+/// The count of the checks of the row `ZERO_SUM` on the trees of the seeds 0 to 199 with zero entries: 30 of these trees have the total 0 over all assignments, and they hold 178 variables.
+const ZERO_SUM_CHECKS: usize = 178;
+
+/// The checks of `compare` on the trees of the seeds 0 to 199, with no zero entry and then with zero entries, on a new pool of `pool` threads. Before them, the checks of `check_configuration` for `config` and `pool`, and the thread count that a job on the pool of the runs reads, against the pool thread count of `configuration(config)`. On the trees with zero entries, the count of the checks of the row `ZERO_SUM` against `ZERO_SUM_CHECKS`. It prints one line of `Greatest` for each of the two families.
 async fn trees(config: &str, pool: usize) -> anyhow::Result<()> {
     let executor = Arc::new(Executor::with_num_threads(pool)?);
     let mut failures = Failures::default();
     let early: anyhow::Result<()> = async {
+        check_configuration(&mut failures, config, pool).await?;
+        let (_, _, threads) = configuration(config)?;
+        let observed = timeout(
+            LIMIT,
+            executor.submit(tokio_rayon::rayon::current_num_threads),
+        )
+        .await
+        .with_context(|| {
+            format!("{config}: a job on the pool of the runs has no end within {LIMIT:?}")
+        })?;
+        failures.same(
+            &format!("{config} thread count of the pool of the runs"),
+            &observed,
+            &threads,
+        );
         for zeros in [false, true] {
             let mut tally = Tally::default();
             let mut greatest = Greatest::default();
@@ -281,6 +308,13 @@ async fn trees(config: &str, pool: usize) -> anyhow::Result<()> {
                 compare(&mut tally, &mut greatest, &executor, &case, &model, rows).await?;
             }
             greatest.print(&format!("{name} {config}"));
+            if zeros {
+                failures.same(
+                    &format!("{name} {config} {ZERO_SUM}: count of the checks"),
+                    &tally.checked(ZERO_SUM),
+                    &ZERO_SUM_CHECKS,
+                );
+            }
             tally.report(&mut failures, &format!("{name} {config}"));
         }
         Ok(())
@@ -355,11 +389,49 @@ async fn pool_size_keeps_the_bits() -> anyhow::Result<()> {
                 &bits(&on_four),
                 &bits(&on_one),
             );
+            let not_finite = on_one
+                .iter()
+                .chain(&on_four)
+                .flatten()
+                .filter(|value| !value.is_finite())
+                .count();
+            failures.same(
+                &format!(
+                    "{case}: count of the f64 belief entries that are not finite, on the two pools"
+                ),
+                &not_finite,
+                &0,
+            );
         }
         Ok(())
     }
     .await;
     failures.finish_after(early)
+}
+
+#[test]
+fn helper_rows_of_lift() -> anyhow::Result<()> {
+    let third = lift(&q(1, 3)).to_bits();
+    anyhow::ensure!(
+        third == 0x3fd5_5555_5555_5555,
+        "lift of 1/3: observed the bits {third:#018x}, expected 0x3fd5555555555555"
+    );
+    let no_value = Exact::new_raw(0.into(), 0.into());
+    let direct = no_value.to_f64();
+    anyhow::ensure!(
+        direct.is_none(),
+        "fixture: to_f64 of the raw value 0/0: observed {direct:?}, expected None"
+    );
+    let observed = match catch_unwind(AssertUnwindSafe(|| lift(&no_value))) {
+        Ok(value) => format!("the call returned {}", text(value)),
+        Err(payload) => format!("panic: {}", payload_text(payload.as_ref())),
+    };
+    let expected = "panic: lift: `to_f64` of 0/0 is `None`";
+    anyhow::ensure!(
+        observed == expected,
+        "lift of the raw value 0/0, whose to_f64 is None: observed `{observed}`, expected `{expected}`"
+    );
+    Ok(())
 }
 
 #[tokio::test(flavor = "current_thread")]

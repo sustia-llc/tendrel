@@ -1,4 +1,4 @@
-//! The errors of a run, each with its count of pool calls: a token that is cancelled before the start, in each configuration; a token that a rule cancels, in each configuration; a schedule with two levels in the wrong order; a schedule with one message left out, for an input of the belief of the first variable and of the last one; a schedule of another graph; a message of a factor whose scope does not hold the variable; a rule that cannot reserve its result, in a message job and in a belief job, with the job that the error names; and a graph that is not a tree, for `run` and for `run_schedule`. A level with a rule that returns an error and a later job: a run and a shutdown that do not return while the later job is at a gate, and a panic of the later job at the `JoinHandle`. A token that a rule cancels on a pool of 1: the count of `mul` calls of a level and of the beliefs. A token that the two jobs of the last level cancel after they started. A token that the three jobs of level 1 of the star cancel after they started. Also a schedule with one level twice, and a panic in a rule, at the `JoinHandle` and on a thread with no tokio runtime.
+//! The errors of a run, each with its count of pool calls: a token that is cancelled before the start, in each configuration; a token that a rule cancels, in each configuration; a schedule with two levels in the wrong order; a schedule with one message left out, for an input of the belief of the first variable and of the last one; a schedule of another graph; a message of a factor whose scope does not hold the variable; a rule that cannot reserve its result, in a message job and in a belief job, with the job that the error names and the text of the error; and a graph that is not a tree, for `run` and for `run_schedule`. A level with a rule that returns an error and a later job: a run and a shutdown that do not return while the later job is at a gate, and a panic of the later job at the `JoinHandle`. A token that a rule cancels on a pool of 1: the count of `mul` calls of a level and of the beliefs. A token that the two jobs of the last level cancel after they started. A token that the three jobs of level 1 of the star cancel after they started. Also a schedule with one level twice, and a panic in a rule, at the `JoinHandle` and on a thread with no tokio runtime.
 
 #[macro_use]
 mod common;
@@ -353,6 +353,11 @@ async fn rule_error_of_a_message_job() -> anyhow::Result<()> {
         }),
     );
     failures.same(
+        "cardinalities [usize::MAX, 0] with one factor on [0, 1]: text of the error of the rule of v0→f0",
+        &result.as_ref().err().map(ToString::to_string),
+        &Some("a rule or normalize returned an error in the job of the message v0→f0".to_owned()),
+    );
+    failures.same(
         "cardinalities [usize::MAX, 0] with one factor on [0, 1]: submitted(), 1 job of the schedule and the index + 1 job of level 0, whose rule of v0→f0 returns Err",
         &executor.submitted(),
         &2,
@@ -386,6 +391,14 @@ async fn rule_error_of_a_belief_job() -> anyhow::Result<()> {
                 source: reservation_failure()?,
             },
         }),
+    );
+    failures.same(
+        "cardinalities [usize::MAX] with no factor and a schedule of 0 levels: text of the error of the rule of the belief",
+        &result.as_ref().err().map(ToString::to_string),
+        &Some(
+            "a rule or normalize returned an error in the job of the belief of variable 0"
+                .to_owned(),
+        ),
     );
     failures.same(
         "cardinalities [usize::MAX] with no factor and a schedule of 0 levels: submitted()",

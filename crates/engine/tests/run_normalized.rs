@@ -1,4 +1,4 @@
-//! `run_normalized` with the static scheduler, on a current-thread runtime with a new pool of 4 threads for each run. On the chain, the star and T3 over `Exact`: each belief against `normalize` of the belief of `run`. On `zero_pair` over `Exact`: the beliefs of `run`, and the error of `run_normalized`. On `dyadic_chain(1076)` and on `skewed_chain(n)` for `n` of 536, 537, 538 and 4096 over `f64`: the bits of each belief against its hand value. On the lifts of the chain, the star and T3 to `f64`: each belief entry against `normalize` of the belief of `run` over `Exact`, within `2 * E + c + 1` rounded operations, with `E` of `error_exponents(graph, 1)` and `c` the cardinality of the variable. Through `Engine::spawn_run_normalized` on the chain over `Exact`: each belief against its hand value, and a second run that is spawned before a shutdown.
+//! `run_normalized` with the static scheduler, on a current-thread runtime with a new pool of 4 threads for each run. On the chain, the star and T3 over `Exact`: the belief count against the variable count of the model, and each belief against `normalize` of the belief of `run`. On the chain over `Exact`: each of the 8 messages of the store against its hand value, `normalize` of the value of its rule. On `zero_pair` over `Exact`: the beliefs of `run`, and the error of `run_normalized` with its text. On `dyadic_chain(1076)` and on `skewed_chain(n)` for `n` of 536, 537, 538 and 4096 over `f64`: the bits of each belief against its hand value. On the lifts of the chain, the star and T3 to `f64`: the belief count against the variable count of the model, and each belief entry against `normalize` of the belief of `run` over `Exact`, within `2 * E + c + 1` rounded operations, with `E` of `error_exponents(graph, 1)` and `c` the cardinality of the variable. Through `Engine::spawn_run_normalized` on the chain over `Exact`: each belief against its hand value, and a second run that is spawned before a shutdown.
 
 mod common;
 mod fast;
@@ -6,7 +6,7 @@ mod fast;
 use std::sync::Arc;
 
 use anyhow::Context;
-use common::{Failures, LIMIT, Model, chain, fv, q, show, star, t3};
+use common::{Failures, LIMIT, Model, chain, fv, q, show, star, t3, vf};
 use fast::{dyadic_chain, error_exponents, lift, skewed_chain, to_exact, within, zero_pair};
 use num_traits::ToPrimitive;
 use tendrel_core::{Exact, ProbCarrier, Semiring};
@@ -76,9 +76,9 @@ async fn normalized_run_on_exact() -> anyhow::Result<()> {
                 }
             };
             failures.same(
-                &format!("{what}, belief count of run_normalized"),
+                &format!("{what}, belief count of run_normalized, against the variable count"),
                 &observed.beliefs().len(),
-                &reference.beliefs().len(),
+                &model.cardinalities.len(),
             );
             for (position, belief) in reference.beliefs().iter().enumerate() {
                 let row = format!(
@@ -146,6 +146,53 @@ async fn normalized_run_at_a_zero_sum() -> anyhow::Result<()> {
             source: RulesError::ZeroSum,
         }),
     );
+    failures.same(
+        "zero_pair, run_normalized, text of the error of normalize in the job of f0→v1",
+        &observed.as_ref().err().map(ToString::to_string),
+        &Some("a rule or normalize returned an error in the job of the message f0→v1".to_owned()),
+    );
+    failures.finish()
+}
+
+/// On the chain over `Exact`, the message count of the store of `run_normalized` and each of its 8 messages against a hand value: `normalize` of the value of the rule of the message on the stored inputs. The values of the rules, in the order of the rows: `[1, 1]`, `[1, 1]`, `[2, 3]`, `[5/12, 6/35]`, `[175/247, 72/247]`, `[2/5, 3/5]`, `[319/247, 813/247]` and `[8/25, 23/105]`.
+#[tokio::test(flavor = "current_thread")]
+async fn normalized_run_stores_normalized_messages() -> anyhow::Result<()> {
+    let graph = chain().graph(Exact::clone)?;
+    let hand = [
+        (vf(&graph, 0, 0)?, vec![q(1, 2), q(1, 2)]),
+        (vf(&graph, 2, 1)?, vec![q(1, 2), q(1, 2)]),
+        (fv(&graph, 0, 1)?, vec![q(2, 5), q(3, 5)]),
+        (fv(&graph, 1, 1)?, vec![q(175, 247), q(72, 247)]),
+        (vf(&graph, 1, 0)?, vec![q(175, 247), q(72, 247)]),
+        (vf(&graph, 1, 1)?, vec![q(2, 5), q(3, 5)]),
+        (fv(&graph, 0, 0)?, vec![q(319, 1132), q(813, 1132)]),
+        (fv(&graph, 1, 2)?, vec![q(168, 283), q(115, 283)]),
+    ];
+    let result = timeout(LIMIT, normalized(&graph))
+        .await
+        .context("chain: run_normalized has no end")?
+        .context("chain: the pool of run_normalized has no build")?;
+    let mut failures = Failures::default();
+    match result {
+        Ok(outcome) => {
+            failures.same(
+                "chain, message count of the store of run_normalized",
+                &outcome.message_count(),
+                &hand.len(),
+            );
+            for (id, expected) in &hand {
+                failures.entries(
+                    &format!("chain, {id} in the store of run_normalized"),
+                    outcome.message(*id),
+                    expected,
+                );
+            }
+        }
+        Err(error) => failures.error(
+            "chain, run_normalized",
+            &anyhow::anyhow!("observed Err({error:?}), expected Ok"),
+        ),
+    }
     failures.finish()
 }
 
@@ -252,9 +299,11 @@ async fn normalized_run_agrees_on_f64() -> anyhow::Result<()> {
                 }
             };
             failures.same(
-                &format!("{what}, belief count of run_normalized over f64"),
+                &format!(
+                    "{what}, belief count of run_normalized over f64, against the variable count"
+                ),
                 &observed.beliefs().len(),
-                &reference.beliefs().len(),
+                &model.cardinalities.len(),
             );
             let mut greatest: Option<(f64, u64, usize, usize)> = None;
             for (position, belief) in reference.beliefs().iter().enumerate() {

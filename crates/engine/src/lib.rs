@@ -121,8 +121,8 @@ pub enum EngineError {
     /// A check of the run found the token cancelled, or a job of a level or of the beliefs found the token cancelled at its start, where no job of that level or of the beliefs panicked or returned an error.
     #[error("the run was cancelled")]
     Cancelled,
-    /// The rule of `job` returned `source`, or `normalize` returned it in that job of `run_normalized`. `job` is the first job in list order with an error, among the jobs of its level or of the beliefs, and no job among them panicked.
-    #[error("a rule returned an error in the job of {job}")]
+    /// `job` returned `source`. In a job of `run`, of `run_schedule`, of `Session::start` or of an `update` of such a session, `source` is the error of the rule of `job`. In a job of `run_normalized`, of `Session::start_normalized` or of an `update` of such a session, `source` is the error of the rule of `job`, or the error of `normalize` on the `Ok` entries of that rule. `job` is the first job in list order with an error, among the jobs of its level or of the beliefs, and no job among them panicked.
+    #[error("a rule or normalize returned an error in the job of {job}")]
     Rule {
         job: Job,
         #[source]
@@ -315,7 +315,7 @@ impl<R> Outcome<R> {
         &self.beliefs
     }
 
-    /// The entries of the message `id` in the store, or `None` when the store holds no message `id`.
+    /// The entries of the message `id` in the store, or `None` when the store holds no message `id`. In an outcome of `run` or of `run_schedule`, the entries of a message are the value of `variable_to_factor` or of `factor_to_variable` on the stored messages that `FactorGraph::inputs` names for it. In an outcome of `run_normalized`, they are `normalize` of that value. In an outcome of `Session::update`, they are that value, or `normalize` of it, as for the run that started the session.
     pub fn message(&self, id: MessageId) -> Option<&[R]> {
         self.store.get(&id).map(|slot| &**slot)
     }
