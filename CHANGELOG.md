@@ -4,6 +4,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `run`, `run_normalized`, `run_schedule` and `Session::update` submit one
+  pool job for the levels and the beliefs, after the job of the schedule
+  or of the index. A run that returns an outcome makes 2 calls of
+  `Executor::submit`, for a schedule of each count of levels.
+- That pool job reads a child of the token of the run. A drop of the
+  future while it awaits the job cancels the child and not the token. The
+  job then calls no rule for a message or a belief that it starts after
+  the drop.
+- The docstrings of `run`, `run_schedule` and `Session::update` state that,
+  on a pool of 2 or more threads, a run can end only after a job of
+  another run of the same executor returned.
+- `tendrel-bench`: `Measurement` gains the field `rule_calls`, and
+  `COLUMNS` gains the name `rule_calls` after `pool_calls`. The value is
+  the count of the messages of the schedule that the kind runs plus the
+  count of the variables. `pool_calls` is 2 on each row.
+  `BenchError::Schedule` also holds an error of `ReactiveScheduler` for a
+  cell of `Kind::Update` or of `Kind::UpdateNormalized`.
+- The example `factor_tree` expects 2 pool calls.
+
 ## [0.6.12] - 2026-12-26
 
 ### Changed
