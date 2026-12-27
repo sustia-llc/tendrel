@@ -68,7 +68,9 @@ root.
 
 The tree failures. Each of these is one failure line, and with one of them
 the script compares no line and writes no file: a THEOREM_MAP.md that is
-missing (`<path>: missing`) or that `map_rows` does not read; each failure of
+missing (`<path>: missing`), that cannot be examined
+(`<path>: cannot be read (<class>)`, with the class of the error) or that
+`map_rows` does not read; each failure of
 `map_rows`; an id that holds a tab
 (`THEOREM_MAP.md:<line>: `<id>`: check_fingerprints does not accept a tab in an id`);
 an id with the prefix whose text after it is not a Lean name
@@ -121,8 +123,10 @@ With no flag the script compares the output with THEOREM_MAP.lock. The lines
 of the file are the texts between its `"\\n"` characters. Its header lines are
 its first lines that start with `#`, and each later line is a member line. A
 file that is missing is the one failure `<path>: missing; `--init` makes the
-first write`, and a file that cannot be read or is not UTF-8 is one failure
-that names its path. A first line that is not `# lean-bridge fingerprints
+first write`, a path that cannot be examined is the one failure
+`<path>: cannot be read (<class>)`, with the class of the error, and a file
+that cannot be read or is not UTF-8 is one failure that names its path. A
+first line that is not `# lean-bridge fingerprints
 <n>`, with `<n>` a run of digits, is the one failure
 `THEOREM_MAP.lock:1: malformed: the first line is not `# lean-bridge fingerprints <n>``.
 An `<n>` other than `1` is the one failure
@@ -161,7 +165,8 @@ a tree failure.
 `check_fingerprints: wrote THEOREM_MAP.lock (<n> line(s))`. When a file, a
 folder or a symlink has that path, it runs no `lake`, writes nothing and
 fails with `<path>: exists; `--init` makes the first write and replaces no
-file`.
+file`. When that path cannot be examined, it does the same and fails with
+`<path>: cannot be read (<class>)`.
 
 `--accept ID[,ID…]` takes ids joined by `,`; an id given twice counts one
 time. It fails and writes nothing on a tree failure, on a file that is
@@ -917,7 +922,9 @@ def read_tree(
     root: Path, shown: Sequence[str] = (), row_ids: Sequence[str] | None = None
 ) -> tuple[Tree | None, list[str]]:
     """The output of the script for the repo at `root` and no failure; or `None` and the tree failures. `shown`
-    are the ids whose explicit prints the probe prints. The failures of THEOREM_MAP.md, of its ids
+    are the ids whose explicit prints the probe prints. A THEOREM_MAP.md that is no file is the failure
+    `<path>: missing`, and one that cannot be examined (`lakefile_names.file_there`) is
+    `<path>: cannot be read (<class>)`. The failures of THEOREM_MAP.md, of its ids
     (`sent_ids`), of `ctm.repo_facts` and of `read_pins` are given together, and then no `lake` runs. The
     failure line of `lakefile_names.library_names` stands before those of THEOREM_MAP.md, and then no other
     file is read. A build check that does not exit 0 (`build_failure`), a `lake` that cannot run and a probe
@@ -932,12 +939,16 @@ def read_tree(
     if row_ids is not None:
         for place, lean_id in enumerate(row_ids, start=1):
             rows.setdefault(lean_id, place)
-    elif map_path.is_file():
-        parsed, map_failures = ctm.map_rows(map_path)
-        rows = {lean_id: line for lean_id, (_, line) in (parsed or {}).items()}
-        failures.extend(map_failures)
     else:
-        failures.append(f"{map_path}: missing")
+        is_file, error = lakefile_names.file_there(map_path)
+        if error is not None:
+            failures.append(f"{map_path}: cannot be read ({error})")
+        elif is_file:
+            parsed, map_failures = ctm.map_rows(map_path)
+            rows = {lean_id: line for lean_id, (_, line) in (parsed or {}).items()}
+            failures.extend(map_failures)
+        else:
+            failures.append(f"{map_path}: missing")
     sent, id_failures = sent_ids(rows)
     failures.extend(id_failures)
     names, names_failure = lakefile_names.library_names(root)
@@ -1158,11 +1169,18 @@ def write_text(path: Path, text: str) -> None:
 def run(flag: str | None, ids: Sequence[str], root: Path) -> tuple[list[str], int, list[str]]:
     """The lines that the mode `flag` (`None` for the comparison) prints for the repo at `root` when it has no
     failure, the number of members, and the failures. `ids` are the ids of `--accept` and `--show`. The number
-    is 0 with a tree failure and when `--init` finds the path of the tracked file taken. A write mode writes
-    the file only with no failure, through `write_text`, and not when the file holds the text to write."""
+    is 0 with a tree failure and when `--init` finds the path of the tracked file taken or cannot examine it.
+    A write mode writes the file only with no failure, through `write_text`, and not when the file holds the
+    text to write. `--init` before each `lake` call, and each other mode but `--show` after the tree is read,
+    examines the path of the tracked file itself (`lakefile_names.examined` without `follow`): a path that
+    cannot be examined is the one failure `<path>: cannot be read (<class>)`."""
     path = root / LOCK
-    if flag == INIT and os.path.lexists(path):
-        return [], 0, [f"{path}: exists; `{INIT}` makes the first write and replaces no file"]
+    if flag == INIT:
+        mode, error = lakefile_names.examined(path, follow=False)
+        if error is not None:
+            return [], 0, [f"{path}: cannot be read ({type(error).__name__})"]
+        if mode is not None:
+            return [], 0, [f"{path}: exists; `{INIT}` makes the first write and replaces no file"]
     tree, failures = read_tree(root, ids if flag == SHOW else ())
     if tree is None:
         return [], 0, failures
@@ -1180,7 +1198,10 @@ def run(flag: str | None, ids: Sequence[str], root: Path) -> tuple[list[str], in
     if flag == INIT:
         write_text(path, render(tree.header, tree.lines))
         return [f"{NAME}: wrote {LOCK} ({count} line(s))"], count, []
-    if not os.path.lexists(path):
+    mode, error = lakefile_names.examined(path, follow=False)
+    if error is not None:
+        return [], count, [f"{path}: cannot be read ({type(error).__name__})"]
+    if mode is None:
         return [], count, [f"{path}: missing; `{INIT}` makes the first write"]
     text, reason = read_source(path)
     if text is None:

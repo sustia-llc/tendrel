@@ -7,8 +7,10 @@ writes no file, runs no `lake` and exits 1. It does the same with one line
 that names lean/<L>.lean when that file is missing, cannot be read, is not
 UTF-8, or has no line that starts with `public import ` and no line that is
 `module`, and with the line
-`<path> already exists; refusing to overwrite it` when the path
-lean/<L>/FingerprintSelfTest.lean exists.
+`<path> already exists; refusing to overwrite it` when a file, a folder or a
+symlink has the path lean/<L>/FingerprintSelfTest.lean, and with the line
+`<path>: cannot be read (<class>)`, with the class of the error, when
+lean/<L>.lean or that path cannot be examined.
 
 Then runs the build check of check_fingerprints.py
 (`check_fingerprints.build_failure`), which is `lake build --no-build <L>`.
@@ -37,12 +39,13 @@ again, and no later build or read runs before the restoring steps.
 Then restores lean/<L>.lean, deletes the module and runs `lake build <L>`
 again. Each of these restoring steps runs whether or not an earlier one
 failed, also when a step before them raises or the process receives SIGTERM,
-which raises `SystemExit` with status 143; a SIGTERM received during the
+SIGHUP or SIGQUIT, which raises `SystemExit` with status 128 + the signal
+number (143, 129, 131); such a signal received during the
 restoring steps raises it after the last of them. Each write of lean/<L>.lean
 goes to a temporary file in lean/ that `os.replace` moves onto it. When the
 run ends in an exception, each failed restoring step, and a failed restoring
-build when a step before the restoring steps raised or SIGTERM arrived during
-them, is a note on that exception.
+build when a step before the restoring steps raised or such a signal arrived
+during them, is a note on that exception.
 
 The comparison is that of check_fingerprints.py: the text that `render` gives
 for the first tree, read by `parse_lock`, against the second tree by
@@ -205,9 +208,15 @@ def run(root: Path) -> list[str]:
     rows = [name.replace("@L@", lib) for name in ROWS]
     root_file = lean_dir / f"{lib}.lean"
     module = lean_dir / lib / "FingerprintSelfTest.lean"
-    if module.exists():
+    taken, unexamined = lakefile_names.examined(module, follow=False)
+    if unexamined is not None:
+        return [f"{module}: cannot be read ({type(unexamined).__name__})"]
+    if taken is not None:
         return [f"{module} already exists; refusing to overwrite it"]
-    if not root_file.is_file():
+    is_file, unexamined = lakefile_names.file_there(root_file)
+    if unexamined is not None:
+        return [f"{root_file}: cannot be read ({unexamined})"]
+    if not is_file:
         return [f"{root_file}: missing"]
     original, unread = read_source(root_file)
     if original is None:

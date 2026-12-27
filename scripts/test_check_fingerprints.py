@@ -18,7 +18,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_fingerprints as cf  # noqa: E402
-from test_lakefile_names import ascii_stdout, linked_script, tree_bytes, write_lakefile  # noqa: E402
+from test_lakefile_names import ascii_stdout, denied, linked_script, tree_bytes, write_lakefile  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = "check_fingerprints.py"
@@ -413,6 +413,22 @@ class Init(unittest.TestCase):
                 self.assertEqual((got, calls), (expected, []), f"expected {(expected, [])!r}, observed {(got, calls)!r}")
                 self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")
 
+    def test_init_over_a_path_that_cannot_be_examined_writes_nothing_and_runs_no_lake(self) -> None:
+        """`os.lstat` is patched to raise `PermissionError` on the path of THEOREM_MAP.lock, which no file
+        has."""
+        calls: list[list[str]] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root)
+            path = root / cf.LOCK
+            before = tree_bytes(root)
+            with denied(path, link=True):
+                got = main_output([SCRIPT, cf.INIT, str(root)], lake(output(), calls=calls))
+            after = tree_bytes(root)
+        expected = failed(f"{path}: cannot be read (PermissionError)", count=0)
+        self.assertEqual((got, calls), (expected, []), f"expected {(expected, [])!r}, observed {(got, calls)!r}")
+        self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")
+
     def test_init_with_a_tree_failure_writes_nothing(self) -> None:
         got, after, changed = run_mode(None, cf.INIT, run_lake=lake(output(*ROWS, *LINES, end="4")))
         expected = failed("probe printed 5 LINE row(s) and its END row holds 4", count=0)
@@ -523,6 +539,24 @@ class WriteRefusals(unittest.TestCase):
                     expected = (failed(*failures), before, set())
                     self.assertEqual((got, after, changed), expected, f"expected {expected!r}, observed {(got, after, changed)!r}")
 
+    def test_tracked_file_whose_path_cannot_be_examined_is_one_line_and_is_not_written_in_each_mode_but_show(self) -> None:
+        """`os.lstat` is patched to raise `PermissionError` on the path of THEOREM_MAP.lock, which holds
+        `MIXED`."""
+        shown = lake(output(*ROWS, *LINES, *Show.SHOWN))
+        for flags, run_lake in (([], None), ([cf.ACCEPT, "Demo.e"], None), ([cf.REFRESH], None), ([cf.SHOW, "Demo.t"], shown)):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                build(root)
+                path = root / cf.LOCK
+                path.write_text(MIXED, encoding="utf-8")
+                with denied(path, link=True):
+                    got = main_output([SCRIPT, *flags, str(root)], run_lake)
+                kept = path.read_text(encoding="utf-8")
+                expected = failed(f"{path}: cannot be read (PermissionError)")
+                if flags[:1] == [cf.SHOW]:
+                    expected = (0, "Demo.t\ttype\t@Z Demo.d\nDemo.t\tvalue\t-\ncheck_fingerprints: ok (1 id(s) shown)\n", "")
+                self.assertEqual((got, kept), (expected, MIXED), f"expected {(expected, MIXED)!r}, observed {(got, kept)!r}")
+
     def test_each_write_mode_writes_nothing_on_a_tree_failure(self) -> None:
         twice = output(*ROWS, *LINES, line("Demo.t", "theorem", "11", name="_private.Demo.A.0.Demo.t"))
         failure = "`Demo.t`: the user name of 2 members of the closure (`Demo.t`, `_private.Demo.A.0.Demo.t`)"
@@ -623,6 +657,10 @@ class ProbeText(unittest.TestCase):
             '  IO.println s!"END\\t{order.size}"\n',
         ):
             self.assertIn(text, cf.WALK, f"expected {text!r} in the walk")
+
+    def test_walk_pushes_the_deps_of_a_member_onto_the_queue(self) -> None:
+        text = "    order := order.push n\n    for d in deps do\n      queue := queue.push d\n  for n in order do\n"
+        self.assertIn(text, cf.WALK, f"expected {text!r} in the walk")
 
     def test_walk_resolves_a_mathlib_row_by_its_name_outside_the_scope_and_an_own_row_by_its_user_name(self) -> None:
         own = (
@@ -848,6 +886,19 @@ class TreeFailures(unittest.TestCase):
         calls: list[list[str]] = []
         self.assert_tree(["THEOREM_MAP.md: missing"], lake(output(), calls=calls), calls, table=None)
 
+    def test_table_that_cannot_be_examined_is_one_failure_and_no_lake_runs(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on THEOREM_MAP.md."""
+        calls: list[list[str]] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root)
+            (root / cf.LOCK).write_text(GREEN, encoding="utf-8")
+            with denied(root / "THEOREM_MAP.md"):
+                got = main_output([SCRIPT, str(root)], lake(output(), calls=calls))
+            after = (root / cf.LOCK).read_text(encoding="utf-8")
+        expected = failed(f"{root / 'THEOREM_MAP.md'}: cannot be read (PermissionError)", count=0)
+        self.assertEqual((got, calls, after), (expected, [], GREEN), f"expected {(expected, [], GREEN)!r}, observed {(got, calls, after)!r}")
+
     def test_lakefile_that_does_not_fit_gives_the_line_of_library_names_first(self) -> None:
         calls: list[list[str]] = []
         with tempfile.TemporaryDirectory() as tmp:
@@ -985,6 +1036,8 @@ class TreeFailures(unittest.TestCase):
             ('require mathlib from git "https://github.com/leanprover-community/mathlib4" @ "v4.36.0"\n', 0),
             (REQUIRE.replace("git ", ""), 0),
             (REQUIRE.replace('"mathlib"', '"batteries"'), 0),
+            (REQUIRE.replace('"v4.36.0"', '"v4.36.0" / "lean"'), 0),
+            (REQUIRE.replace('"v4.36.0"', '"v4.36.0" x'), 0),
             (REQUIRE + REQUIRE, 2),
             (REQUIRE + REQUIRE.replace("v4.36.0", "v4.35.0"), 2),
         ):
@@ -1012,6 +1065,8 @@ class StackLibraries(unittest.TestCase):
             (None, ("Upstream",), "`Demo", HEADER),
             ("stack_libraries = []\n", ("Upstream",), "`Demo", HEADER),
             ('witness_forbidden_text = ["x"]\n', ("Upstream",), "`Demo", HEADER),
+            ('model_root = "model"\n', ("Upstream",), "`Demo", HEADER),
+            ('model_root = "model"\n' + self.FACTS, ("Upstream",), "`Demo, `Upstream", [*HEADER, UPSTREAM_PIN]),
         ):
             probes: list[str] = []
             calls: list[list[str]] = []
@@ -1052,7 +1107,14 @@ class StackLibraries(unittest.TestCase):
             ('stack_libraries = ["mathlib"]\n', manifest(), (), 'lean/lake-manifest.json: package `mathlib`: `subDir` is null, and a stack library has "lean"'),
             ('stack_libraries = ["a b"]\n', manifest({**UPSTREAM, "name": "a b"}), (), "lean-bridge.toml: `stack_libraries`: 'a b' is not one word"),
             ('stack_libraries = "Upstream"\n', manifest(UPSTREAM), ("Upstream",), "lean-bridge.toml: `stack_libraries` is not a list of strings that are not empty"),
-            ('stack_library = ["Upstream"]\n', manifest(UPSTREAM), ("Upstream",), "lean-bridge.toml: unknown key `stack_library`; the keys are `witness_forbidden_text` and `stack_libraries`"),
+            ('stack_library = ["Upstream"]\n', manifest(UPSTREAM), ("Upstream",), "lean-bridge.toml: unknown key `stack_library`; the keys are `witness_forbidden_text`, `stack_libraries` and `model_root`"),
+            (
+                'model_root = "lean"\n' + self.FACTS,
+                manifest(UPSTREAM),
+                ("Upstream",),
+                "lean-bridge.toml: `model_root` is not one or more segments joined by `/`, each a letter of `A-Za-z`, a digit or `_` "
+                "and then zero or more of those, `-` and `.`, the first other than `lean` and `scripts`",
+            ),
         ):
             calls: list[list[str]] = []
             with self.subTest(facts=facts, failure=failure):

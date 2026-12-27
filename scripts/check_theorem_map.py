@@ -3,7 +3,10 @@
 
 `<L>` is the library name that `lakefile_names.library_names` reads from
 lean/lakefile.lean; its failure line is a failure, and then no library file
-is read. The root Cargo.toml gives the mode. With a `[workspace]` table the
+is read. That line is left out when an earlier failure line starts with the
+path of its subject and `: `; its subject is lean/ when the line starts with
+the path of lean/ and `: `, and lean/lakefile.lean otherwise. The root
+Cargo.toml gives the mode. With a `[workspace]` table the
 mode is workspace mode. With a `[package]` table and no `[workspace]` table
 the mode is root mode: the one member is the repo root, the witness folder is
 tests/formalization_lean/, the test column of every non-`mathlib:` row is
@@ -11,17 +14,23 @@ tests/formalization_lean/, the test column of every non-`mathlib:` row is
 and the other rules run with the repo root as the member. With neither table
 the run fails with one line and has no member. The file lean-bridge.toml of
 the repo root is optional. Its keys are `witness_forbidden_text` and
-`stack_libraries`, each a list of strings that are not empty. This script
-reads the form of `stack_libraries` and none of its strings. A file that
+`stack_libraries`, each a list of strings that are not empty, and
+`model_root`, a string of one or more segments joined by `/`. A segment is a
+letter of `A-Za-z`, a digit or `_`, followed by zero or more of those, `-` and
+`.`, and the first segment is not `lean` and not `scripts`. This script reads
+the form of `stack_libraries` and of `model_root`, and it does not use the
+strings of the list or the string of `model_root`. A file that
 cannot be read, is not UTF-8 or valid TOML, holds another key, or holds
-another value under one of the two keys is one failure, and then each list is
-empty. The rest of this text gives workspace mode.
+another value under one of the three keys is one failure, and then each list
+is empty. The rest of this text gives workspace mode.
 
 The library is lean/<L>.lean plus every file under lean/<L>/, among the
 `.lean` files that the walk of `check_lean_source.lean_sources` finds under
 lean/. That walk does not enter a folder named `.lake` and does not follow a
-symlink to a folder; each folder that it cannot list and each symlink to a
-folder outside `.lake` is a failure. A lean/ that is a symlink to a folder is
+symlink to a folder; each folder that it cannot list, each symlink to a
+folder outside `.lake` and each path that it lists, whose name is not `.lake`
+and which cannot be examined, a symlink whose target cannot be examined
+included, is a failure. A lean/ that is a symlink to a folder is
 one failure, and no file under it is read. The lines of THEOREM_MAP.md and of
 a `.rs` file are the texts between its `"\\n"` characters. A `theorem` or
 `lemma` word that starts a command with no Lean name after it, or with a
@@ -94,7 +103,35 @@ or cannot be examined (`symlink_reason`). Neither the read of
 that witness folder nor the module tree of a test target of its member reads a
 file behind it, and it holds no tag, so a row that names a file behind it is a
 failure: with the number 0 of tags when the file exists, and as a file that
-does not exist or cannot be read otherwise. A `.rs`
+does not exist or cannot be read otherwise. The tests/ folder of a member that
+is a symlink whose target does not exist or cannot be examined is one failure,
+with the text of such a witness folder and the path of tests/, and its witness
+folder is not examined. A path that cannot be examined is one failure
+`<path>: cannot be read (<class>)`, with the class of the error: THEOREM_MAP.md,
+and then no other file is read; lean/, and then no library file is read;
+lean-bridge.toml, and then each list is empty; a
+Cargo.toml; crates/ and a path directly under it, under the entry `crates/*`;
+a witness folder; the tests/ folder of a member; and a path that one of the
+two searches lists: a folder, which the search does not enter, a file, which
+it does not read, and a symlink, also when it is the target of the symlink
+that cannot be examined. The search from the repo root does not examine in
+this way a path whose name starts with `.`, the root target/ or a witness
+folder; it reads a file or symlink whose name starts with `.` and ends in
+`.rs` as each other `.rs` file, and one that cannot be read is the failure of
+a `.rs` file below. In the two searches, such a file or symlink is no failure
+when it resolves to the path of an earlier failure of such a file or symlink,
+of a `.rs` file that is not read, of a path of a module tree or of a tests/
+folder. The walk of lean/ has no such rule: when the library names are read,
+each path that it lists and cannot examine, as above, is a failure, a path
+that the search from the repo root left out by that rule included, and a path
+that an earlier failure names is printed one time. No file under a
+witness folder or a tests/ folder that cannot be examined is in a module
+tree, and none is read. A row whose test file cannot be examined is the failure
+``THEOREM_MAP.md:<line>: `<path>` cannot be read (<class>)``. A path is not
+there, and is no such failure, when it does not exist, goes through a file
+as through a folder, or holds a NUL character; a symlink that a search lists
+and whose target does not exist is no such failure; a symlink in a loop
+cannot be examined. A `.rs`
 file of that search, of a witness folder or of the module tree of a test
 target that cannot be read or is not
 UTF-8 is a failure, printed once. And when, for each member, its Cargo.toml exists,
@@ -216,6 +253,13 @@ FACTS_FILE = "lean-bridge.toml"
 FACTS_KEY = "witness_forbidden_text"
 STACK_KEY = "stack_libraries"
 FACTS_KEYS = (FACTS_KEY, STACK_KEY)
+MODEL_KEY = "model_root"
+MODEL_SEGMENT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+MODEL_BARRED = ("lean", "scripts")
+MODEL_FORM = (
+    "one or more segments joined by `/`, each a letter of `A-Za-z`, a digit or `_` and then zero or more of "
+    "those, `-` and `.`, the first other than `lean` and `scripts`"
+)
 
 
 @dataclass(frozen=True)
@@ -235,11 +279,14 @@ def library_files(lean_dir: Path, name: str) -> tuple[list[Path], list[tuple[Pat
     return [p for p in found if p == root] + [p for p in found if lib in p.parents], unwalked
 
 
-def library_decls(lean_dir: Path, name: str) -> tuple[list[Decl], list[str]]:
-    """The declarations and the failures of `lean_decls` over the files of `library_files(lean_dir, name)`,
-    after one failure line `<path>: <reason>` for each failure of that walk."""
+def library_decls(
+    lean_dir: Path, name: str, opt_out: re.Pattern[str] = OPT_OUT_RE
+) -> tuple[list[Decl], list[str]]:
+    """The declarations and the failures of `lean_decls` over the files of `library_files(lean_dir, name)`
+    with the opt-out pattern `opt_out`, after one failure line `<path>: <reason>` for each failure of that
+    walk."""
     files, unwalked = library_files(lean_dir, name)
-    decls, failures = lean_decls(files)
+    decls, failures = lean_decls(files, opt_out)
     return decls, [*(f"{path}: {reason}" for path, reason in unwalked), *failures]
 
 
@@ -291,7 +338,7 @@ def pop_scopes(stack: list[tuple[str, str]], name: list[str] | None) -> bool:
     return popped
 
 
-def lean_decls(paths: list[Path]) -> tuple[list[Decl], list[str]]:
+def lean_decls(paths: list[Path], opt_out: re.Pattern[str] = OPT_OUT_RE) -> tuple[list[Decl], list[str]]:
     """The `theorem`/`lemma` declarations of the Lean files `paths`, and one failure line per file that
     `read_source` does not read or that ends inside a block comment, a string literal, a `{…}` hole or a raw
     string literal; such a file gives no declaration, and no line for a bracket. The lines of a file are the
@@ -322,8 +369,9 @@ def lean_decls(paths: list[Path]) -> tuple[list[Decl], list[str]]:
 
     A declaration is opted out when it is the first on its line, the text before the word on that line is
     only white space, `open`/`set_option`/`omit`/`include`/`variable`/`attribute`/`universe` … `in`
-    prefixes, `@[…]` attributes and modifiers, and a `-- WITNESS: none (<reason>)` line stands above it with
-    only blank lines, comments and lines of `attribute_lines` between."""
+    prefixes, `@[…]` attributes and modifiers, and a line that `opt_out` matches stands above it with
+    only blank lines, comments and lines of `attribute_lines` between. With no `opt_out` argument that line
+    is `-- WITNESS: none (<reason>)`."""
     decls: list[Decl] = []
     failures: list[str] = []
     for path in paths:
@@ -381,7 +429,7 @@ def lean_decls(paths: list[Path]) -> tuple[list[Decl], list[str]]:
             opted = False
             j = i - 1 if at_head and HEAD_RE.fullmatch(lines[i], 0, start - starts[i]) else -1
             while j >= 0 and (not lines[j].strip() or j in attrs):
-                if OPT_OUT_RE.match(raw[j]):
+                if opt_out.match(raw[j]):
                     opted = True
                     break
                 j -= 1
@@ -506,8 +554,12 @@ def read_rust(path: Path, reported: set[Path] | None = None) -> tuple[str | None
 
 def read_manifest(cargo: Path) -> tuple[dict[str, object] | None, str | None]:
     """The parsed TOML of the file `cargo` and no failure; or `None` and one failure that names `cargo`, when it
-    is not a file (`missing`), cannot be read, is not UTF-8 or is not valid TOML."""
-    if not cargo.is_file():
+    cannot be examined (`examine`, `cannot be read (<class>)`), is not a file (`missing`), cannot be read, is
+    not UTF-8 or is not valid TOML."""
+    is_file, error = examine(cargo)
+    if error is not None:
+        return None, f"{cargo}: cannot be read ({error})"
+    if not is_file:
         return None, f"{cargo}: missing"
     return read_toml(cargo)
 
@@ -525,32 +577,76 @@ def read_toml(path: Path) -> tuple[dict[str, object] | None, str | None]:
         return None, f"{path}: cannot be read ({type(error).__name__})"
 
 
-def repo_facts(root: Path) -> tuple[dict[str, list[str]], str | None]:
-    """The list of each key of `FACTS_KEYS` in `root / "lean-bridge.toml"`, as key → strings, and no failure;
-    or an empty list for each key and one failure that names the file. A key that the file does not hold has
-    an empty list, and each key has one with no failure when no file, folder or symlink has that path. The
-    failures: the failure of `read_toml`; a key outside `FACTS_KEYS`; a value of a key of `FACTS_KEYS` that
-    is not a list of strings that are not empty, in one line that names each such key."""
+def is_model_root(value: object) -> bool:
+    """Whether `value` is a string of the form `MODEL_FORM`: one or more segments joined by `/`, where a segment
+    is a letter of `A-Z` or `a-z`, a digit of `0-9` or `_`, followed by zero or more of those, `-` and `.`,
+    and the first segment is not `lean` and not `scripts`."""
+    if not isinstance(value, str):
+        return False
+    parts = value.split("/")
+    return all(MODEL_SEGMENT_RE.fullmatch(part) for part in parts) and parts[0] not in MODEL_BARRED
+
+
+def read_facts(root: Path, lists: bool = True) -> tuple[dict[str, list[str]], str | None, str | None]:
+    """The list of each key of `FACTS_KEYS` in `root / "lean-bridge.toml"`, as key → strings, the string of its
+    key `MODEL_KEY`, and no failure; or an empty list for each key, `None` and one failure that names the file.
+    A key of `FACTS_KEYS` that the file does not hold has an empty list, and the string is `None` for a file
+    that does not hold `MODEL_KEY`. Each key has an empty list and the string is `None`, with no failure, when
+    no file, folder or symlink has that path. The failures: a path that cannot be examined
+    (`lakefile_names.examined` without `follow`), as `<path>: cannot be read (<class>)`; the failure of
+    `read_toml`; a key outside `FACTS_KEYS` and `MODEL_KEY`; in one line that names each such key, a value
+    of a key of `FACTS_KEYS` that is not a list of strings that are not empty, and a value of `MODEL_KEY`
+    for which `is_model_root` does not hold. Without `lists`, the value of a key of `FACTS_KEYS` is not
+    read: each key has an empty list, and a value of another form is no failure."""
     empty: dict[str, list[str]] = {key: [] for key in FACTS_KEYS}
     path = root / FACTS_FILE
-    if not os.path.lexists(path):
-        return empty, None
+    mode, error = lakefile_names.examined(path, follow=False)
+    if error is not None:
+        return empty, None, f"{path}: cannot be read ({type(error).__name__})"
+    if mode is None:
+        return empty, None, None
     facts, unread = read_toml(path)
     if facts is None:
-        return empty, unread
-    unknown = sorted(key for key in facts if key not in FACTS_KEYS)
+        return empty, None, unread
+    keys = [f"`{key}`" for key in (*FACTS_KEYS, MODEL_KEY)]
+    unknown = sorted(key for key in facts if key not in (*FACTS_KEYS, MODEL_KEY))
     if unknown:
         named = ", ".join(f"`{key}`" for key in unknown)
-        return empty, f"{path}: unknown key {named}; the keys are {' and '.join(f'`{key}`' for key in FACTS_KEYS)}"
-    lists = {key: facts.get(key, []) for key in FACTS_KEYS}
+        return empty, None, f"{path}: unknown key {named}; the keys are {', '.join(keys[:-1])} and {keys[-1]}"
+    found = {key: facts.get(key, []) for key in FACTS_KEYS} if lists else empty
     unfit = [
-        key
-        for key, texts in lists.items()
+        f"`{key}` is not a list of strings that are not empty"
+        for key, texts in found.items()
         if not isinstance(texts, list) or not all(isinstance(text, str) and text for text in texts)
     ]
+    model = facts.get(MODEL_KEY)
+    if MODEL_KEY in facts and not is_model_root(model):
+        unfit.append(f"`{MODEL_KEY}` is not {MODEL_FORM}")
     if unfit:
-        return empty, f"{path}: " + "; ".join(f"`{key}` is not a list of strings that are not empty" for key in unfit)
-    return lists, None
+        return empty, None, f"{path}: " + "; ".join(unfit)
+    return found, model if isinstance(model, str) else None, None
+
+
+def repo_facts(root: Path) -> tuple[dict[str, list[str]], str | None]:
+    """The list of each key of `FACTS_KEYS` in `root / "lean-bridge.toml"`, as key → strings, and the failure
+    of that file, as `read_facts` gives them."""
+    lists, _, failure = read_facts(root)
+    return lists, failure
+
+
+def model_root(root: Path) -> tuple[str | None, str | None]:
+    """The string of the key `model_root` in `root / "lean-bridge.toml"`, or `None`, and the failure of that
+    file, as `read_facts` gives them."""
+    _, model, failure = read_facts(root)
+    return model, failure
+
+
+def model_root_alone(root: Path) -> tuple[str | None, str | None]:
+    """The string of the key `model_root` in `root / "lean-bridge.toml"`, or `None`, and the failure of that
+    file, as `read_facts` gives them without `lists`: a value of another form under a key of `FACTS_KEYS` is
+    no failure."""
+    _, model, failure = read_facts(root, lists=False)
+    return model, failure
 
 
 def forbidden_texts(root: Path) -> tuple[list[str], str | None]:
@@ -559,11 +655,19 @@ def forbidden_texts(root: Path) -> tuple[list[str], str | None]:
     return facts[FACTS_KEY], failure
 
 
-def rust_files(top: Path, skipped: Callable[[Path], bool]) -> tuple[list[Path], list[str]]:
+def rust_files(
+    top: Path, skipped: Callable[[Path], bool], reported: set[Path] | None = None
+) -> tuple[list[Path], list[str]]:
     """The `.rs` files under the folder `top`, and the failures, over the folders that the walk enters. The walk
     does not enter a folder for which `skipped` holds, and it reports nothing for it. It does not follow a
-    symlink to a folder. The failures: one for each folder that it cannot list, and one for each symlink to a
-    folder that is not skipped."""
+    symlink to a folder. The failures: one for each folder that it cannot list, one for each symlink to a
+    folder that is not skipped, and one, `<path>: cannot be read (<class>)`, for each folder that is not
+    skipped and cannot be examined (`lakefile_names.link_there`), which the walk does not enter. Each other
+    name that the walk lists, for which `skipped` does not hold, is one failure of that form, and no file of
+    the result, when it cannot be examined (`lakefile_names.link_there`) and when it is a symlink whose
+    target cannot be examined (`lakefile_names.folder_there`), a symlink in a loop included. With
+    `reported`, the resolved path of such a name is added to it, and a name whose resolved path is already
+    in it gives no failure. A symlink whose target does not exist has no failure of the walk."""
     found: list[Path] = []
     failures: list[str] = []
 
@@ -576,20 +680,41 @@ def rust_files(top: Path, skipped: Callable[[Path], bool]) -> tuple[list[Path], 
         for d in sorted(dirs):
             if skipped(here / d):
                 continue
-            if (here / d).is_symlink():
+            linked, error = lakefile_names.link_there(here / d)
+            if error is not None:
+                failures.append(f"{here / d}: cannot be read ({error})")
+            elif linked:
                 failures.append(f"{here / d}: {SYMLINKED}")
             else:
                 entered.append(d)
         dirs[:] = entered
-        found.extend(here / name for name in sorted(files) if name.endswith(".rs"))
+        for name in sorted(files):
+            path = here / name
+            if not skipped(path):
+                linked, error = lakefile_names.link_there(path)
+                if linked:
+                    error = lakefile_names.folder_there(path)[1]
+                if error is not None:
+                    if reported is None or resolved(path) not in reported:
+                        failures.append(f"{path}: cannot be read ({error})")
+                    if reported is not None:
+                        reported.add(resolved(path))
+                    continue
+            if name.endswith(".rs"):
+                found.append(path)
     return found, failures
 
 
 def symlink_reason(path: Path) -> str | None:
-    """The failure text of the witness folder path `path` when it is a symlink, else `None`: `SYMLINKED` for a
+    """The failure text of the witness folder path `path` when it is a symlink or cannot be examined, else
+    `None`: `cannot be read (<class>)` for a path that cannot be examined (`lakefile_names.link_there`);
+    `SYMLINKED` for a
     symlink to a folder; `LINK_UNREAD` with the class of the `OSError` for a symlink whose target cannot be
     examined, a target that does not exist included; `LINK_TO_FILE` for a symlink to anything else."""
-    if not path.is_symlink():
+    linked, error = lakefile_names.link_there(path)
+    if error is not None:
+        return f"cannot be read ({error})"
+    if not linked:
         return None
     try:
         mode = path.stat().st_mode
@@ -600,28 +725,27 @@ def symlink_reason(path: Path) -> str | None:
 
 def resolved(path: Path) -> Path:
     """The absolute path of `path` with its symbolic links resolved, as far as they can be examined. It raises
-    no error for a link that is dangling, that is part of a loop or whose target cannot be examined."""
-    return Path(os.path.realpath(path))
+    no error for a link that is dangling, that is part of a loop or whose target cannot be examined. A `path`
+    for which `os.path.realpath` raises `ValueError`, as it does for a NUL character, is given as it is."""
+    try:
+        return Path(os.path.realpath(path))
+    except ValueError:
+        return Path(path)
 
 
 def examine(path: Path) -> tuple[bool, str | None]:
     """Whether `path`, its symbolic links followed, is a file, and the class of the `OSError` when it cannot be
-    examined, else `None`. A path that does not exist or that goes through a file as through a folder is no
-    file and has no class."""
-    try:
-        return stat.S_ISREG(path.stat().st_mode), None
-    except (FileNotFoundError, NotADirectoryError):
-        return False, None
-    except OSError as error:
-        return False, type(error).__name__
+    examined, else `None` (`lakefile_names.file_there`). A path that does not exist or that goes through a
+    file as through a folder is no file and has no class."""
+    return lakefile_names.file_there(path)
 
 
 def tagged_tests(
     tests_root: Path, reported: set[Path] | None = None, forbidden: Sequence[str] = ()
 ) -> tuple[dict[str, list[tuple[Path, str, int]]], set[Path], list[str]]:
     """The placed tags (id → (file, fn, line of the tag)), the resolved files holding a tag, and the tag-placement,
-    forbidden-text, unread-file (`read_rust` with `reported`), unlisted-folder and symlinked-folder
-    (`rust_files`) failures, over the `.rs` files under `tests_root`. A forbidden-text failure names a line
+    forbidden-text, unread-file (`read_rust` with `reported`) and walk (`rust_files` with `reported`)
+    failures, over the `.rs` files under `tests_root`. A forbidden-text failure names a line
     and each text matched in it, one time each, in the order of the first match: a search from left to right
     for matches that do not overlap, of each string of `forbidden` in order and then of `cfg` at the start of
     a word. The lines of a file are the texts between its `"\\n"` characters. A tag is
@@ -630,18 +754,30 @@ def tagged_tests(
     one either. A tag whose test carries `#[ignore…]` or `#[should_panic…]` is a failure: among the attributes
     (`line_attributes`) that hold a character of a line between `#[test]` and the `fn`, or of a line in the run
     directly above the tag of lines that hold only whitespace, comments and attributes, up to the nearest tag.
-    A `tests_root` that is itself a symlink gives no tag, no file and the one failure
-    `<tests_root>: <reason>` with the reason of `symlink_reason`, and no file is read. A `tests_root` that is
-    neither a symlink nor a folder gives nothing."""
+    A `tests_root` that is itself a symlink, or that cannot be examined, gives no tag, no file and the one
+    failure `<tests_root>: <reason>` with the reason of `symlink_reason`, or `cannot be read (<class>)` of
+    `lakefile_names.folder_there`, and no file is read. When the folder that holds `tests_root` is a symlink
+    whose target does not exist or cannot be examined, or cannot itself be examined (`symlink_reason` gives
+    it a reason other than `SYMLINKED` and `LINK_TO_FILE`), the one failure is `<that folder>: <reason>`,
+    `tests_root` is not examined, and with `reported` the resolved path of that folder is added to it. A
+    `tests_root` that is neither a symlink nor a folder gives nothing."""
     tags: dict[str, list[tuple[Path, str, int]]] = {}
     tagged: set[Path] = set()
     failures: list[str] = []
+    above = symlink_reason(tests_root.parent)
+    if above not in (None, SYMLINKED, LINK_TO_FILE):
+        if reported is not None:
+            reported.add(resolved(tests_root.parent))
+        return tags, tagged, [f"{tests_root.parent}: {above}"]
     linked = symlink_reason(tests_root)
     if linked is not None:
         return tags, tagged, [f"{tests_root}: {linked}"]
-    if not tests_root.is_dir():
+    is_folder, error = lakefile_names.folder_there(tests_root)
+    if error is not None:
+        return tags, tagged, [f"{tests_root}: cannot be read ({error})"]
+    if not is_folder:
         return tags, tagged, failures
-    found, walk_failures = rust_files(tests_root, lambda _: False)
+    found, walk_failures = rust_files(tests_root, lambda _: False, reported)
     failures.extend(walk_failures)
     forbidden_re = re.compile("|".join([*(re.escape(text) for text in forbidden), FORBIDDEN]))
     for path in sorted(found):
@@ -698,7 +834,9 @@ def workspace_members(root: Path) -> tuple[list[Path], list[str]]:
     `members` list, each entry of another form, the entry `crates/*` when `root / "crates"` is not a folder
     or cannot be listed,
     each folder directly under `root / "crates"` that holds a Cargo.toml and has another name, under that
-    entry, and a `members` list
+    entry, a path that cannot be examined under that entry (`<path>: cannot be read (<class>)` for
+    `root / "crates"`, for a path directly under it, and for the Cargo.toml of a folder of another name; such
+    a path gives no member), and a `members` list
     that gives no folder when no entry has a failure of its own (`crates/*` over a `root / "crates"` that
     holds no folder)."""
     cargo = root / "Cargo.toml"
@@ -727,21 +865,39 @@ def workspace_members(root: Path) -> tuple[list[Path], list[str]]:
             failures.append(f"{cargo}: `members` entry {entry!r} is not `crates/<dir>` or `crates/*`")
         elif m.group("dir") != "*":
             members.append(root / "crates" / m.group("dir"))
-        elif not (root / "crates").is_dir():
-            failures.append(f"{cargo}: `members` entry 'crates/*': `{root / 'crates'}` is not a folder")
         else:
+            crates = root / "crates"
+            is_folder, error = lakefile_names.folder_there(crates)
+            if error is not None:
+                failures.append(f"{crates}: cannot be read ({error})")
+                continue
+            if not is_folder:
+                failures.append(f"{cargo}: `members` entry 'crates/*': `{crates}` is not a folder")
+                continue
             try:
-                listed = sorted(d for d in (root / "crates").iterdir() if d.is_dir())
+                listed = sorted(crates.iterdir())
             except OSError as error:
-                failures.append(f"{root / 'crates'}: cannot be read ({type(error).__name__})")
+                failures.append(f"{crates}: cannot be read ({type(error).__name__})")
                 continue
             for d in listed:
-                if DIR_RE.fullmatch(d.name) or not (d / "Cargo.toml").is_file():
+                is_folder, error = lakefile_names.folder_there(d)
+                if error is not None:
+                    failures.append(f"{d}: cannot be read ({error})")
+                    continue
+                if not is_folder:
+                    continue
+                if DIR_RE.fullmatch(d.name):
                     members.append(d)
-                else:
+                    continue
+                has_manifest, error = examine(d / "Cargo.toml")
+                if error is not None:
+                    failures.append(f"{d / 'Cargo.toml'}: cannot be read ({error})")
+                elif has_manifest:
                     failures.append(
                         f"{d}: the folder name is not word characters and `-`, under the `members` entry 'crates/*'"
                     )
+                else:
+                    members.append(d)
     if not members and len(failures) == before:
         failures.append(f"{cargo}: `members` gives no member folder")
     return list(dict.fromkeys(members)), failures
@@ -792,12 +948,16 @@ def stray_tag_failures(
     `tests/formalization_lean/` folder of each folder of `members`; the failure ends with `owner`. The search reads each `.rs` file under
     `root` that is neither under `root / "target"` nor under a folder whose name starts with `.`, a second
     copy of the repo in a folder of another name included, and it does not read `.gitignore`. Also one
-    failure for each such `.rs` file that `read_rust` with `reported` does not read, for each folder that the
-    search cannot list, and for each symlink to a folder that it meets outside the folders it does not enter
-    (`rust_files`); it does not follow that symlink."""
+    failure for each such `.rs` file that `read_rust` with `reported` does not read, and each failure of the
+    walk (`rust_files` with `reported`): for each folder that the search cannot list, for each symlink to a
+    folder that it meets outside the folders it does not enter, which it does not follow, and for each path
+    that it lists and cannot examine. The walk reports nothing for a path that is such a
+    `tests/formalization_lean/` folder, that has a name that starts with `.`, or that is `root / "target"`."""
     witness = {member.joinpath(*WITNESS_DIR) for member in members}
     found, failures = rust_files(
-        root, lambda d: d in witness or d.name.startswith(".") or (d.parent == root and d.name == "target")
+        root,
+        lambda d: d in witness or d.name.startswith(".") or (d.parent == root and d.name == "target"),
+        reported,
     )
     for path in found:
         text, unread = read_rust(path, reported)
@@ -833,7 +993,8 @@ def test_targets(root: Path, manifest: dict[str, object]) -> tuple[list[Target],
     `autotests` is on: each `[[test]]` table with its root file, and,
     when `package.autotests` is not `false`, each `tests/<name>.rs` and `tests/<name>/main.rs` whose name no table
     has and which is no table's root file: a table whose root is such a file suppresses its auto target under any
-    table name."""
+    table name. A `tests` that is no folder or cannot be examined (`lakefile_names.folder_there`) gives no
+    such file."""
     targets: list[Target] = []
     tables = manifest.get("test", [])
     for table in tables if isinstance(tables, list) else []:
@@ -845,7 +1006,7 @@ def test_targets(root: Path, manifest: dict[str, object]) -> tuple[list[Target],
     package = manifest.get("package")
     autotests = not (isinstance(package, dict) and package.get("autotests") is False)
     tests_dir = root / "tests"
-    if autotests and tests_dir.is_dir():
+    if autotests and lakefile_names.folder_there(tests_dir)[0]:
         names = {t.name for t in targets}
         roots = {t.root for t in targets}
         for path in sorted(tests_dir.glob("*.rs")) + sorted(tests_dir.glob("*/main.rs")):
@@ -1063,16 +1224,31 @@ def witness_target_failures(root: Path, tagged: set[Path], reported: set[Path] |
     Cargo.toml; a target whose module tree holds a tagged file and that has a non-empty `required-features`,
     `test = false` or `harness = false`; `autotests = false` with no `[[test]]` table whose tree holds a tagged
     file; each tagged file that no target's module tree holds; each file of a target's module tree that
-    `read_rust` with `reported` does not read. When the `tests/formalization_lean/` folder of `root` is itself
-    a symlink, the module trees hold no file under the path that it resolves to (`resolved`), and no such file
-    is read."""
+    `read_rust` with `reported` does not read; and the `tests` folder of `root` when it cannot be examined
+    (`lakefile_names.folder_there`), as `<path>: cannot be read (<class>)`, which is added when `reported`
+    does not hold its resolved path, and that path is added to `reported`. When the
+    `tests/formalization_lean/` folder of `root` is itself a symlink or cannot be examined
+    (`lakefile_names.link_there`, `lakefile_names.folder_there`), the module trees hold no file under the
+    path that it resolves to (`resolved`), and no such file is read. When the `tests` folder cannot be
+    examined, the same holds for the path that `tests` resolves to."""
     witness = root.joinpath(*WITNESS_DIR)
-    skipped = resolved(witness) if witness.is_symlink() else None
+    linked, unexamined = lakefile_names.link_there(witness)
+    if not linked and unexamined is None:
+        unexamined = lakefile_names.folder_there(witness)[1]
+    skipped = resolved(witness) if linked or unexamined is not None else None
     cargo = root / "Cargo.toml"
     manifest, unread_manifest = read_manifest(cargo)
     if manifest is None:
         return [unread_manifest]
     failures: list[str] = []
+    tests_dir = root / "tests"
+    unexamined = lakefile_names.folder_there(tests_dir)[1]
+    if unexamined is not None:
+        skipped = resolved(tests_dir)
+        if reported is None or skipped not in reported:
+            failures.append(f"{tests_dir}: cannot be read ({unexamined})")
+        if reported is not None:
+            reported.add(skipped)
     targets, autotests = test_targets(root, manifest)
     reached: set[Path] = set()
     table_holds = False
@@ -1107,20 +1283,32 @@ def check(root: Path) -> list[str]:
 def report(root: Path) -> tuple[list[str], int, int, int]:
     """The failures of the repo at `root`, the number of `theorem`/`lemma` declarations scanned in its library,
     the number of rows of its THEOREM_MAP.md table and the number of strings that `forbidden_texts` gives; the
-    three numbers are 0 when THEOREM_MAP.md is missing. The mode and the members are those of `cargo_layout`,
+    three numbers are 0 when THEOREM_MAP.md is missing or cannot be examined (`examine`), and the one failure
+    is then `<path>: missing` or `<path>: cannot be read (<class>)`. The mode and the members are those of
+    `cargo_layout`,
     the library name is that of `lakefile_names.library_names`, and the forbidden texts are those of
     `forbidden_texts`. In root mode the test column has the form `ROOT_TEST_REF_FORM` and `lints_failures`
-    does not run. The library files are those of `library_files`; a failure of its walk whose path a failure
+    does not run. A failure of `stray_tag_failures` that is a failure of a member is not added a second time.
+    The library files are those of `library_files`; a failure of its walk whose path a failure
     of `stray_tag_failures` names is not added a second time, and the line of a library with no file is added
-    when the walk has no failure. When `root / "lean"` is a symlink to a folder, the failure of
-    `library_names` is not added when a failure of `stray_tag_failures` names that path, and no file under it
-    is read. A placed tag (`tagged_tests`) fails when its id has no row, and when its id
+    when the walk has no failure. A failure of `library_names` is not added when an earlier failure starts
+    with the path of its subject and `: `. Its subject is `root / "lean"` when it starts with that path and
+    `: `, as it does for a `root / "lean"` that is a symlink to a folder, and `root / "lean" / "lakefile.lean"`
+    otherwise. With a failure of `library_names` no file under `root / "lean"` is read. A `root / "lean"` that
+    cannot be examined (`lakefile_names.folder_there`) is the line `<path>: cannot be read (<class>)`, which
+    is not added when an earlier failure starts with that path and `: `, and no file under it is read. A row
+    whose test file cannot be examined (`examine`) is the line
+    ``THEOREM_MAP.md:<line>: `<path>` cannot be read (<class>)``.
+    A placed tag (`tagged_tests`) fails when its id has no row, and when its id
     has a row whose test column has the form of the mode and names another file. When `map_rows` does not
     read THEOREM_MAP.md, the failures hold its one line, the table has no row, and no failure for a
     declaration with no row or for a tag with no row is added."""
     failures: list[str] = []
     map_path = root / "THEOREM_MAP.md"
-    if not map_path.is_file():
+    is_file, error = examine(map_path)
+    if error is not None:
+        return [f"{map_path}: cannot be read ({error})"], 0, 0, 0
+    if not is_file:
         return [f"{map_path}: missing"], 0, 0, 0
     read_rows, row_failures = map_rows(map_path)
     rows = read_rows or {}
@@ -1140,15 +1328,21 @@ def report(root: Path) -> tuple[list[str], int, int, int]:
         if not single:
             failures.extend(lints_failures(member))
     owner = "the repo root" if single else "a workspace member"
-    failures.extend(stray_tag_failures(root, members, reported, owner))
+    stray = stray_tag_failures(root, members, reported, owner)
+    failures.extend(failure for failure in stray if failure not in failures)
 
     lean_dir = root / "lean"
     decls: list[Decl] = []
-    names, names_failure = lakefile_names.library_names(root) if lean_dir.is_dir() else (None, None)
-    if not lean_dir.is_dir():
+    lean_is_folder, lean_error = lakefile_names.folder_there(lean_dir)
+    names, names_failure = lakefile_names.library_names(root) if lean_is_folder else (None, None)
+    if lean_error is not None:
+        if not any(f.startswith(f"{lean_dir}: ") for f in failures):
+            failures.append(f"{lean_dir}: cannot be read ({lean_error})")
+    elif not lean_is_folder:
         failures.append(f"{lean_dir}: not a directory")
     elif names is None:
-        if not (lean_dir.is_symlink() and any(f.startswith(f"{lean_dir}: ") for f in failures)):
+        subject = lean_dir if names_failure.startswith(f"{lean_dir}: ") else lean_dir / "lakefile.lean"
+        if not any(f.startswith(f"{subject}: ") for f in failures):
             failures.append(names_failure)
     else:
         files, unwalked = library_files(lean_dir, names.lib)
@@ -1183,10 +1377,9 @@ def report(root: Path) -> tuple[list[str], int, int, int]:
         if member not in members:
             failures.append(f"THEOREM_MAP.md:{row_line}: `crates/{m.group('dir')}` is not a workspace member")
             continue
-        try:
-            exists = test_path.is_file()
-        except OSError as error:
-            failures.append(f"THEOREM_MAP.md:{row_line}: `{test_path}` cannot be read ({type(error).__name__})")
+        exists, error = examine(test_path)
+        if error is not None:
+            failures.append(f"THEOREM_MAP.md:{row_line}: `{test_path}` cannot be read ({error})")
             continue
         if not exists:
             failures.append(f"THEOREM_MAP.md:{row_line}: `{test_path}` does not exist")

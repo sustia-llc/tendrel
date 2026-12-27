@@ -17,7 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fingerprint_selftest as fs  # noqa: E402
-from test_lakefile_names import ascii_stdout, linked_lean, linked_script, tree_bytes, write_lakefile  # noqa: E402
+from test_lakefile_names import ascii_stdout, denied, linked_lean, linked_script, tree_bytes, write_lakefile  # noqa: E402
 from test_probe_selftest import FakeLake as BuildLake  # noqa: E402
 
 LIB = "Demo"
@@ -188,44 +188,53 @@ class SeeingLake(FakeLake):
         return super().__call__(args, lean_dir, env)
 
 
+SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+
+
 class Case(NamedTuple):
-    """What `fs.run` returned or raised, the root, `lean/Demo.lean` and the names under `lean/` afterwards, and
-    whether the SIGTERM handler afterwards is the one before the run."""
+    """What `fs.run` returned or raised, the root, `lean/Demo.lean` and the names under `lean/` afterwards,
+    whether each signal of `SIGNALS` has afterwards the handler that `run_in_tree` set before the run, and the
+    signals that those handlers got."""
 
     outcome: object
     root: Path
     restored: str
     leftovers: list[str]
     handler: bool
+    unhandled: list[int]
 
 
 def run_in_tree(lake: object, read: object, source: str = ROOT_SOURCE) -> Case:
-    """`fs.run` on a tree holding `lean/Demo.lean` = `source`, with `pa.run_lake` = `lake` and `cf.read_tree`
-    = `read`."""
-    before = signal.getsignal(signal.SIGTERM)
+    """`fs.run` on a tree holding `lean/Demo.lean` = `source`, with `pa.run_lake` = `lake`, `cf.read_tree`
+    = `read` and a handler of this function for each signal of `SIGNALS`."""
+    unhandled: list[int] = []
+    marks = {signum: (lambda number, frame: unhandled.append(number)) for signum in SIGNALS}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         lean = write_lakefile(root).parent
         root_file = lean / "Demo.lean"
         root_file.write_text(source, encoding="utf-8")
+        before = {signum: signal.signal(signum, marks[signum]) for signum in SIGNALS}
         try:
             with mock.patch.object(fs.ps.pa, "run_lake", lake), mock.patch.object(fs.cf, "read_tree", read):
                 outcome: object = fs.run(root)
         except BaseException as e:
             outcome = e
         finally:
-            handler = signal.getsignal(signal.SIGTERM)
-            signal.signal(signal.SIGTERM, before)
+            handler = all(signal.getsignal(signum) is marks[signum] for signum in SIGNALS)
+            for signum, was in before.items():
+                signal.signal(signum, was)
         restored = root_file.read_text(encoding="utf-8")
         leftovers = sorted(p.name for p in lean.iterdir())
-    return Case(outcome, root, restored, leftovers, handler == before)
+    return Case(outcome, root, restored, leftovers, handler, unhandled)
 
 
 class Restored(unittest.TestCase):
     def assert_restored(self, case: Case, source: str = ROOT_SOURCE) -> None:
         self.assertEqual(case.restored, source, f"lean/Demo.lean after run: expected {source!r}, observed {case.restored!r}")
         self.assertEqual(case.leftovers, LEAN_FILES, f"lean/ after run: expected {LEAN_FILES}, observed {case.leftovers}")
-        self.assertIs(case.handler, True, "expected the SIGTERM handler of before the run, observed another one")
+        self.assertIs(case.handler, True, f"expected the handler of before the run for each of {[s.name for s in SIGNALS]}, observed another one")
+        self.assertEqual(case.unhandled, [], f"expected no signal at the handlers of before the run, observed {case.unhandled}")
 
     def assert_problems(self, after: object, expected: list[str], before: object = None) -> None:
         """`fs.run` with the two trees `before` and `after` returns `expected` and restores the tree."""
@@ -600,54 +609,58 @@ class Run(Restored):
                 self.assertEqual(lake.calls, [["build", "Demo"]] * builds, f"lake calls: expected {builds} builds of Demo, observed {lake.calls}")
                 self.assert_restored(case)
 
-    def test_sigterm_during_a_build_before_the_restoring_steps_restores_the_tree(self) -> None:
-        for at in (1, 2):
-            with self.subTest(at=at):
-                lake = FakeLake(0)
+    def test_signal_during_a_build_before_the_restoring_steps_restores_the_tree(self) -> None:
+        for signum in SIGNALS:
+            for at in (1, 2):
+                with self.subTest(signal=signum.name, at=at):
+                    lake = FakeLake(0)
 
-                def killing(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-                    result = lake(args, lean_dir, env)
-                    if len(lake.calls) == at:
-                        os.kill(os.getpid(), signal.SIGTERM)
-                    return result
+                    def killing(
+                        args: list[str], lean_dir: Path, env: dict[str, str] | None = None, lake: FakeLake = lake, at: int = at, signum: int = signum
+                    ) -> subprocess.CompletedProcess[str]:
+                        result = lake(args, lean_dir, env)
+                        if len(lake.calls) == at:
+                            os.kill(os.getpid(), signum)
+                        return result
 
-                read = reads()
-                case = run_in_tree(killing, read)
-                self.assertIsInstance(case.outcome, SystemExit, f"run returned or raised {case.outcome!r}")
-                self.assertEqual(case.outcome.code, 128 + signal.SIGTERM, f"run raised {case.outcome!r}")
-                got = (lake.calls, len(read.calls))
-                expected = ([["build", "Demo"]] * (at + 1), at - 1)
-                self.assertEqual(got, expected, f"lake calls and reads: expected {expected}, observed {got}")
-                self.assert_restored(case)
+                    read = reads()
+                    case = run_in_tree(killing, read)
+                    got = (type(case.outcome).__name__, getattr(case.outcome, "code", None), lake.calls, len(read.calls))
+                    expected = ("SystemExit", 128 + signum, [["build", "Demo"]] * (at + 1), at - 1)
+                    self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r} for the outcome {case.outcome!r}")
+                    self.assert_restored(case)
 
-    def killing_unlink(self) -> object:
-        """A `Path.unlink` that sends SIGTERM to this process before it unlinks the module."""
+    def killing_unlink(self, signum: int = signal.SIGTERM) -> object:
+        """A `Path.unlink` that sends the signal `signum` to this process before it unlinks the module."""
         real_unlink = Path.unlink
 
         def unlink(self: Path, missing_ok: bool = False) -> None:
             if self.name == "FingerprintSelfTest.lean":
-                os.kill(os.getpid(), signal.SIGTERM)
+                os.kill(os.getpid(), signum)
             real_unlink(self, missing_ok=missing_ok)
 
         return unlink
 
-    def test_sigterm_during_a_restoring_step_is_raised_after_the_steps(self) -> None:
-        lake = FakeLake(0)
-        with mock.patch.object(Path, "unlink", self.killing_unlink()):
-            case = run_in_tree(lake, reads())
-        self.assertIsInstance(case.outcome, SystemExit, f"run returned or raised {case.outcome!r}")
-        self.assertEqual(case.outcome.code, 128 + signal.SIGTERM, f"run raised {case.outcome!r}")
-        self.assertEqual(lake.calls, [["build", "Demo"]] * 3, f"lake calls: expected three builds of Demo, observed {lake.calls}")
-        self.assert_restored(case)
+    def test_signal_during_a_restoring_step_is_raised_after_the_steps(self) -> None:
+        for signum in SIGNALS:
+            with self.subTest(signal=signum.name):
+                lake = FakeLake(0)
+                with mock.patch.object(Path, "unlink", self.killing_unlink(signum)):
+                    case = run_in_tree(lake, reads())
+                got = (type(case.outcome).__name__, getattr(case.outcome, "code", None), lake.calls)
+                expected = ("SystemExit", 128 + signum, [["build", "Demo"]] * 3)
+                self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r} for the outcome {case.outcome!r}")
+                self.assert_restored(case)
 
-    def test_failed_restoring_build_is_a_note_on_the_deferred_sigterm_exit(self) -> None:
-        with mock.patch.object(Path, "unlink", self.killing_unlink()):
-            case = run_in_tree(FakeLake(0, {2: 1}), reads())
-        self.assertIsInstance(case.outcome, SystemExit, f"run returned or raised {case.outcome!r}")
-        notes = getattr(case.outcome, "__notes__", [])
-        expected = ["while restoring the tree: lake build (after restoring) failed (1):\nouterr"]
-        self.assertEqual(notes, expected, f"notes on {case.outcome!r}: expected {expected}, observed {notes}")
-        self.assert_restored(case)
+    def test_failed_restoring_build_is_a_note_on_the_deferred_exit_of_a_signal(self) -> None:
+        for signum in SIGNALS:
+            with self.subTest(signal=signum.name):
+                with mock.patch.object(Path, "unlink", self.killing_unlink(signum)):
+                    case = run_in_tree(FakeLake(0, {2: 1}), reads())
+                got = (type(case.outcome).__name__, getattr(case.outcome, "code", None), getattr(case.outcome, "__notes__", []))
+                expected = ("SystemExit", 128 + signum, ["while restoring the tree: lake build (after restoring) failed (1):\nouterr"])
+                self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+                self.assert_restored(case)
 
     def test_failed_restoring_build_is_a_note_on_the_raised_exception(self) -> None:
         case = run_in_tree(FakeLake(0, {1: 1}), FakeRead(RuntimeError("probe broke")))
@@ -857,6 +870,46 @@ class LibraryName(unittest.TestCase):
                 after = tree_bytes(root)
                 got = (code, out, err, lake.checks + lake.calls, read.calls)
                 line = f"{module} already exists; refusing to overwrite it"
+                expected = (1, f"{line}\nfingerprint_selftest: 1 problem(s)\n", "", [], [])
+                self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+                self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")
+
+    def test_module_path_that_is_a_dangling_symlink_is_one_refusal_line_and_no_file_appears_at_its_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+            root = Path(tmp).resolve()
+            write_lakefile(root)
+            (root / "lean" / "Demo.lean").write_text(ROOT_SOURCE, encoding="utf-8")
+            module = root / "lean" / "Demo" / "FingerprintSelfTest.lean"
+            module.parent.mkdir()
+            target = Path(other).resolve() / "target.lean"
+            os.symlink(target, module)
+            before = tree_bytes(root)
+            lake, read = FakeLake(0), reads()
+            with mock.patch.object(fs.ps.pa, "run_lake", lake), mock.patch.object(fs.cf, "read_tree", read):
+                code, out, err = main_output(["fingerprint_selftest.py", str(root)])
+            after = tree_bytes(root)
+            got = (code, out, err, lake.checks + lake.calls, read.calls, os.path.lexists(target), os.path.islink(module))
+            line = f"{module} already exists; refusing to overwrite it"
+            expected = (1, f"{line}\nfingerprint_selftest: 1 problem(s)\n", "", [], [], False, True)
+            self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+            self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")
+
+    def test_path_that_cannot_be_examined_is_one_line_and_no_file_is_written_and_no_lake_runs(self) -> None:
+        """`os.lstat` is patched to raise `PermissionError` on the module path, then `os.stat` on
+        lean/Demo.lean."""
+        for name, link in (("Demo/FingerprintSelfTest.lean", True), ("Demo.lean", False)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                write_lakefile(root)
+                (root / "lean" / "Demo.lean").write_text(ROOT_SOURCE, encoding="utf-8")
+                path = root / "lean" / name
+                before = tree_bytes(root)
+                lake, read = FakeLake(0), reads()
+                with denied(path, link=link), mock.patch.object(fs.ps.pa, "run_lake", lake), mock.patch.object(fs.cf, "read_tree", read):
+                    code, out, err = main_output(["fingerprint_selftest.py", str(root)])
+                after = tree_bytes(root)
+                got = (code, out, err, lake.checks + lake.calls, read.calls)
+                line = f"{path}: cannot be read (PermissionError)"
                 expected = (1, f"{line}\nfingerprint_selftest: 1 problem(s)\n", "", [], [])
                 self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
                 self.assertEqual(after, before, f"expected the tree {before!r}, observed {after!r}")

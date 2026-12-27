@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -83,6 +85,24 @@ def ascii_stdout() -> tuple[io.BytesIO, io.TextIOWrapper]:
     """A byte buffer and a text stream over it with the encoding `ascii` and the error handler `strict`."""
     raw = io.BytesIO()
     return raw, io.TextIOWrapper(raw, encoding="ascii", errors="strict")
+
+
+def denied(path: Path | str, link: bool = False) -> contextlib.AbstractContextManager[object]:
+    """A patch of `os.stat`, or with `link` of `os.lstat`, that raises `PermissionError(13, …)` for the path
+    `path` as it is written and calls the function of before for each other argument. The patched `os.stat`
+    raises only for a call that follows symbolic links, so `os.stat(path, follow_symlinks=False)` is not
+    changed."""
+    name = "lstat" if link else "stat"
+    real = getattr(os, name)
+    closed = os.fspath(path)
+
+    def examine(target: object, *args: object, **kw: object) -> os.stat_result:
+        followed = link or kw.get("follow_symlinks", True)
+        if followed and isinstance(target, (str, os.PathLike)) and os.fspath(target) == closed:
+            raise PermissionError(13, "Permission denied", closed)
+        return real(target, *args, **kw)
+
+    return mock.patch.object(os, name, examine)
 
 
 LINKED_SOURCE = "module\n\npublic import Demo.Sub\n\ntheorem behind : False := sorry\n"
@@ -217,6 +237,31 @@ class LibraryNames(unittest.TestCase):
             expected = (None, f"{root / 'lean' / 'lakefile.lean'}: missing")
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
+    def test_lean_that_cannot_be_examined_is_one_line_and_the_lakefile_is_not_opened(self) -> None:
+        """`os.lstat` is patched to raise `PermissionError` on `lean`, a folder; then `os.stat` on `lean`, a
+        symlink to a folder."""
+        for link in (True, False):
+            with self.subTest(link=link), tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
+                root = Path(tmp)
+                if link:
+                    write_lakefile(root)
+                else:
+                    linked_lean(root, Path(other))
+                opened = mock.patch.object(ln, "read", side_effect=AssertionError("the lakefile was opened"))
+                with denied(root / "lean", link=link), opened:
+                    got = ln.library_names(root)
+                expected = (None, f"{root / 'lean'}: not readable: Permission denied")
+                self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_lean_that_is_a_symlink_in_a_loop_is_one_line_and_the_lakefile_is_not_opened(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean").symlink_to("lean")
+            with mock.patch.object(ln, "read", side_effect=AssertionError("the lakefile was opened")):
+                got = ln.library_names(root)
+            expected = (None, f"{root / 'lean'}: not readable: {os.strerror(errno.ELOOP)}")
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
     def test_two_test_libraries_fail_before_the_other_names_are_checked(self) -> None:
         expected = "LAKEFILE: 2 lean_lib line(s) with a name that ends in `Test`, expected exactly 1"
         self.assert_names(QUOTED + "lean_lib «OtherTest»\n", (None, expected))
@@ -282,6 +327,67 @@ class LibraryLines(unittest.TestCase):
         self.assertEqual(got, [], f"expected [], observed {got!r}")
 
 
+class Examined(unittest.TestCase):
+    ANSWERS = ("file_there", "folder_there", "path_there", "link_there")
+
+    def answers(self, path: Path | str) -> dict[str, tuple[bool, str | None]]:
+        return {name: getattr(ln, name)(path) for name in self.ANSWERS}
+
+    def test_each_kind_of_path_gives_its_four_answers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "folder").mkdir()
+            (root / "file").write_text("", encoding="utf-8")
+            (root / "to_file").symlink_to("file")
+            (root / "to_folder").symlink_to("folder", target_is_directory=True)
+            (root / "dangling").symlink_to("gone")
+            (root / "loop").symlink_to("loop")
+            for name, expected in (
+                # (file, folder, exists, symlink)
+                ("file", ((True, None), (False, None), (True, None), (False, None))),
+                ("folder", ((False, None), (True, None), (True, None), (False, None))),
+                ("to_file", ((True, None), (False, None), (True, None), (True, None))),
+                ("to_folder", ((False, None), (True, None), (True, None), (True, None))),
+                ("dangling", ((False, None), (False, None), (False, None), (True, None))),
+                ("loop", ((False, "OSError"), (False, "OSError"), (False, "OSError"), (True, None))),
+                ("gone", ((False, None), (False, None), (False, None), (False, None))),
+                ("file/below", ((False, None), (False, None), (False, None), (False, None))),
+                ("nul\x00name", ((False, None), (False, None), (False, None), (False, None))),
+            ):
+                with self.subTest(name=name):
+                    got = tuple(self.answers(root / name).values())
+                    self.assertEqual(got, expected, f"{name!r}: expected {expected!r}, observed {got!r}")
+
+    def test_path_that_cannot_be_examined_gives_the_class_of_its_error_and_no_answer(self) -> None:
+        """`os.stat`, then `os.lstat`, is patched to raise `PermissionError` on the one file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "file"
+            path.write_text("", encoding="utf-8")
+            for link, closed in ((False, ("file_there", "folder_there", "path_there")), (True, ("link_there",))):
+                with self.subTest(link=link), denied(path, link=link):
+                    got = self.answers(path)
+                    mode, error = ln.examined(path, follow=not link)
+                open_answers = {"file_there": (True, None), "folder_there": (False, None), "path_there": (True, None)}
+                expected = {name: (False, None) if name == "link_there" else open_answers[name] for name in self.ANSWERS}
+                expected |= {name: (False, "PermissionError") for name in closed}
+                self.assertEqual(got, expected, f"link={link}: expected {expected!r}, observed {got!r}")
+                found = (mode, type(error).__name__, getattr(error, "errno", None))
+                self.assertEqual(found, (None, "PermissionError", 13), f"link={link}: observed {found!r}")
+
+    def test_examined_gives_the_mode_of_one_call_and_no_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "file").write_text("", encoding="utf-8")
+            (root / "link").symlink_to("file")
+            for follow, kind in ((True, stat.S_ISREG), (False, stat.S_ISLNK)):
+                with self.subTest(follow=follow):
+                    mode, error = ln.examined(root / "link", follow=follow)
+                    self.assertIsNone(error, f"expected no error, observed {error!r}")
+                    self.assertTrue(mode is not None and kind(mode), f"follow={follow}: observed the mode {mode!r}")
+            got = (ln.examined(root / "gone"), ln.examined(root / "file" / "below"), ln.examined(str(root / "gone")))
+            self.assertEqual(got, ((None, None),) * 3, f"expected no mode and no error, observed {got!r}")
+
+
 class RunScript(unittest.TestCase):
     USAGE = "Usage: x.py A [REPO_ROOT]"
 
@@ -328,6 +434,19 @@ class RunScript(unittest.TestCase):
                 with self.subTest(resolve=resolve):
                     got = self.run_script(["x.py", str(link)], 0, resolve=resolve)[3]
                     self.assertEqual(got, [(root,)], f"expected {[(root,)]!r}, observed {got!r}")
+
+    def test_given_root_that_is_a_symlink_in_a_loop_is_given_as_it_is_with_resolve_and_raises_no_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp).resolve() / "loop"
+            loop.symlink_to("loop")
+            pair = [Path(tmp).resolve() / "a", Path(tmp).resolve() / "b"]
+            pair[0].symlink_to("b")
+            pair[1].symlink_to("a")
+            for root in (loop, pair[0]):
+                with self.subTest(root=root.name):
+                    got = self.run_script(["x.py", str(root)], 0, resolve=True)
+                    expected = (7, "ran\n", "", [(root,)])
+                    self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
     def test_default_root_is_two_folders_above_the_script_path_with_links_not_resolved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

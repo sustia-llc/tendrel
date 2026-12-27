@@ -18,6 +18,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_theorem_map as ctm  # noqa: E402
 from test_lakefile_names import ascii_stdout, linked_lean, linked_script, tree_bytes, write_lakefile  # noqa: E402
+from test_lakefile_names import denied as denied_path  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -50,7 +51,7 @@ LINK_REASONS = (
 )
 FACTS = "lean-bridge.toml"
 FACTS_ONE = 'witness_forbidden_text = ["lane-y"]\n'
-KEYS = "the keys are `witness_forbidden_text` and `stack_libraries`"
+KEYS = "the keys are `witness_forbidden_text`, `stack_libraries` and `model_root`"
 
 
 def build(
@@ -1524,6 +1525,152 @@ class CheckTheoremMap(unittest.TestCase):
                 expected = [f"{link}: is a symlink to a folder, which the tag search does not follow"] if reported else []
                 self.assertEqual(failures, expected, f"symlink {link}: expected {expected}, observed {failures}")
 
+    def test_symlink_in_a_loop_below_a_search_fails_once_and_a_dangling_or_skipped_one_does_not(self) -> None:
+        """Each row makes its symlinks, path → target, with no patch, in the tree of `build` with the files of
+        the row, and gives the failures."""
+        unexamined = "cannot be read (OSError)"
+        witness = "crates/x/tests/formalization_lean"
+        main = {f"{witness}/main.rs": ""}
+        for links, files, expected in (
+            ({"Loop": "Loop"}, {}, [f"Loop: {unexamined}"]),
+            ({"docs/deep/Loop": "Loop"}, {}, [f"docs/deep/Loop: {unexamined}"]),
+            ({"docs/A": "B", "docs/B": "A"}, {}, [f"docs/A: {unexamined}", f"docs/B: {unexamined}"]),
+            ({f"{witness}/helpers": "helpers"}, main, [f"{witness}/helpers: {unexamined}"]),
+            ({f"{witness}/deep/helpers": "helpers"}, main, [f"{witness}/deep/helpers: {unexamined}"]),
+            ({f"{witness}/l.rs": "l.rs"}, {f"{witness}/main.rs": "mod l;\n"}, [f"{witness}/l.rs: {unexamined}"]),
+            ({"lean/Loop": "Loop"}, {}, [f"lean/Loop: {unexamined}"]),
+            ({"lean/Demo/Loop": "Loop"}, {}, [f"lean/Demo/Loop: {unexamined}"]),
+            ({"lean/.hidden/Loop": "Loop"}, {}, [f"lean/.hidden/Loop: {unexamined}"]),
+            ({"docs/Gone": "missing"}, {}, []),
+            ({f"{witness}/Gone": "missing"}, main, []),
+            ({".loop": ".loop"}, {}, []),
+            ({"docs/.loop": ".loop"}, {}, []),
+            ({"target": "target"}, {}, []),
+            ({"lean/.lake": ".lake"}, {}, []),
+            ({"docs/linked.rs": "../crates/x/src/w.rs"}, {"crates/x/src/w.rs": WITNESS}, [f"crates/x/src/w.rs: {STRAY}", f"docs/linked.rs: {STRAY}"]),
+        ):
+            with self.subTest(links=links), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                build(root, lean=None, row=None, test=None)
+                write_tree(root, files)
+                for link, target in links.items():
+                    (root / link).parent.mkdir(parents=True, exist_ok=True)
+                    os.symlink(target, root / link)
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                self.assertEqual(failures, expected, f"{links}: expected {expected}, observed {failures}")
+
+    def test_name_that_a_search_lists_and_cannot_examine_is_one_line_and_is_not_read(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on `sub`, a symlink to a file, in the folder `docs`
+        and then in the witness folder; then `os.lstat` on `w.rs`, a file with a tag, in each of the two."""
+        witness = "crates/x/tests/formalization_lean"
+        for folder, name, link in (("docs", "sub", False), (witness, "sub", False), ("docs", "w.rs", True), (witness, "w.rs", True)):
+            with self.subTest(folder=folder, name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                build(root, lean=None, row=None, test=None)
+                write_tree(root, {f"{folder}/target.txt": "", f"{folder}/w.rs": WITNESS if link else ""})
+                os.symlink("target.txt", root / folder / "sub")
+                with denied_path(root / folder / name, link=link):
+                    failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                expected = [f"{folder}/{name}: cannot be read (PermissionError)"]
+                self.assertEqual(failures, expected, f"{folder}/{name}: expected {expected}, observed {failures}")
+
+    def test_line_of_the_lakefile_is_added_beside_a_line_that_names_lean(self) -> None:
+        """`os.scandir` is patched to raise `PermissionError` on the folder `lean`, which holds no lakefile."""
+        real = os.scandir
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build(root, lean=None, row=None, test=None)
+            (root / "lean" / "lakefile.lean").unlink()
+            denied = str(root / "lean")
+
+            def scandir(path: object = ".") -> object:
+                if str(path) == denied:
+                    raise PermissionError(13, "Permission denied", denied)
+                return real(path)
+
+            with mock.patch.object(ctm.os, "scandir", scandir):
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = ["lean: cannot be read (PermissionError)", "lean/lakefile.lean: missing"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_lean_that_is_a_symlink_that_cannot_be_examined_is_one_line(self) -> None:
+        """The first row makes `lean` a symlink to itself, with no patch. In the second, `lean` is a symlink to
+        the file `notes.txt` and `os.stat` is patched to raise `PermissionError` on `lean`."""
+        for target, closed, reason in (("lean", False, "cannot be read (OSError)"), ("notes.txt", True, "cannot be read (PermissionError)")):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                build(root, lean=None, row=None, test=None)
+                shutil.rmtree(root / "lean")
+                (root / "notes.txt").write_text("", encoding="utf-8")
+                os.symlink(target, root / "lean")
+                with denied_path(root / "lean") if closed else contextlib.nullcontext():
+                    failures = ctm.check(root)
+                    code, out, err = main_output(["check_theorem_map.py", str(root)])
+                line = f"{root / 'lean'}: {reason}"
+                expected = ([line], 1, f"{line}\ncheck_theorem_map: 1 failure(s)\n", "")
+                got = (failures, code, out, err)
+                self.assertEqual(got, expected, f"lean to {target}: expected {expected!r}, observed {got!r}")
+
+    def test_lakefile_that_is_a_symlink_in_a_loop_is_one_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root, lean=LEAN_FILE, row=ROW, test=TEST_FILE)
+            lakefile = root / "lean" / "lakefile.lean"
+            lakefile.unlink()
+            os.symlink("lakefile.lean", lakefile)
+            failures = ctm.check(root)
+            code, out, err = main_output(["check_theorem_map.py", str(root)])
+        line = f"{lakefile}: cannot be read (OSError)"
+        expected = ([line], 1, f"{line}\ncheck_theorem_map: 1 failure(s)\n", "")
+        self.assertEqual((failures, code, out, err), expected, f"expected {expected!r}, observed {(failures, code, out, err)!r}")
+
+    def test_lean_that_cannot_be_examined_keeps_its_line_beside_a_failure_of_another_path(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on the folder `lean`, and the Cargo.toml of the
+        member holds no `[lints]` table."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root, lean=None, row=None, test=None, cargo='[package]\nname = "x"\n')
+            with denied_path(root / "lean"):
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = [f"crates/x/{NO_LINTS}", "lean: cannot be read (PermissionError)"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_lean_that_cannot_be_examined_keeps_its_line_beside_a_failure_whose_path_starts_with_its_text(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on the folder `lean`, and lean-bridge.toml, whose
+        path starts with the text of the path of `lean`, holds an unknown key."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root, lean=None, row=None, test=None)
+            (root / FACTS).write_text("other = 1\n", encoding="utf-8")
+            starts = str(root / FACTS).startswith(str(root / "lean"))
+            with denied_path(root / "lean"):
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        self.assertTrue(starts, f"expected the path of {FACTS} to start with the text of the path of lean")
+        expected = [f"{FACTS}: unknown key `other`; {KEYS}", "lean: cannot be read (PermissionError)"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_line_of_library_names_stays_beside_a_failure_whose_path_starts_with_the_text_of_its_subject(self) -> None:
+        """In the first row the lakefile holds no line of `Demo`, and the file `lean/lakefile.lean.rs` holds a
+        tag. In the second, `library_names` is patched to give a line of `lean`, and lean-bridge.toml holds an
+        unknown key."""
+        unfit = "lean/lakefile.lean: 0 lean_lib line(s) with the name `Demo`, expected exactly 1"
+        with self.subTest(subject="lean/lakefile.lean"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root, lean=None, row=None, test=None)
+            write_tree(root, {"lean/lakefile.lean": "lean_lib «DemoTest»\n", "lean/lakefile.lean.rs": WITNESS})
+            failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+            expected = [f"lean/lakefile.lean.rs: {STRAY}", unfit]
+            self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+        with self.subTest(subject="lean"), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root, lean=None, row=None, test=None)
+            (root / FACTS).write_text("other = 1\n", encoding="utf-8")
+            line = f"{root / 'lean'}: not readable: Permission denied"
+            with mock.patch.object(ctm.lakefile_names, "library_names", return_value=(None, line)):
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+            expected = [f"{FACTS}: unknown key `other`; {KEYS}", "lean: not readable: Permission denied"]
+            self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
     def test_folder_that_cannot_be_listed_fails(self) -> None:
         """`os.scandir` is patched to raise `PermissionError` on the one folder `docs`."""
         real = os.scandir
@@ -1544,24 +1691,25 @@ class CheckTheoremMap(unittest.TestCase):
         self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
 
     def test_folder_inside_a_witness_folder_that_cannot_be_listed_fails_once(self) -> None:
-        """`os.scandir` is patched to raise `PermissionError` on the one folder `closed` of the witness
-        folder."""
+        """`os.scandir` is patched to raise `PermissionError` on the one folder `closed`, which is one level and
+        then two levels below the witness folder."""
         real = os.scandir
-        closed = "crates/x/tests/formalization_lean/closed"
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            build(root, lean=LEAN_FILE, row=ROW, test=TEST_FILE, others={"closed/w.rs": WITNESS})
-            denied = str(root / closed)
+        for below in ("closed", "deep/closed"):
+            closed = f"crates/x/tests/formalization_lean/{below}"
+            with self.subTest(below=below), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                build(root, lean=LEAN_FILE, row=ROW, test=TEST_FILE, others={f"{below}/w.rs": WITNESS})
+                denied = str(root / closed)
 
-            def scandir(path: object = ".") -> object:
-                if str(path) == denied:
-                    raise PermissionError(13, "Permission denied", denied)
-                return real(path)
+                def scandir(path: object = ".") -> object:
+                    if str(path) == denied:
+                        raise PermissionError(13, "Permission denied", denied)
+                    return real(path)
 
-            with mock.patch.object(ctm.os, "scandir", scandir):
-                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
-        expected = [f"{closed}: cannot be read (PermissionError)"]
-        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+                with mock.patch.object(ctm.os, "scandir", scandir):
+                    failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                expected = [f"{closed}: cannot be read (PermissionError)"]
+                self.assertEqual(failures, expected, f"{below}: expected {expected}, observed {failures}")
 
     def test_witness_folder_of_a_member_that_is_a_symlink_fails_once_and_no_file_behind_it_is_read(self) -> None:
         witness = "crates/x/tests/formalization_lean"
@@ -1580,12 +1728,18 @@ class CheckTheoremMap(unittest.TestCase):
         self.assertEqual(reads, [], f"expected no read of a file behind the symlink, observed {reads}")
 
     def broken_witness_failures(
-        self, kind: str, row: str | None = None, cargo: str = CARGO, files: dict[str, str] | None = None
+        self,
+        kind: str,
+        row: str | None = None,
+        cargo: str = CARGO,
+        files: dict[str, str] | None = None,
+        link: str = LINKED,
     ) -> list[str]:
         """The failures of the tree of `build` with the row `row`, or no row, the member Cargo.toml `cargo`
         and each text of `files`, with no theorem, whose witness folder is a symlink of the kind `kind`:
-        `dangling`, `loop` (to itself), `file` (to a file that holds a tag) or `denied`. For `denied`,
-        `os.stat` is patched to raise `PermissionError` on each path below the folder that holds the target.
+        `dangling`, `loop` (to itself), `file` (to a file that holds a tag), `folder` or `denied`. For
+        `denied`, `os.stat` is patched to raise `PermissionError` on each path below the folder that holds
+        the target. With `link`, the symlink is at that path under the root in place of the witness folder.
         A `src/lib.rs` of the member holds a tag, so each run has one failure of another rule."""
         real = os.stat
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
@@ -1594,10 +1748,10 @@ class CheckTheoremMap(unittest.TestCase):
             build(root, lean=None, row=row, test=None, cargo=cargo)
             write_tree(root, {"crates/x/src/lib.rs": WITNESS} | (files or {}))
             write_tree(closed, {"w/main.rs": WITNESS, "file": WITNESS})
-            witness = root / LINKED
+            witness = root / link
             witness.parent.mkdir(exist_ok=True)
-            targets = {"dangling": "missing", "loop": "formalization_lean", "file": closed / "file", "denied": closed / "w"}
-            os.symlink(targets[kind], witness)
+            targets = {"dangling": "missing", "loop": witness.name, "file": closed / "file", "denied": closed / "w"}
+            os.symlink(targets.get(kind, closed / "w"), witness)
 
             def denied(path: object, *args: object, **kw: object) -> os.stat_result:
                 if isinstance(path, (str, Path)) and kw.get("follow_symlinks", True):
@@ -1621,13 +1775,102 @@ class CheckTheoremMap(unittest.TestCase):
         for kind, reason in LINK_REASONS:
             with self.subTest(kind=kind):
                 failures = self.broken_witness_failures(kind, row=f"| Sample.w | {LINKED}/main.rs::w | — |\n")
-                what = "cannot be read (PermissionError)" if kind == "denied" else "does not exist"
+                unexamined = {"denied": "cannot be read (PermissionError)", "loop": "cannot be read (OSError)"}
+                what = unexamined.get(kind, "does not exist")
                 expected = [
                     f"{LINKED}: {reason}",
                     f"crates/x/src/lib.rs: {STRAY}",
                     f"THEOREM_MAP.md:5: `{LINKED}/main.rs` {what}",
                 ]
                 self.assertEqual(failures, expected, f"{kind}: expected {expected}, observed {failures}")
+
+    def test_tests_folder_that_is_a_symlink_to_no_folder_fails_once_with_or_without_a_row_or_a_test_table(self) -> None:
+        tests = "crates/x/tests"
+        row = f"| Sample.w | {LINKED}/main.rs::w | — |\n"
+        named = CARGO + '\n[[test]]\nname = "formalization_lean"\n'
+        pathed = CARGO + '\n[[test]]\nname = "z"\npath = "tests/formalization_lean/main.rs"\n'
+        missing, unexamined = "does not exist", "cannot be read (OSError)"
+        for kind, lines, what in (
+            ("dangling", [f"{tests}: is a symlink whose target cannot be read (FileNotFoundError)"], missing),
+            ("loop", [f"{tests}: is a symlink whose target cannot be read (OSError)"], unexamined),
+            ("file", [], missing),
+            ("folder", [f"{tests}: is a symlink to a folder, which the tag search does not follow"], missing),
+        ):
+            for cargo in (CARGO, named, pathed):
+                with self.subTest(kind=kind, cargo=cargo):
+                    failures = self.broken_witness_failures(kind, cargo=cargo, link=tests)
+                    expected = [*lines, f"crates/x/src/lib.rs: {STRAY}"]
+                    self.assertEqual(failures, expected, f"{kind}: expected {expected}, observed {failures}")
+            with self.subTest(kind=kind, row=row):
+                failures = self.broken_witness_failures(kind, row=row, link=tests)
+                expected = [*lines, f"crates/x/src/lib.rs: {STRAY}", f"THEOREM_MAP.md:5: `{LINKED}/main.rs` {what}"]
+                self.assertEqual(failures, expected, f"{kind}: expected {expected}, observed {failures}")
+
+    def test_path_that_cannot_be_examined_is_one_line_and_nothing_behind_it_is_read(self) -> None:
+        """`os.stat`, or with `link` `os.lstat`, is patched to raise `PermissionError` on the one path of each
+        row. The witness folder of its two rows holds a `main.rs` that is not UTF-8 and a file with a tag, and
+        the folder `docs` and the folder `deep` hold a file with a tag."""
+        star = '[workspace]\nmembers = ["crates/*"]\n'
+        witness = "crates/x/tests/formalization_lean"
+        for where, link, workspace, files in (
+            ("Cargo.toml", False, WORKSPACE, {}),
+            ("crates/x/Cargo.toml", False, WORKSPACE, {}),
+            ("THEOREM_MAP.md", False, WORKSPACE, {}),
+            ("lean", False, WORKSPACE, {}),
+            ("lean", True, WORKSPACE, {}),
+            ("docs", True, WORKSPACE, {"docs/w.rs": WITNESS}),
+            (f"{witness}/deep", True, WORKSPACE, {f"{witness}/deep/w.rs": WITNESS}),
+            (witness, True, WORKSPACE, {f"{witness}/w.rs": WITNESS}),
+            (witness, False, WORKSPACE, {f"{witness}/w.rs": WITNESS}),
+            ("crates", False, star, {}),
+            ("crates/x", False, star, {}),
+            ("crates/notes.d/Cargo.toml", False, star, {"crates/notes.d/Cargo.toml": CARGO}),
+            ("crates/x/tests", False, WORKSPACE, {"crates/x/tests/notes.txt": ""}),
+            ("crates/x/tests", True, WORKSPACE, {"crates/x/tests/notes.txt": ""}),
+        ):
+            with self.subTest(where=where, link=link), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                build(root, lean=None, row=None, test=None, workspace=workspace)
+                write_tree(root, files)
+                if where == witness:
+                    (root / witness / "main.rs").write_bytes(b"\xff")
+                unopened = AssertionError("the lakefile was read") if where == "lean" else None
+                with (
+                    denied_path(root / where, link=link),
+                    mock.patch.object(ctm.lakefile_names, "read", side_effect=unopened, wraps=ctm.lakefile_names.read),
+                ):
+                    failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                    code, out, err = main_output(["check_theorem_map.py", str(root)])
+                expected = [f"{where}: cannot be read (PermissionError)"]
+                self.assertEqual(failures, expected, f"{where}: expected {expected}, observed {failures}")
+                printed = f"{root / where}: cannot be read (PermissionError)\ncheck_theorem_map: 1 failure(s)\n"
+                self.assertEqual((code, out, err), (1, printed, ""), f"{where}: observed {(code, out, err)!r}")
+
+    def test_tests_folder_that_cannot_be_examined_is_one_line_and_its_witness_folder_is_not_examined(self) -> None:
+        """`os.lstat` is patched to raise `PermissionError` on the `tests` folder of the member and on its
+        witness folder, which holds a file with a tag."""
+        witness = "crates/x/tests/formalization_lean"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root, lean=None, row=None, test=None)
+            write_tree(root, {f"{witness}/w.rs": WITNESS})
+            with denied_path(root / "crates/x/tests", link=True), denied_path(root / witness, link=True):
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = ["crates/x/tests: cannot be read (PermissionError)"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
+
+    def test_folder_of_another_name_whose_cargo_toml_cannot_be_examined_is_one_line_and_no_member(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on the Cargo.toml of the folder `crates/notes.d`,
+        whose witness folder holds a file with a tag."""
+        tagged = "crates/notes.d/tests/formalization_lean/w.rs"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root, lean=None, row=None, test=None, workspace='[workspace]\nmembers = ["crates/*"]\n')
+            write_tree(root, {"crates/notes.d/Cargo.toml": CARGO, tagged: WITNESS})
+            with denied_path(root / "crates/notes.d/Cargo.toml"):
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = ["crates/notes.d/Cargo.toml: cannot be read (PermissionError)", f"{tagged}: {STRAY}"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
 
     def test_module_of_another_test_target_behind_a_symlink_that_cannot_be_examined_is_not_read(self) -> None:
         for source in ("mod formalization_lean { mod main; }\n", '#[path = "formalization_lean/main.rs"]\nmod b;\n'):
@@ -1666,6 +1909,8 @@ class CheckTheoremMap(unittest.TestCase):
             ("loop as a module", {f"{tests}/deep/main.rs": "mod l;\n"}, CARGO, "deep/l.rs", [loop_line.format(f"{tests}/deep/l.rs")]),
             ("loop as a target", {}, CARGO, "l.rs", [loop_line.format(f"{tests}/l.rs")]),
             ("loop as a named target", {}, CARGO + '\n[[test]]\nname = "l"\n', "l.rs", [loop_line.format(f"{tests}/l.rs")]),
+            ("loop as the folder of a named target", {}, CARGO + '\n[[test]]\nname = "l"\n', "l", [loop_line.format(f"{tests}/l/main.rs"), loop_line.format(f"{tests}/l")]),
+            ("loop as a target path", {}, CARGO + '\n[[test]]\nname = "z"\npath = "tests/l"\n', "l", [loop_line.format(f"{tests}/l")]),
             ("path that does not exist", {f"{tests}/other.rs": '#[path = "gone.rs"]\nmod b;\n#[path = "other.rs/c.rs"]\nmod c;\n'}, CARGO, None, []),
         ):
             with self.subTest(what=what), tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
@@ -1687,6 +1932,37 @@ class CheckTheoremMap(unittest.TestCase):
                 with mock.patch.object(os, "stat", denied):
                     failures = [f.replace(f"{root}/", "").replace(str(closed), "OUT") for f in ctm.check(root)]
                 self.assertEqual(sorted(failures), sorted(expected), f"{what}: expected {expected}, observed {failures}")
+
+    def test_test_table_path_with_a_nul_character_gives_the_lines_of_a_path_that_is_not_there(self) -> None:
+        witness = "crates/x/tests/formalization_lean"
+        off = CARGO + "autotests = false\n"
+        unreached = [
+            "crates/x/Cargo.toml: autotests = false and no [[test]] table holds the THEOREM_MAP witnesses",
+            f"{witness}/sample_tests.rs: {UNREACHED}",
+        ]
+        for cargo, expected in ((CARGO, []), (off, unreached)):
+            for path in ("tests/gone.rs", "tests/a\\u0000b.rs"):
+                with self.subTest(cargo=cargo, path=path), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp).resolve()
+                    build(root, lean=LEAN_FILE, row=ROW, test=TEST_FILE, cargo=f'{cargo}\n[[test]]\nname = "z"\npath = "{path}"\n')
+                    named = tomllib.loads((root / MEMBER / "Cargo.toml").read_text(encoding="utf-8"))["test"][0]["path"]
+                    self.assertEqual("\x00" in named, "u0000" in path, f"{path}: the table names {named!r}")
+                    failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+                    self.assertEqual(failures, expected, f"{path}: expected {expected}, observed {failures}")
+
+    def test_tests_folder_that_cannot_be_examined_is_one_line_when_a_target_of_another_member_names_it(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on the `tests` folder of the member `crates/x`, which
+        a `[[test]]` table of the member `crates/y` names as its `path`."""
+        workspace = '[workspace]\nmembers = ["crates/x", "crates/y"]\n'
+        table = CARGO + '\n[[test]]\nname = "z"\npath = "../x/tests"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root, lean=None, row=None, test=None, workspace=workspace)
+            write_tree(root, {"crates/x/tests/notes.txt": "", "crates/y/Cargo.toml": table})
+            with denied_path(root / "crates/x/tests"):
+                failures = [f.replace(f"{root}/", "") for f in ctm.check(root)]
+        expected = ["crates/x/tests: cannot be read (PermissionError)"]
+        self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
 
     def test_member_whose_witness_folder_links_to_that_of_another_member_does_not_change_the_other_member(self) -> None:
         witness = "crates/y/tests/formalization_lean"
@@ -2289,6 +2565,23 @@ class ForbiddenText(unittest.TestCase):
                 expected = [f"{FACTS}: {line}"]
                 self.assertEqual(failures, expected, f"expected {expected}, observed {failures}")
 
+    def test_path_of_the_file_that_cannot_be_examined_is_one_failure_and_adds_no_text(self) -> None:
+        """`os.lstat` is patched to raise `PermissionError` on lean-bridge.toml, which holds the text `lane-y`
+        of a line of the witness file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root, lean=LEAN_FILE, row=ROW, test="// not in the lane-y lane\n" + TEST_FILE)
+            (root / FACTS).write_text(FACTS_ONE, encoding="utf-8")
+            with denied_path(root / FACTS, link=True):
+                facts = ctm.repo_facts(root)
+                failures = ctm.check(root)
+                code, out, err = main_output(["check_theorem_map.py", str(root)])
+            line = f"{root / FACTS}: cannot be read (PermissionError)"
+        expected = ({"witness_forbidden_text": [], "stack_libraries": []}, line)
+        self.assertEqual(facts, expected, f"repo_facts: expected {expected!r}, observed {facts!r}")
+        printed = (1, f"{line}\ncheck_theorem_map: 1 failure(s)\n", "")
+        self.assertEqual((failures, (code, out, err)), ([line], printed), f"observed {(failures, (code, out, err))!r}")
+
     def test_cfg_rule_runs_when_the_file_has_a_failure(self) -> None:
         failures = self.failures("other = 1\n", "// cfg lane-y\n" + TEST_FILE)
         expected = [f"{FACTS}: unknown key `other`; {KEYS}", "sample_tests.rs:1: contains the text `cfg`"]
@@ -2385,6 +2678,171 @@ class ForbiddenText(unittest.TestCase):
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
 
+class ModelRoot(unittest.TestCase):
+    FORM = (
+        "`model_root` is not one or more segments joined by `/`, each a letter of `A-Za-z`, a digit or `_` and "
+        "then zero or more of those, `-` and `.`, the first other than `lean` and `scripts`"
+    )
+    EMPTY = {"witness_forbidden_text": [], "stack_libraries": []}
+
+    def read(self, facts: str | None) -> tuple[tuple[str | None, str | None], tuple[dict[str, list[str]], str | None], tuple[int, str, str]]:
+        """`ctm.model_root`, `ctm.repo_facts` and the exit code, stdout and stderr of the command line, for the
+        tree of `build` with the covered theorem and with `facts` as the text of `lean-bridge.toml`; `None`
+        writes no such file. The path of the root and a `/` are cut from each text."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            build(root, lean=LEAN_FILE, row=ROW, test=TEST_FILE)
+            if facts is not None:
+                (root / FACTS).write_text(facts, encoding="utf-8")
+            model, failure = ctm.model_root(root)
+            lists, unfit = ctm.repo_facts(root)
+            code, out, err = main_output(["check_theorem_map.py", str(root)])
+        cut = f"{root}/"
+        return (
+            (model, None if failure is None else failure.replace(cut, "")),
+            (lists, None if unfit is None else unfit.replace(cut, "")),
+            (code, out.replace(cut, ""), err),
+        )
+
+    def test_key_model_root_of_the_form_is_given_and_adds_no_line(self) -> None:
+        ok = (0, "check_theorem_map: ok (1 theorem(s), 1 row(s), 0 forbidden text(s))\n", "")
+        for value in ("model", "crates/x/model", "a.b/c-d_e", "Lean", "x/lean", "x/scripts", "_m", "9", "m.", "src", "a/b/c/d"):
+            with self.subTest(value=value):
+                got = self.read(f'model_root = "{value}"\n')
+                expected = ((value, None), (self.EMPTY, None), ok)
+                self.assertEqual(got, expected, f"{value!r}: expected {expected!r}, observed {got!r}")
+        facts = 'stack_libraries = ["Upstream"]\nmodel_root = "model"\nwitness_forbidden_text = ["lane-y"]\n'
+        got = self.read(facts)
+        lists = {"witness_forbidden_text": ["lane-y"], "stack_libraries": ["Upstream"]}
+        expected = (("model", None), (lists, None), (0, "check_theorem_map: ok (1 theorem(s), 1 row(s), 1 forbidden text(s))\n", ""))
+        self.assertEqual(got, expected, f"three keys: expected {expected!r}, observed {got!r}")
+
+    def test_file_with_no_key_model_root_gives_none_and_no_failure(self) -> None:
+        for facts in (None, "", "# model_root\n", FACTS_ONE, 'stack_libraries = ["model_root"]\n'):
+            with self.subTest(facts=facts):
+                got = self.read(facts)[0]
+                self.assertEqual(got, (None, None), f"{facts!r}: expected (None, None), observed {got!r}")
+
+    def test_another_value_under_model_root_is_one_line_that_names_the_file(self) -> None:
+        line = f"{FACTS}: {self.FORM}"
+        for value in (
+            "1",
+            "true",
+            '["model"]',
+            '""',
+            '"/model"',
+            '"model/"',
+            '"a//b"',
+            '"."',
+            '".."',
+            '"a/../b"',
+            '"a/./b"',
+            '"lean"',
+            '"lean/x"',
+            '"scripts"',
+            '"scripts/x"',
+            '".github"',
+            '".github/x"',
+            '".x"',
+            '"a/.x"',
+            '"-x"',
+            '"a/-x"',
+            '"a b"',
+            "'a\\b'",
+            "'a\"b'",
+            '"a\'b"',
+            '"a*"',
+            '"é"',
+            '"model\\n"',
+            '"model\\t"',
+            '{ path = "model" }',
+        ):
+            with self.subTest(value=value):
+                got = self.read(f"model_root = {value}\n")
+                expected = ((None, line), (self.EMPTY, line), (1, f"{line}\ncheck_theorem_map: 1 failure(s)\n", ""))
+                self.assertEqual(got, expected, f"{value}: expected {expected!r}, observed {got!r}")
+
+    def test_unfit_model_root_and_unfit_lists_are_one_line_and_each_list_is_empty(self) -> None:
+        witness = "`witness_forbidden_text` is not a list of strings that are not empty"
+        stack = "`stack_libraries` is not a list of strings that are not empty"
+        for facts, text in (
+            ('model_root = "lean"\nstack_libraries = "Upstream"\n', f"{stack}; {self.FORM}"),
+            ('model_root = 1\nwitness_forbidden_text = [1]\nstack_libraries = [1]\n', f"{witness}; {stack}; {self.FORM}"),
+            ('model_root = "model"\nwitness_forbidden_text = "lane-y"\n', witness),
+            ('model_root = "lean"\nwitness_forbidden_text = ["lane-y"]\nstack_libraries = ["Upstream"]\n', self.FORM),
+        ):
+            with self.subTest(facts=facts):
+                got = self.read(facts)[:2]
+                line = f"{FACTS}: {text}"
+                expected = ((None, line), (self.EMPTY, line))
+                self.assertEqual(got, expected, f"{facts!r}: expected {expected!r}, observed {got!r}")
+
+    def test_failure_of_the_file_gives_no_model_root(self) -> None:
+        for facts, line in (
+            ('model_root = "model"\nother = 1\n', f"{FACTS}: unknown key `other`; {KEYS}"),
+            ('model_roots = ["model"]\n', f"{FACTS}: unknown key `model_roots`; {KEYS}"),
+            ('[model]\nroot = "model"\n', f"{FACTS}: unknown key `model`; {KEYS}"),
+        ):
+            with self.subTest(facts=facts):
+                got = self.read(facts)[:2]
+                expected = ((None, line), (self.EMPTY, line))
+                self.assertEqual(got, expected, f"{facts!r}: expected {expected!r}, observed {got!r}")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / FACTS).mkdir()
+            got = ctm.model_root(root)
+        expected = (None, f"{root / FACTS}: cannot be read (IsADirectoryError)")
+        self.assertEqual(got, expected, f"a folder: expected {expected!r}, observed {got!r}")
+
+    def alone(self, facts: str | bytes | None) -> tuple[tuple[object, object], tuple[object, object, object], tuple[object, object]]:
+        """What `ctm.model_root_alone`, `ctm.read_facts` without `lists` and `ctm.model_root` give for a root
+        whose `lean-bridge.toml` holds `facts`; `None` writes no such file. The path of the root and a `/` are
+        cut from each failure."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            if isinstance(facts, bytes):
+                (root / FACTS).write_bytes(facts)
+            elif facts is not None:
+                (root / FACTS).write_text(facts, encoding="utf-8")
+            got = (ctm.model_root_alone(root), ctm.read_facts(root, lists=False), ctm.model_root(root))
+        cut = f"{root}/"
+        return tuple(tuple(item.replace(cut, "") if isinstance(item, str) else item for item in part) for part in got)
+
+    def test_model_root_alone_gives_the_key_and_no_line_for_a_list_of_another_form(self) -> None:
+        stack = "`stack_libraries` is not a list of strings that are not empty"
+        witness = "`witness_forbidden_text` is not a list of strings that are not empty"
+        for facts, model, line in (
+            ('stack_libraries = "x"\n', None, stack),
+            ("witness_forbidden_text = [1]\n", None, witness),
+            ('model_root = "model"\nstack_libraries = "x"\n', "model", stack),
+            ('model_root = "a/b"\nwitness_forbidden_text = "lane-y"\nstack_libraries = [""]\n', "a/b", f"{witness}; {stack}"),
+        ):
+            with self.subTest(facts=facts):
+                got = self.alone(facts)
+                expected = ((model, None), (self.EMPTY, model, None), (None, f"{FACTS}: {line}"))
+                self.assertEqual(got, expected, f"{facts!r}: expected {expected!r}, observed {got!r}")
+
+    def test_model_root_alone_gives_each_other_line_of_the_file_and_reads_no_list(self) -> None:
+        with self.assertRaises(tomllib.TOMLDecodeError) as raised:
+            tomllib.loads("model_root =\n")
+        for facts, line in (
+            ('model_root = "lean"\nstack_libraries = "x"\n', self.FORM),
+            ('model_root = 1\nwitness_forbidden_text = [1]\n', self.FORM),
+            ('stack_libraries = "x"\nother = 1\n', f"unknown key `other`; {KEYS}"),
+            ("model_root =\n", f"not valid TOML: {raised.exception}"),
+            (b"\xff", "is not UTF-8"),
+        ):
+            with self.subTest(facts=facts):
+                got = self.alone(facts)[:2]
+                expected = ((None, f"{FACTS}: {line}"), (self.EMPTY, None, f"{FACTS}: {line}"))
+                self.assertEqual(got, expected, f"{facts!r}: expected {expected!r}, observed {got!r}")
+        for facts, model in ((None, None), ("", None), ('model_root = "model"\nstack_libraries = ["Upstream"]\nwitness_forbidden_text = ["lane-y"]\n', "model")):
+            with self.subTest(facts=facts):
+                got = self.alone(facts)
+                expected = ((model, None), (self.EMPTY, model, None), (model, None))
+                self.assertEqual(got, expected, f"{facts!r}: expected {expected!r}, observed {got!r}")
+
+
 class CommandLine(unittest.TestCase):
     def test_two_arguments_exit_2_with_the_usage_line(self) -> None:
         got = main_output(["check_theorem_map.py", "root", "more"])
@@ -2408,6 +2866,14 @@ class CommandLine(unittest.TestCase):
             link.symlink_to(real, target_is_directory=True)
             got = main_output(["check_theorem_map.py", str(link)])
         expected = (1, f"{real / 'THEOREM_MAP.md'}: missing\ncheck_theorem_map: 1 failure(s)\n", "")
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_given_root_that_is_a_symlink_in_a_loop_is_one_line(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp).resolve() / "rootloop"
+            loop.symlink_to("rootloop")
+            got = main_output(["check_theorem_map.py", str(loop)])
+        expected = (1, f"{loop / 'THEOREM_MAP.md'}: cannot be read (OSError)\ncheck_theorem_map: 1 failure(s)\n", "")
         self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
     def test_character_that_stdout_cannot_encode_is_printed_as_an_escape(self) -> None:

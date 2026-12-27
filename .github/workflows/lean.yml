@@ -40,13 +40,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Cache the elan toolchain
         id: elan-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.elan
           key: elan-0e36a07b-${{ hashFiles('lean/lean-toolchain') }}
@@ -62,7 +62,7 @@ jobs:
         if: steps.elan-cache.outputs.cache-hit != 'true'
         run: elan toolchain install "$(cat lean/lean-toolchain)"
       - name: Cache lean/.lake/packages (dependencies and Mathlib oleans)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: lean/.lake/packages
           key: lake-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json') }}

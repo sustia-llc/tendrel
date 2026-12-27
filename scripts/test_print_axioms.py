@@ -15,7 +15,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import print_axioms as pa  # noqa: E402
-from test_lakefile_names import ascii_stdout, linked_lean, linked_script, tree_bytes, write_lakefile  # noqa: E402
+from test_lakefile_names import ascii_stdout, denied, linked_lean, linked_script, tree_bytes, write_lakefile  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 LIB = "Demo"
@@ -707,6 +707,22 @@ class MapRows(unittest.TestCase):
         expected = (0, ["lean/Demo: is a symlink to a folder, which the walk of lean/ does not follow"], [], ["Demo"])
         self.assertEqual(got, expected, f"expected {expected}, observed {got}")
 
+    def test_symlink_in_a_loop_under_lean_is_one_line_and_no_lake_runs(self) -> None:
+        calls: list[list[str]] = []
+        with mock.patch.object(pa, "run_lake", lake_stale(calls)), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            write_lakefile(root)
+            (root / "lean" / "Demo.lean").write_text("", encoding="utf-8")
+            (root / "lean" / "Demo").mkdir()
+            os.symlink("Loop", root / "lean" / "Demo" / "Loop")
+            (root / "THEOREM_MAP.md").write_text(TABLE_HEAD, encoding="utf-8")
+            count, failures = pa.check(root)
+            code, out, err = main_output(["print_axioms.py", str(root)])
+            got = (count, failures, code, out, err, calls)
+            line = f"{root / 'lean' / 'Demo' / 'Loop'}: cannot be read (OSError)"
+        expected = (0, [line], 1, f"{line}\nprint_axioms: 1 failure(s) over 0 constant(s)\n", "", [])
+        self.assertEqual(got, expected, f"expected {expected}, observed {got}")
+
     def test_lean_that_is_a_symlink_to_a_folder_is_one_line_and_nothing_behind_it_is_read(self) -> None:
         calls: list[list[str]] = []
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as other:
@@ -747,6 +763,37 @@ class MapRows(unittest.TestCase):
             count, failures = pa.check(root)
             got = (count, [f.replace(f"{root}/", "") for f in failures])
         expected = (2, ["lean/DemoLint.lean: is not UTF-8"])
+        self.assertEqual(got, expected, f"expected {expected}, observed {got}")
+
+    def test_theorem_map_that_cannot_be_examined_is_one_line_and_has_no_row(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on THEOREM_MAP.md."""
+        output = f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\n"
+        with mock.patch.object(pa, "run_lake", lake_ok(output)), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_lakefile(root)
+            (root / "lean" / "Demo.lean").write_text("", encoding="utf-8")
+            (root / "THEOREM_MAP.md").write_text(TABLE_HEAD + "| Demo.gone | x | y |\n", encoding="utf-8")
+            with denied(root / "THEOREM_MAP.md"):
+                count, failures = pa.check(root)
+            got = (count, [f.replace(f"{root}/", "") for f in failures])
+        expected = (0, ["THEOREM_MAP.md: cannot be read (PermissionError)"])
+        self.assertEqual(got, expected, f"expected {expected}, observed {got}")
+
+    def test_module_file_that_cannot_be_examined_is_one_line(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on lean/DemoLint.lean."""
+        output = f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nMODULE\tDemoLint\n" + "".join(
+            f"CONST\tDemo.Linter.{name}\tDemoLint\tfalse\t-\t\t\n" for name in ("allowedAxioms", "other")
+        )
+        with mock.patch.object(pa, "run_lake", lake_ok(output)), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_lakefile(root)
+            (root / "lean" / "Demo.lean").write_text("", encoding="utf-8")
+            (root / "lean" / "DemoLint.lean").write_text("", encoding="utf-8")
+            (root / "THEOREM_MAP.md").write_text(TABLE_HEAD, encoding="utf-8")
+            with denied(root / "lean" / "DemoLint.lean"):
+                count, failures = pa.check(root)
+            got = (count, [f.replace(f"{root}/", "") for f in failures])
+        expected = (2, ["lean/DemoLint.lean: cannot be read (PermissionError)"])
         self.assertEqual(got, expected, f"expected {expected}, observed {got}")
 
     def test_lines_of_a_module_file_are_the_texts_between_newline_characters(self) -> None:
@@ -1120,6 +1167,303 @@ class LibraryName(unittest.TestCase):
         failures = pa.evaluate(pa.parse_output(f"{CONTRACT_ROW}\nALLOWED\t\nMODULE\tOther\n"), ["Other"], [], set(), "Other")
         expected = ["Other.Linter.allowedAxioms is empty"]
         self.assertEqual(failures, expected, f"expected {expected!r}, observed {failures!r}")
+
+
+GEN_KIND = "(a constant of a `DemoGen` / `DemoGen.*` module has none of: opaque, unsafe, partial, implemented_by, extern)"
+MODEL_OUTPUT = f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\nMODULE\tDemoGen\nMODULE\tDemoLint\n"
+IN_MODEL_ROOT = "a root that holds MODEL_MAP.md is a model root, which holds no THEOREM_MAP.md"
+
+
+def model_lakefile(lib: str = "Demo", gen_lines: int = 1) -> str:
+    """The text of a Lake configuration file with `gen_lines` library lines of the name `lib` followed by
+    `Gen`, and then the library lines of `lakefile_text(lib)`."""
+    return "import Lake\nopen Lake DSL\n\n" + f"lean_lib «{lib}Gen»\n\n" * gen_lines + f"lean_lib «{lib}»\n\nlean_lib «{lib}Lint»\n\nlean_lib «{lib}Test»\n"
+
+
+def model_tree(root: Path, gen_lines: int = 1, model_map: bool = True) -> None:
+    """Writes into `root` the lakefile `model_lakefile("Demo", gen_lines)`, an empty `lean/Demo.lean` and
+    `lean/DemoGen.lean` and, with `model_map`, an empty `MODEL_MAP.md`."""
+    (root / "lean").mkdir()
+    (root / "lean" / "lakefile.lean").write_text(model_lakefile("Demo", gen_lines), encoding="utf-8")
+    (root / "lean" / "Demo.lean").write_text("", encoding="utf-8")
+    (root / "lean" / "DemoGen.lean").write_text("", encoding="utf-8")
+    if model_map:
+        (root / "MODEL_MAP.md").write_text("", encoding="utf-8")
+
+
+class ModelRoot(unittest.TestCase):
+    def checked(self, root: Path, output: str = MODEL_OUTPUT) -> tuple[int, list[str]]:
+        """`pa.check(root)` with a `run_lake` that exits 0 and gives `output` for the probe; the path of `root`
+        and a `/` are left out of each failure."""
+        with mock.patch.object(pa, "run_lake", lake_ok(output)):
+            count, failures = pa.check(root)
+        return count, [f.replace(f"{root}/", "") for f in failures]
+
+    def test_model_root_has_no_missing_map_line_and_a_root_with_neither_file_has_it(self) -> None:
+        for model_map, expected in ((True, (0, [])), (False, (0, ["THEOREM_MAP.md: missing"]))):
+            with self.subTest(model_map=model_map), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                model_tree(root, model_map=model_map)
+                got = self.checked(root)
+                self.assertEqual(got, expected, f"MODEL_MAP.md {model_map}: expected {expected!r}, observed {got!r}")
+
+    def test_root_whose_model_map_is_a_folder_is_a_library_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            model_tree(root, model_map=False)
+            (root / "MODEL_MAP.md").mkdir()
+            calls: list[list[str]] = []
+            with mock.patch.object(pa, "run_lake", lake_stale(calls)):
+                _, failures = pa.check(root)
+        got = (calls, failures[1:])
+        expected = ([["build", "--no-build", "Demo", "DemoLint"]], [f"{root / 'THEOREM_MAP.md'}: missing"])
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_model_root_that_holds_a_theorem_map_is_one_line_and_its_rows_are_not_read(self) -> None:
+        table = TABLE_HEAD + "| Demo.gone | x | y |\n| mathlib:Foo.bar | — | — |\n| broken row |\n"
+        for kind in ("file", "folder", "dangling symlink", "symlink to a file"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                model_tree(root)
+                path = root / "THEOREM_MAP.md"
+                if kind == "file":
+                    path.write_text(table, encoding="utf-8")
+                elif kind == "folder":
+                    path.mkdir()
+                elif kind == "dangling symlink":
+                    os.symlink(root / "nothing.md", path)
+                else:
+                    (root / "other.md").write_text(table, encoding="utf-8")
+                    os.symlink(root / "other.md", path)
+                probes: list[str] = []
+
+                def fake_run_lake(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+                    if args[0] == "env":
+                        probes.append(Path(args[2]).read_text(encoding="utf-8"))
+                    return subprocess.CompletedProcess(["lake", *args], 0, MODEL_OUTPUT if args[0] == "env" else "", "")
+
+                with mock.patch.object(pa, "run_lake", fake_run_lake):
+                    count, failures = pa.check(root)
+                got = (count, failures, [probe.count('"Foo.bar"') for probe in probes])
+                expected = (0, [f"{path}: {IN_MODEL_ROOT}"], [0])
+                self.assertEqual(got, expected, f"{kind}: expected {expected!r}, observed {got!r}")
+
+    def test_theorem_map_of_a_model_root_that_cannot_be_examined_is_one_line(self) -> None:
+        """`os.lstat` is patched to raise `PermissionError` on THEOREM_MAP.md."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            model_tree(root)
+            with denied(root / "THEOREM_MAP.md", link=True):
+                got = self.checked(root)
+        expected = (0, ["THEOREM_MAP.md: cannot be read (PermissionError)"])
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_model_map_that_cannot_be_examined_is_one_line_before_the_lines_of_a_library_root(self) -> None:
+        """`os.stat` is patched to raise `PermissionError` on MODEL_MAP.md."""
+        unexamined = "MODEL_MAP.md: cannot be read (PermissionError)"
+        stale = f"THEOREM_MAP.md:3: `Demo.gone` {NOT_A_CONSTANT}"
+        for table, lines in ((None, ["THEOREM_MAP.md: missing"]), (TABLE_HEAD + "| Demo.gone | x | y |\n", [stale])):
+            with self.subTest(table=table), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                model_tree(root)
+                if table is not None:
+                    (root / "THEOREM_MAP.md").write_text(table, encoding="utf-8")
+                calls: list[list[str]] = []
+
+                def fake_run_lake(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+                    calls.append(args[:-1] if args[0] == "env" else args)
+                    return subprocess.CompletedProcess(["lake", *args], 0, MODEL_OUTPUT if args[0] == "env" else "", "")
+
+                with denied(root / "MODEL_MAP.md"), mock.patch.object(pa, "run_lake", fake_run_lake):
+                    count, failures = pa.check(root)
+                got = (count, [f.replace(f"{root}/", "") for f in failures], calls)
+                expected = (0, [unexamined, *lines], [["build", "--no-build", "Demo", "DemoLint"], ["env", "lean"]])
+                self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_model_root_with_no_one_library_line_of_the_generated_library_is_one_line_and_no_lake_runs(self) -> None:
+        for gen_lines in (0, 2):
+            for theorem_map in (False, True):
+                with self.subTest(gen_lines=gen_lines, theorem_map=theorem_map), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp).resolve()
+                    model_tree(root, gen_lines=gen_lines)
+                    if theorem_map:
+                        (root / "THEOREM_MAP.md").write_text(TABLE_HEAD, encoding="utf-8")
+                    calls: list[list[str]] = []
+                    with mock.patch.object(pa, "run_lake", lake_stale(calls)):
+                        got = (pa.check(root), calls)
+                    line = f"{root / 'lean' / 'lakefile.lean'}: {gen_lines} lean_lib line(s) with the name `DemoGen`, expected exactly 1"
+                    held = [f"{root / 'THEOREM_MAP.md'}: {IN_MODEL_ROOT}"] if theorem_map else []
+                    expected = ((0, [line, *held]), [])
+                    self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_library_root_with_no_library_line_of_a_generated_library_runs_lake_as_before(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            model_tree(root, gen_lines=0, model_map=False)
+            (root / "THEOREM_MAP.md").write_text(TABLE_HEAD, encoding="utf-8")
+            got = self.checked(root, f"{CONTRACT_ROW}\n{ALLOWED_ROW}\nMODULE\tDemo\n")
+        self.assertEqual(got, (0, []), f"expected {(0, [])!r}, observed {got!r}")
+
+    def test_gen_library_gives_the_name_or_the_line_of_the_lakefile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            lakefile = root / "lean" / "lakefile.lean"
+            missing = pa.gen_library(root, "Demo")
+            model_tree(root)
+            got = (missing, pa.gen_library(root, "Demo"), pa.gen_library(root, "Other"))
+        expected = (
+            (None, f"{lakefile}: missing"),
+            ("DemoGen", None),
+            (None, f"{lakefile}: 0 lean_lib line(s) with the name `OtherGen`, expected exactly 1"),
+        )
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+
+    def test_model_root_checks_the_build_of_the_generated_library_and_its_probe_imports_and_reads_it(self) -> None:
+        calls: list[list[str]] = []
+        probes: list[str] = []
+
+        def fake_run_lake(args: list[str], lean_dir: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+            calls.append(args[:-1] if args[0] == "env" else args)
+            if args[0] == "env":
+                probes.append(Path(args[2]).read_text(encoding="utf-8"))
+            return subprocess.CompletedProcess(["lake", *args], 0, MODEL_OUTPUT if args[0] == "env" else "", "")
+
+        with mock.patch.object(pa, "run_lake", fake_run_lake), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            model_tree(root)
+            got = pa.check(root)
+        self.assertEqual(got, (0, []), f"expected {(0, [])!r}, observed {got!r}")
+        expected_calls = [["build", "--no-build", "DemoGen", "Demo", "DemoLint"], ["env", "lean"]]
+        self.assertEqual(calls, expected_calls, f"expected the lake calls {expected_calls!r}, observed {calls!r}")
+        self.assertEqual(len(probes), 1, f"expected 1 probe, observed {len(probes)}")
+        imports = "import Lean.Compiler.ExternAttr\nimport DemoGen\nimport Demo\nimport DemoLint\n\n"
+        modules = "    if (`Demo).isPrefixOf m || m == `DemoLint || (`DemoGen).isPrefixOf m then\n"
+        marks = (probes[0].count(imports), probes[0].count(modules), probes[0].count("@L@"), probes[0].count("DemoGen"))
+        self.assertEqual(marks, (1, 1, 0, 2), f"expected (1, 1, 0, 2), observed {marks} in {probes[0]!r}")
+
+    def test_probe_of_a_model_root_is_the_probe_of_a_library_root_with_two_texts_replaced(self) -> None:
+        counts = [PROBE.count(old.replace("@L@", LIB)) for old, _ in pa.GEN_PROBE]
+        self.assertEqual(counts, [1, 1], f"each first text of GEN_PROBE in the probe: expected [1, 1], observed {counts}")
+        plain = pa.probe_source(["Foo.bar"], LIB)
+        expected = plain
+        for old, new in pa.GEN_PROBE:
+            expected = expected.replace(old.replace("@L@", LIB), new.replace("@L@", LIB))
+        got = pa.probe_source(["Foo.bar"], LIB, gen=True)
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
+        self.assertNotEqual(got, plain, "the probe of a model root is the probe of a library root")
+        self.assertEqual(plain.count("DemoGen"), 0, f"the probe of a library root names DemoGen: {plain!r}")
+
+    def test_stale_line_of_a_model_root_names_the_three_targets(self) -> None:
+        with mock.patch.object(pa, "run_lake", lake_stale([])), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            model_tree(root)
+            _, failures = pa.check(root)
+        expected = ["lean build is stale or missing; run `env -C lean lake build DemoGen Demo DemoLint`:\nstale"]
+        self.assertEqual(failures, expected, f"expected {expected!r}, observed {failures!r}")
+
+    def test_kind_of_a_constant_of_a_generated_module_fails_with_the_kind_line_of_that_library(self) -> None:
+        rows = (
+            row("gen.root", "unsafe", module="DemoGen"),
+            row("gen.f", "opaque", module="DemoGen.Funs"),
+            row("gen.f._unsafe_rec", "partial", "-", module="DemoGen.Funs"),
+            row("gen.g", "extern", module="DemoGen.Sub.Leaf"),
+            row("gen.unranged", "opaque,unsafe,partial,implemented_by,extern", "-", module="DemoGen.Funs"),
+            row("gen.other", "opaque", module="DemoGenX"),
+            row("gen.lint", "opaque", module="DemoLint"),
+            row("Demo.c", "implemented_by"),
+        )
+        result = probe("MODULE\tDemo", "MODULE\tDemoGen", *rows)
+        with_gen = pa.evaluate(result, ["Demo", "DemoGen"], [], set(), LIB, "DemoGen")
+        expected = [
+            f"`Demo.c`: has the kind implemented_by {NO_KIND}",
+            f"`gen.f`: has the kind opaque, partial {GEN_KIND}",
+            f"`gen.g`: has the kind extern {GEN_KIND}",
+            f"`gen.root`: has the kind unsafe {GEN_KIND}",
+        ]
+        self.assertEqual(with_gen, expected, f"with the generated library: expected {expected!r}, observed {with_gen!r}")
+        for gen in (None, "Other"):
+            with self.subTest(gen=gen):
+                without = pa.evaluate(result, ["Demo", "DemoGen"], [], set(), LIB, gen)
+                self.assertEqual(without, expected[:1], f"gen {gen!r}: expected {expected[:1]!r}, observed {without!r}")
+
+    def test_check_fails_a_generated_constant_with_a_kind_in_a_model_root_and_not_in_a_library_root(self) -> None:
+        output = MODEL_OUTPUT + "MODULE\tDemoGen.Funs\n" + "".join(
+            f"{one}\n"
+            for one in (
+                row("gen.p", "opaque", module="DemoGen.Funs"),
+                row("gen.p._unsafe_rec", "partial", "-", module="DemoGen.Funs"),
+                row("gen.clean", "", module="DemoGen.Funs"),
+                row("gen.bad", "", module="DemoGen.Funs", axioms="sorryAx"),
+            )
+        )
+        axiom = "`gen.bad`: depends on sorryAx (allowed: Classical.choice, Quot.sound, propext)"
+        for model_map, lines in ((True, [axiom, f"`gen.p`: has the kind opaque, partial {GEN_KIND}"]), (False, [axiom])):
+            with self.subTest(model_map=model_map), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                model_tree(root, model_map=model_map)
+                (root / "lean" / "DemoGen").mkdir()
+                (root / "lean" / "DemoGen" / "Funs.lean").write_text("", encoding="utf-8")
+                if not model_map:
+                    (root / "THEOREM_MAP.md").write_text(TABLE_HEAD, encoding="utf-8")
+                got = self.checked(root, output)
+                self.assertEqual(got, (4, lines), f"MODEL_MAP.md {model_map}: expected {(4, lines)!r}, observed {got!r}")
+
+    def test_file_of_the_generated_library_that_is_not_loaded_fails_in_a_model_root_alone(self) -> None:
+        line = "`DemoGen.Orphan`: library file is not imported (transitively) by lean/DemoGen.lean"
+        for model_map, lines in ((True, [line]), (False, [])):
+            with self.subTest(model_map=model_map), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                model_tree(root, model_map=model_map)
+                (root / "lean" / "DemoGen").mkdir()
+                (root / "lean" / "DemoGen" / "Orphan.lean").write_text("", encoding="utf-8")
+                if not model_map:
+                    (root / "THEOREM_MAP.md").write_text(TABLE_HEAD, encoding="utf-8")
+                got = self.checked(root)
+                self.assertEqual(got, (0, lines), f"MODEL_MAP.md {model_map}: expected {(0, lines)!r}, observed {got!r}")
+        failures = pa.evaluate(probe("MODULE\tDemo"), ["Demo.A", "DemoGen", "DemoGen.B"], [], set(), LIB, "DemoGen")
+        expected = [
+            "`Demo.A`: library file is not imported (transitively) by lean/Demo.lean",
+            "`DemoGen`: library file is not imported (transitively) by lean/DemoGen.lean",
+            "`DemoGen.B`: library file is not imported (transitively) by lean/DemoGen.lean",
+        ]
+        self.assertEqual(failures, expected, f"expected {expected!r}, observed {failures!r}")
+
+    def test_theorem_of_the_linter_module_and_of_a_generated_module_is_no_source_theorem(self) -> None:
+        source = "theorem Planted.t : True := trivial\n"
+        ranges = "1:0:1:8:1:17"
+        consts = (
+            "CONST\tDemo.t\tDemo\ttrue\t1:0:1:8:1:14\t\t\n"
+            f"CONST\tPlanted.t\tDemoLint\ttrue\t{ranges}\t\t\n"
+            f"CONST\tPlanted.t\tDemoGen\ttrue\t{ranges}\t\t\n"
+            f"CONST\tPlanted.t\tDemoGen.Funs\ttrue\t{ranges}\t\t\n"
+        )
+        for model_map in (True, False):
+            with self.subTest(model_map=model_map), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                model_tree(root, model_map=model_map)
+                (root / "lean" / "Demo.lean").write_text("theorem Demo.t : True := trivial\n", encoding="utf-8")
+                (root / "lean" / "DemoGen").mkdir()
+                for name in ("DemoLint.lean", "DemoGen.lean", "DemoGen/Funs.lean"):
+                    (root / "lean" / name).write_text(source, encoding="utf-8")
+                if not model_map:
+                    (root / "THEOREM_MAP.md").write_text(TABLE_HEAD, encoding="utf-8")
+                got = self.checked(root, MODEL_OUTPUT + "MODULE\tDemoGen.Funs\n" + consts)
+                self.assertEqual(got, (4, []), f"MODEL_MAP.md {model_map}: expected {(4, [])!r}, observed {got!r}")
+
+    def test_source_theorems_are_those_of_the_library_modules_and_each_module_file_is_read_one_time(self) -> None:
+        lines = ["theorem Planted.t : True := trivial"]
+        modules = ("Demo", "Demo.Sub", "DemoLint", "DemoGen", "DemoGen.Funs", "DemoX", "Other.Demo")
+        consts = [pa.Const(f"{m}.Planted.t", m, True, (1, 0, 1, 8, 1, 17), (), (), True) for m in modules]
+        result = pa.ProbeResult(consts=[*consts, *consts])
+        read: list[str] = []
+
+        def read_lines(module: str) -> list[str]:
+            read.append(module)
+            return lines
+
+        got = (pa.source_theorems(result, read_lines, LIB), read)
+        expected = ({"Demo.Planted.t", "Demo.Sub.Planted.t"}, list(modules))
+        self.assertEqual(got, expected, f"expected {expected!r}, observed {got!r}")
 
 
 def main_output(argv: list[str]) -> tuple[int, str, str]:
