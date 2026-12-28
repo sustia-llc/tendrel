@@ -1,8 +1,9 @@
-//! `joint_state` and `brute_force_conditional` on graphs over `Exact`. `joint_state_on_exact` holds, for the chain and for the pair, column 0 of the state against hand values and the state against `Kernel::state` with those hand values, on the object of three factors of 2 elements for the chain and on the tensor of `FinObj::new(2)` and `FinObj::new(3)` for the pair, and the error on the chain with a zero factor. `brute_force_conditional_on_exact` holds three rows of hand values on the chain, the column for one variable as the evidence and the query, the uniform column at evidence of mass 0 on the chain with a zero row, the errors `UnknownValue`, `Rules(UnknownVariable)` for the evidence and for the variable, and `Rules(ZeroSum)`, and three calls with two errors each. `a_negative_table_gives_a_peluang_error` holds the error `Peluang(NegativeWeight)` of `joint_state` and of `brute_force_conditional` on two chains with a negative entry: at the output 6 for the table `[1, 2, 3, -4]` on `[0, 1]`, where the total is `278/105`, and at the output 0 for the table `[1, 2, 3, -40]`, where the total is `-1018/105`. `zero_mass_above_the_query_position` holds, on the chain with a zero column, the column of variable 0 for the evidence 0 at variable 1, and the uniform column `[1/2, 1/2]` for the evidence 1 at variable 1, which has the mass 0. `zero_mass_with_a_query_of_cardinality_three` holds the uniform column `[1/3, 1/3, 1/3]` and one column of hand values on the pair with a zero row, for evidence at variable 0, and on the pair with a zero column, for evidence at variable 1. `reference_error_texts` holds the text of `Rules` on two errors, of `Peluang` on `NegativeWeight` and of `UnknownValue`. The chain has three variables of cardinality 2, with the table `[1, 2, 3, 4]` on `[0, 1]` and the table `[1/2, 1/3, 1/5, 1/7]` on `[1, 2]`. The chain with a zero row has the table `[1, 2, 0, 0]` on `[0, 1]`, the chain with a zero column has the table `[1, 0, 3, 0]` there, and the chain with a zero factor has the table `[0, 0, 0, 0]` there. The pair has the cardinalities `[2, 3]` and one factor on `[0, 1]` with the table `[1/2, 1/3, 1/5, 2, 3, 5]`. The pair with a zero row has the table `[1/2, 1/3, 1/5, 0, 0, 0]` there, and the pair with a zero column has the cardinalities `[3, 2]` and the table `[1/2, 0, 1/3, 0, 1/5, 0]` on `[0, 1]`. Each variable identifier comes from T3, which has four variables.
+//! `joint_state` and `brute_force_conditional` on graphs over `Exact`, and `brute_force_conditional` on two graphs over the carrier `NoThird`. `joint_state_on_exact` holds, for the chain and for the pair, column 0 of the state against hand values and the state against `Kernel::state` with those hand values, on the object of three factors of 2 elements for the chain and on the tensor of `FinObj::new(2)` and `FinObj::new(3)` for the pair, and the error on the chain with a zero factor. `brute_force_conditional_on_exact` holds three rows of hand values on the chain, the column for one variable as the evidence and the query, the uniform column at evidence of mass 0 on the chain with a zero row, the errors `UnknownValue`, `Rules(UnknownVariable)` for the evidence and for the variable, and `Rules(ZeroSum)`, and three calls with two errors each. `a_negative_table_gives_a_peluang_error` holds the error `Peluang(NegativeWeight)` of `joint_state` and of `brute_force_conditional` on two chains with a negative entry: at the output 6 for the table `[1, 2, 3, -4]` on `[0, 1]`, where the total is `278/105`, and at the output 0 for the table `[1, 2, 3, -40]`, where the total is `-1018/105`. `zero_mass_above_the_query_position` holds, on the chain with a zero column, the column of variable 0 for the evidence 0 at variable 1, and the uniform column `[1/2, 1/2]` for the evidence 1 at variable 1, which has the mass 0. `zero_mass_with_a_query_of_cardinality_three` holds the uniform column `[1/3, 1/3, 1/3]` and one column of hand values on the pair with a zero row, for evidence at variable 0, and on the pair with a zero column, for evidence at variable 1. `a_carrier_with_no_uniform_weight_gives_a_peluang_error` holds, on the pair with a zero row over the carrier `NoThird`, whose `Prob::div_checked` is `None` for the divisor 3, the error `Peluang(NoUniformWeight { card: 3 })` for the evidence 1 at variable 0, which has the mass 0, and, on the chain with a zero row over `NoThird`, the uniform column `[1/2, 1/2]` of variable 2 for the evidence 1 at variable 0, which has the mass 0, and the column `[189/319, 130/319]` for the evidence 0 there. `reference_error_texts` holds the text of `Rules` on two errors, of `Peluang` on `NegativeWeight` and of `UnknownValue`. The chain has three variables of cardinality 2, with the table `[1, 2, 3, 4]` on `[0, 1]` and the table `[1/2, 1/3, 1/5, 1/7]` on `[1, 2]`. The chain with a zero row has the table `[1, 2, 0, 0]` on `[0, 1]`, the chain with a zero column has the table `[1, 0, 3, 0]` there, and the chain with a zero factor has the table `[0, 0, 0, 0]` there. The pair has the cardinalities `[2, 3]` and one factor on `[0, 1]` with the table `[1/2, 1/3, 1/5, 2, 3, 5]`. The pair with a zero row has the table `[1/2, 1/3, 1/5, 0, 0, 0]` there, and the pair with a zero column has the cardinalities `[3, 2]` and the table `[1/2, 0, 1/3, 0, 1/5, 0]` on `[0, 1]`. Each variable identifier comes from T3, which has four variables.
 
 use peluang::finset::FinObj;
 use peluang::kernel::Kernel;
-use tendrel_core::Exact;
+use peluang::prob::Prob;
+use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_graph::{FactorGraph, VarId};
 use tendrel_rules::{ReferenceError, RulesError, brute_force_conditional, joint_state};
 
@@ -124,6 +125,67 @@ fn is_negative_weight(error: &ReferenceError, at: usize) -> bool {
         ReferenceError::Peluang(peluang::error::Error::NegativeWeight { input: 0, output })
             if *output == at
     )
+}
+
+/// A carrier over `Exact`. Each method of `Semiring`, of `ProbCarrier` and of `Prob` gives the result of `Exact` on the held values, except `Prob::div_checked`, which is `None` when the divisor is 3. For the divisor 3 it breaks the contract of `Prob::div_checked`, which is `None` for the divisor zero and for no other divisor.
+#[derive(Debug, Clone, PartialEq)]
+struct NoThird(Exact);
+
+impl Semiring for NoThird {
+    fn zero() -> Self {
+        Self(<Exact as Semiring>::zero())
+    }
+
+    fn one() -> Self {
+        Self(<Exact as Semiring>::one())
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        Self(<Exact as Semiring>::add(&self.0, &other.0))
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        Self(<Exact as Semiring>::mul(&self.0, &other.0))
+    }
+}
+
+impl ProbCarrier for NoThird {
+    fn div_checked(&self, other: &Self) -> Option<Self> {
+        <Exact as ProbCarrier>::div_checked(&self.0, &other.0).map(Self)
+    }
+}
+
+impl Prob for NoThird {
+    fn zero() -> Self {
+        Self(<Exact as Prob>::zero())
+    }
+
+    fn one() -> Self {
+        Self(<Exact as Prob>::one())
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        Self(<Exact as Prob>::add(&self.0, &other.0))
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        Self(<Exact as Prob>::mul(&self.0, &other.0))
+    }
+
+    fn div_checked(&self, other: &Self) -> Option<Self> {
+        if other.0 == q(3, 1) {
+            return None;
+        }
+        <Exact as Prob>::div_checked(&self.0, &other.0).map(Self)
+    }
+
+    fn is_nonneg(&self) -> bool {
+        <Exact as Prob>::is_nonneg(&self.0)
+    }
+
+    fn approx_eq(&self, other: &Self) -> bool {
+        <Exact as Prob>::approx_eq(&self.0, &other.0)
+    }
 }
 
 #[test]
@@ -334,6 +396,63 @@ fn zero_mass_with_a_query_of_cardinality_three() -> anyhow::Result<()> {
         "pair with a zero column, evidence 1 at variable 1, variable 0",
         &brute_force_conditional(&with_a_zero_column, ids[1], 1, ids[0]),
         &uniform,
+    );
+    Ok(())
+}
+
+#[test]
+fn a_carrier_with_no_uniform_weight_gives_a_peluang_error() -> anyhow::Result<()> {
+    let table = [q(1, 2), q(1, 3), q(1, 5), q(0, 1), q(0, 1), q(0, 1)];
+    let with_a_zero_row = FactorGraph::new(
+        vec![2, 3],
+        vec![(vec![0, 1], table.into_iter().map(NoThird).collect())],
+    )?;
+    let ids = [id_of_t3(0)?, id_of_t3(1)?];
+    let column = |value: usize| -> Result<Vec<Exact>, ReferenceError> {
+        let weights = brute_force_conditional(&with_a_zero_row, ids[0], value, ids[1])?;
+        Ok(weights.into_iter().map(|weight| weight.0).collect())
+    };
+    check_error(
+        "pair with a zero row over NoThird, evidence 1 at variable 0, variable 1",
+        &column(1).map(|values| show(&values)),
+        "Peluang(NoUniformWeight { card: 3 })",
+        |error| {
+            matches!(
+                error,
+                ReferenceError::Peluang(peluang::error::Error::NoUniformWeight { card: 3 })
+            )
+        },
+    );
+    let chain_with_a_zero_row = FactorGraph::new(
+        vec![2, 2, 2],
+        vec![
+            (
+                vec![0, 1],
+                ints(&[1, 2, 0, 0]).into_iter().map(NoThird).collect(),
+            ),
+            (
+                vec![1, 2],
+                [q(1, 2), q(1, 3), q(1, 5), q(1, 7)]
+                    .into_iter()
+                    .map(NoThird)
+                    .collect(),
+            ),
+        ],
+    )?;
+    let last = id_of_t3(2)?;
+    let chain_column = |value: usize| -> Result<Vec<Exact>, ReferenceError> {
+        let weights = brute_force_conditional(&chain_with_a_zero_row, ids[0], value, last)?;
+        Ok(weights.into_iter().map(|weight| weight.0).collect())
+    };
+    check_column(
+        "chain with a zero row over NoThird, evidence 1 at variable 0, variable 2",
+        &chain_column(1),
+        &[q(1, 2), q(1, 2)],
+    );
+    check_column(
+        "chain with a zero row over NoThird, evidence 0 at variable 0, variable 2",
+        &chain_column(0),
+        &[q(189, 319), q(130, 319)],
     );
     Ok(())
 }

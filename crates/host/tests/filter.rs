@@ -6,6 +6,7 @@ mod fast;
 
 use std::sync::Arc;
 
+use anyhow::Context;
 use common::{
     Failures, LIMIT, Streamed, emission, emission_g0, filter_model, kernels, prior, q,
     reference_chain, sequence, stream, transition,
@@ -33,7 +34,9 @@ fn beliefs<P: Clone>(streamed: &Streamed<P>) -> anyhow::Result<Vec<(usize, Vec<P
 
 /// `shutdown_within(LIMIT)` of `host` under `timeout(LIMIT + LIMIT)`, checked against `drained: true, remaining: 0`.
 async fn drained(failures: &mut Failures, what: &str, host: &Host) -> anyhow::Result<()> {
-    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT)).await?;
+    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .with_context(|| format!("{what}: shutdown_within(LIMIT) has no end"))?;
     failures.same(
         &format!("{what} shutdown_within(LIMIT) after the stream"),
         &report,
@@ -52,6 +55,7 @@ async fn exact_chain(config: &str) -> anyhow::Result<()> {
     let observations = sequence(N);
     let expected = reference_chain(&observations)?;
     let streamed = stream(
+        &format!("PF1 {config}"),
         &host,
         filter_model(Exact::clone, 2, &emission())?,
         4,
@@ -123,6 +127,7 @@ async fn unrolled_chain_agrees() -> anyhow::Result<()> {
     let host = Host::new(Arc::clone(&executor));
     let observations = sequence(N);
     let streamed = stream(
+        "PF3",
         &host,
         filter_model(Exact::clone, 2, &emission())?,
         4,
@@ -143,7 +148,14 @@ async fn unrolled_chain_agrees() -> anyhow::Result<()> {
                 CancellationToken::new(),
             ),
         )
-        .await??;
+        .await
+        .with_context(|| {
+            format!(
+                "PF3: run_normalized on the chain of {} variables has no end",
+                len + 1
+            )
+        })?
+        .with_context(|| format!("PF3: run_normalized on the chain of {} variables", len + 1))?;
         let last = outcome.beliefs().get(len).cloned();
         let posterior = observed
             .get(len - 1)
@@ -162,8 +174,9 @@ async fn unrolled_chain_agrees() -> anyhow::Result<()> {
     failures.finish()
 }
 
-/// The posteriors of the stream of the `FilterModel` with `prior` and with the transition and the emission of `model`, over `observations`, in order. It is `Err` when an item is `Err`, when the index of a posterior is not its position, and when the task does not end with `InputClosed` after each observation.
+/// The posteriors of the stream of the `FilterModel` with `prior` and with the transition and the emission of `model`, over `observations`, in order. It is `Err` when an item is `Err`, when the index of a posterior is not its position, and when the task does not end with `InputClosed` after each observation. The text of an error of `stream` starts with `what`.
 async fn filtered(
+    what: &str,
     host: &Host,
     model: &HmmModel<Exact>,
     prior: Vec<Exact>,
@@ -176,7 +189,7 @@ async fn filtered(
         model.transition().to_vec(),
         model.emission().to_vec(),
     )?);
-    let streamed = stream(host, filter, 4, observations.to_vec()).await?;
+    let streamed = stream(what, host, filter, 4, observations.to_vec()).await?;
     let expected = FilterEnd::InputClosed {
         steps: observations.len(),
     };
@@ -219,7 +232,14 @@ async fn orders_are_one_transition_apart() -> anyhow::Result<()> {
         &stepped.as_slice(),
         &model.start(),
     );
-    let shifted = filtered(&host, &model, before, &observations).await?;
+    let shifted = filtered(
+        "PO1 the prior (4/5, 1/5)",
+        &host,
+        &model,
+        before,
+        &observations,
+    )
+    .await?;
     failures.same(
         "PO1 the posteriors of the prior (4/5, 1/5)",
         &shifted,
@@ -241,7 +261,19 @@ async fn orders_are_one_transition_apart() -> anyhow::Result<()> {
                 CancellationToken::new(),
             ),
         )
-        .await??;
+        .await
+        .with_context(|| {
+            format!(
+                "PO1: run_normalized on to_graph over {} observation(s) has no end",
+                t + 1
+            )
+        })?
+        .with_context(|| {
+            format!(
+                "PO1: run_normalized on to_graph over {} observation(s)",
+                t + 1
+            )
+        })?;
         last = outcome.beliefs().last().cloned();
         failures.same(
             &format!(
@@ -257,7 +289,14 @@ async fn orders_are_one_transition_apart() -> anyhow::Result<()> {
         &last,
         &Some(vec![q(3213, 5822), q(2609, 5822)]),
     );
-    let unshifted = filtered(&host, &model, model.start().to_vec(), &observations).await?;
+    let unshifted = filtered(
+        "PO1 the prior (3/5, 2/5)",
+        &host,
+        &model,
+        model.start().to_vec(),
+        &observations,
+    )
+    .await?;
     failures.same(
         "PO1 posterior 2 of the prior (3/5, 2/5)",
         &unshifted.get(2).cloned(),
@@ -274,6 +313,7 @@ async fn f64_steps_within_the_rule() -> anyhow::Result<()> {
     let host = Host::new(Arc::new(Executor::with_num_threads(2)?));
     let observations = sequence(N);
     let streamed = stream(
+        "PF4",
         &host,
         filter_model(lift, 2, &emission())?,
         16,
@@ -372,6 +412,7 @@ async fn zero_mass_observation() -> anyhow::Result<()> {
     let after_first = peluang::filter::step(&prior_state, &f, &g0, 0)?;
     let peluang_at_two = peluang::filter::step(&after_first, &f, &g0, 2)?;
     let streamed = stream(
+        "PZ1",
         &host,
         filter_model(Exact::clone, 3, &emission_g0())?,
         4,

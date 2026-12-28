@@ -4,6 +4,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.14] - 2026-12-27
+
+### Changed
+
+- `GraphError::Allocation` gains the field `list`, with the value
+  `"index"`, `"tree test"` or `"schedule"`. Its text is "no memory for the
+  {list} list of {count} entries".
+- `FactorGraph::incidence`, `levels` and `ReactiveScheduler` return
+  `GraphError::Allocation` for a refused reservation of a list that they
+  build. `levels` and a scheduler return it in `ScheduleError::Graph`.
+- The text of `ScheduleError::Graph` is "the index of the graph or a list
+  of the schedule was not built".
+- The docstring code-block guard of the workflow `rust` also fails on a
+  doc line that starts, after its marker, with five spaces or more, or
+  with a tab after its spaces.
+- Tests: the count of the rule calls in five error tests of the engine; a
+  cancel while the first job of a run waits; two `Rule` errors in one
+  level; a carrier with no uniform weight; the host copy of `lift`; and
+  contexts with the row name on waits, task handles and runs in the tests
+  of the engine and of the host.
+
 ## [0.6.13] - 2026-12-27
 
 ### Changed

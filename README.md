@@ -18,7 +18,7 @@ example and section numbers.
 
 ## Results
 
-Release `v0.6.13` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.14` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -71,13 +71,13 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.13`, the Lean library holds 98 theorems in eight modules, and
+At `v0.6.14`, the Lean library holds 98 theorems in eight modules, and
 `THEOREM_MAP.md` has 33 rows. Each row pairs one theorem with a Rust test.
 Sixty-five theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and forty-seven are proof steps. Two are facts of `condMean`
 and `condCov` under a homomorphism of fields, and one is the measurability of
-`condMean`. `cargo nextest run` runs 425 tests.
+`condMean`. `cargo nextest run` runs 431 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -107,10 +107,11 @@ their inputs.
 
 The function `run_schedule` takes a schedule from its caller. It submits
 one job that builds the index, and then the second job of `run`. It returns
-`NotATree` for a graph that is not a tree. The tree test reserves one list,
-and a refused reservation is `GraphError::Allocation`: `run_schedule`
-returns it in `EngineError::Graph`, and a scheduler returns it in
-`ScheduleError::Graph`.
+`NotATree` for a graph that is not a tree. The index, the tree test,
+`levels` and `ReactiveScheduler` reserve the lists that they build. A
+refused reservation is `GraphError::Allocation`, which names its list as
+`"index"`, `"tree test"` or `"schedule"`: `run_schedule` returns it in
+`EngineError::Graph`, and a scheduler returns it in `ScheduleError::Graph`.
 
 A run whose future is polled to its end awaits its second job. That job
 goes on to the next level after the rule of each message of a level ended.

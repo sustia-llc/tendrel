@@ -9,7 +9,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/sensors` (`tendrel-sensors`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.6.13` the Lean library holds 98 theorems, and
+above it. At `v0.6.14` the Lean library holds 98 theorems, and
 `THEOREM_MAP.md` has 33 rows.
 
 ## Build & Test
@@ -26,8 +26,8 @@ Run each command in its own shell call, with its output in a log file.
   `rg -n 'unused dependency' <log1> <log2>` (must print nothing and
   exit 1),
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`,
-  ``rg -n --hidden --no-ignore '^\s*(///|//!).*(`{3}|~{3})' crates/`` (must
-  print nothing and exit 1),
+  ``rg -n --hidden --no-ignore '^\s*(///|//!)(.*(`{3}|~{3})| *\t| {5,})' crates/``
+  (must print nothing and exit 1),
   `rg -U -n --hidden --no-ignore '^[ \t]*/\*[*!]|#\s*!?\s*\[[^\]]*\bdoc\s*=' crates/`
   (must print nothing and exit 1),
   `cargo tree --duplicates --all-features` (must exit 0 and print nothing
@@ -182,7 +182,8 @@ Run each command in its own shell call, with its output in a log file.
   takes it with `workspace = true`.
 - Docstrings hold no code block (`[lib] doctest = false`). A docstring is a
   line doc: the crates hold no block doc at the start of a line and no
-  attribute with `doc =`.
+  attribute with `doc =`. After its marker, a doc line starts with fewer
+  than five spaces, and then with no tab.
 - Lean and Mathlib move as a pair, pinned in `lean/lean-toolchain`,
   `lean/lakefile.lean` and `lean/lake-manifest.json`. Do not run
   `lake update`. The header of `THEOREM_MAP.lock` holds the pair too, so

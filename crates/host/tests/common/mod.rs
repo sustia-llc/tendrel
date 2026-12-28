@@ -1,15 +1,17 @@
-//! The helpers that the test targets of the host share, copied from the helpers of the test targets of the engine: the limit of a wait, `Exact` values, the star, a gate for pool threads, the collector of the mismatches of one test and a macro for a carrier with a hook in `mul`. A flag that a thread sets and another thread waits for is added, and so are the fixtures of the filter, its reference chain of `peluang::filter::step`, a streamed run of `spawn_filter` and a macro for a probability carrier with a hook in `mul`.
+//! The helpers that the test targets of the host share, copied from the helpers of the test targets of the engine: the limit of a wait, `Exact` values, the star, a gate for pool threads, the text of the payload of a panic, the collector of the mismatches of one test and a macro for a carrier with a hook in `mul`. A flag that a thread sets and another thread waits for is added, and so are the fixtures of the filter, its reference chain of `peluang::filter::step`, a streamed run of `spawn_filter` and a macro for a probability carrier with a hook in `mul`.
 
 #![allow(
     dead_code,
     reason = "each test target that includes this file uses a part of it"
 )]
 
+use std::any::Any;
 use std::fmt::Debug;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+use anyhow::Context;
 use tendrel_core::Exact;
 use tendrel_graph::FactorGraph;
 
@@ -169,6 +171,17 @@ impl Flag {
             .wait_timeout_while(guard, limit, |set| !*set)
             .expect("invariant: no thread panics while it holds the lock of the flag");
         *guard
+    }
+}
+
+/// The text of the payload of a panic: a `&str` or a `String`, and a fixed note in other cases.
+pub fn payload_text(payload: &(dyn Any + Send)) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_owned()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "a payload that is not a text".to_owned()
     }
 }
 
@@ -360,8 +373,9 @@ pub struct Streamed<P> {
     pub end: tendrel_host::FilterEnd,
 }
 
-/// Sends `observations` through `spawn_filter(model, capacity)` from a second task while it reads the posteriors to their end, then joins the task of the filter and the sender task. Each wait is under `tokio::time::timeout` with `LIMIT`.
+/// Sends `observations` through `spawn_filter(model, capacity)` from a second task while it reads the posteriors to their end, then joins the task of the filter and the sender task. Each wait is under `tokio::time::timeout` with `LIMIT`. The text of an error starts with `what`.
 pub async fn stream<P: tendrel_core::ProbCarrier + 'static>(
+    what: &str,
     host: &tendrel_host::Host,
     model: Arc<tendrel_host::FilterModel<P>>,
     capacity: usize,
@@ -382,21 +396,23 @@ pub async fn stream<P: tendrel_core::ProbCarrier + 'static>(
     let mut items = Vec::new();
     while let Some(item) = tokio::time::timeout(LIMIT, posteriors.recv())
         .await
-        .map_err(|_| {
-            anyhow::anyhow!(
-                "stream: no item and no end within {LIMIT:?} after {} item(s)",
+        .with_context(|| {
+            format!(
+                "{what}: the stream has no item and no end within {LIMIT:?} after {} item(s)",
                 items.len()
             )
         })?
     {
         items.push(item);
     }
-    let end = tokio::time::timeout(LIMIT, task).await.map_err(|_| {
-        anyhow::anyhow!("stream: the task of the filter has no end within {LIMIT:?}")
-    })??;
+    let end = tokio::time::timeout(LIMIT, task)
+        .await
+        .with_context(|| format!("{what}: the task of the filter has no end within {LIMIT:?}"))?
+        .with_context(|| format!("{what}: the task of the filter did not end with a value"))?;
     tokio::time::timeout(LIMIT, sender)
         .await
-        .map_err(|_| anyhow::anyhow!("stream: the sender task has no end within {LIMIT:?}"))??;
+        .with_context(|| format!("{what}: the sender task has no end within {LIMIT:?}"))?
+        .with_context(|| format!("{what}: the sender task did not end with a value"))?;
     Ok(Streamed { items, end })
 }
 

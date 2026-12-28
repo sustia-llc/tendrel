@@ -15,7 +15,9 @@ use tokio::time::timeout;
 
 /// `shutdown_within(LIMIT)` of `host` under `timeout(LIMIT + LIMIT)`, checked against `drained: true, remaining: 0`.
 async fn drained(failures: &mut Failures, what: &str, host: &Host) -> anyhow::Result<()> {
-    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT)).await?;
+    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+        .await
+        .with_context(|| format!("{what}: shutdown_within(LIMIT) has no end"))?;
     failures.same(
         &format!("{what} shutdown_within(LIMIT)"),
         &report,
@@ -32,6 +34,7 @@ async fn drained(failures: &mut Failures, what: &str, host: &Host) -> anyhow::Re
 async fn no_such_observation() -> anyhow::Result<()> {
     let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
     let streamed = stream(
+        "PE1",
         &host,
         filter_model(Exact::clone, 2, &emission())?,
         4,
@@ -91,7 +94,8 @@ async fn output_closed_between_steps() -> anyhow::Result<()> {
     } = host.spawn_filter(filter_model(Exact::clone, 2, &emission())?, 4);
     timeout(LIMIT, observations.send(0))
         .await
-        .context("PE2: the send of the observation has no end")??;
+        .context("PE2: the send of the observation has no end")?
+        .context("PE2: the send of the observation")?;
     let mut failures = Failures::default();
     let Ok(first) = timeout(LIMIT, posteriors.recv()).await else {
         return failures.finish_after(Err(anyhow::anyhow!(
@@ -136,13 +140,16 @@ async fn output_closed_during_a_step() -> anyhow::Result<()> {
     } = host.spawn_filter(filter_model(|x| GateOnMul(x.clone()), 2, &emission())?, 4);
     timeout(LIMIT, observations.send(0))
         .await
-        .context("PE3: the send of the observation has no end")??;
+        .context("PE3: the send of the observation has no end")?
+        .context("PE3: the send of the observation")?;
     let at_gate = timeout(
         LIMIT + LIMIT,
         spawn_blocking(|| GATE.highest_after_wait_for(1)),
     )
     .await
-    .context("PE3: the wait at the gate has no end")???;
+    .context("PE3: the wait at the gate has no end")?
+    .context("PE3: the wait at the gate did not end with a value")?
+    .context("PE3: no job came to the gate")?;
     let mut failures = Failures::default();
     failures.record("PE3 jobs at the gate together", &at_gate);
     drop(posteriors);

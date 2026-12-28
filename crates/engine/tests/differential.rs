@@ -279,7 +279,9 @@ async fn trees(config: &str, pool: usize) -> anyhow::Result<()> {
     let executor = Arc::new(Executor::with_num_threads(pool)?);
     let mut failures = Failures::default();
     let early: anyhow::Result<()> = async {
-        check_configuration(&mut failures, config, pool).await?;
+        check_configuration(&mut failures, config, pool)
+            .await
+            .with_context(|| format!("trees {config}: the checks of the runtime and the pool"))?;
         let (_, _, threads) = configuration(config)?;
         let observed = timeout(
             LIMIT,

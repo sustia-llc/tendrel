@@ -1,4 +1,4 @@
-//! The tree test on the incidence graph: the pair, the chain, the graph with no node, a cycle, and a graph whose edge count fits and that is not connected. Also the text and the source of `GraphError::Allocation`, built from the error of a reservation of `usize::MAX` bytes.
+//! The tree test on the incidence graph: the pair, the chain, the graph with no node, a cycle, and a graph whose edge count fits and that is not connected. Also the text and the source of `GraphError::Allocation`, built with the list `"tree test"` from the error of a reservation of `usize::MAX` bytes.
 
 use std::collections::TryReserveError;
 use std::error::Error;
@@ -61,21 +61,22 @@ fn allocation_error_text_and_source() -> anyhow::Result<()> {
         Ok(()) => anyhow::bail!("the reservation of usize::MAX bytes succeeded"),
     };
     let error = GraphError::Allocation {
+        list: "tree test",
         count: 7,
         source: source.clone(),
     };
     let text = error.to_string();
-    let expected = "no memory for a list of 7 entries";
+    let expected = "no memory for the tree test list of 7 entries";
     anyhow::ensure!(
         text == expected,
-        "text of Allocation with the count 7: observed {text:?}, expected {expected:?}"
+        "text of Allocation with the list \"tree test\" and the count 7: observed {text:?}, expected {expected:?}"
     );
     let observed = error
         .source()
         .and_then(|inner| inner.downcast_ref::<TryReserveError>());
     anyhow::ensure!(
         observed == Some(&source),
-        "source() of Allocation with the count 7: observed {observed:?}, expected Some({source:?})"
+        "source() of Allocation with the list \"tree test\" and the count 7: observed {observed:?}, expected Some({source:?})"
     );
     Ok(())
 }

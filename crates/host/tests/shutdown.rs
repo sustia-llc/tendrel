@@ -40,7 +40,11 @@ where
         spawn_blocking(move || gate.highest_after_wait_for(1)),
     )
     .await
-    .context("bounded wait: the wait at the gate has no end")???;
+    .with_context(|| format!("bounded wait {config}: the wait at the gate has no end"))?
+    .with_context(|| {
+        format!("bounded wait {config}: the wait at the gate did not end with a value")
+    })?
+    .with_context(|| format!("bounded wait {config}: no job came to the gate"))?;
     let mut failures = Failures::default();
     failures.record(&format!("{config} jobs at the gate together"), &at_gate);
     let report = timeout(LIMIT, host.shutdown_within(SHORT)).await;
@@ -161,7 +165,8 @@ async fn paused_bound() -> anyhow::Result<()> {
     )
     .await
     .context("PS3: the wait at the gate has no end")?
-    .context("PS3: the wait at the gate did not end with a value")??;
+    .context("PS3: the wait at the gate did not end with a value")?
+    .context("PS3: no job came to the gate")?;
     let mut failures = Failures::default();
     failures.record("PS3 jobs at the gate together", &at_gate);
     let before = tokio::time::Instant::now();
@@ -192,7 +197,7 @@ async fn paused_bound() -> anyhow::Result<()> {
     GATE.open();
     let ended = timeout(LIMIT + LIMIT, spawn_blocking(|| END.wait_within(LIMIT)))
         .await
-        .map_err(anyhow::Error::from)
+        .context("PS3: the wait for the end flag has no end")
         .and_then(|joined| {
             joined.context("PS3: the wait for the end flag did not end with a value")
         });
@@ -233,7 +238,8 @@ async fn remaining_counts_a_held_run() -> anyhow::Result<()> {
     )
     .await
     .context("H4: the wait at the gate has no end")?
-    .context("H4: the wait at the gate did not end with a value")??;
+    .context("H4: the wait at the gate did not end with a value")?
+    .context("H4: no job came to the gate")?;
     let mut failures = Failures::default();
     failures.record("H4 jobs at the gate together", &at_gate);
     let report = timeout(SHORT + LIMIT, host.shutdown_within(SHORT)).await;
@@ -383,7 +389,9 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
         spawn_blocking(|| GATE.highest_after_wait_for(1)),
     )
     .await
-    .context("PJ3: the wait at the gate has no end")???;
+    .context("PJ3: the wait at the gate has no end")?
+    .context("PJ3: the wait at the gate did not end with a value")?
+    .context("PJ3: no job came to the gate")?;
     let mut failures = Failures::default();
     failures.record("PJ3 jobs at the gate together", &at_gate);
     let report = timeout(LIMIT, host.shutdown_within(SHORT)).await;
@@ -512,7 +520,9 @@ async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
         spawn_blocking(|| GATE.highest_after_wait_for(1)),
     )
     .await
-    .context("PJ5: the wait at the gate has no end")???;
+    .context("PJ5: the wait at the gate has no end")?
+    .context("PJ5: the wait at the gate did not end with a value")?
+    .context("PJ5: no job came to the gate")?;
     let mut failures = Failures::default();
     failures.record("PJ5 jobs at the gate together", &at_gate);
     handle.abort();

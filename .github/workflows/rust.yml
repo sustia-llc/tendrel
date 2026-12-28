@@ -56,10 +56,10 @@ jobs:
       - name: docstring code-block guard
         run: |
           rc=0
-          matches=$(rg -n --hidden --no-ignore '^\s*(///|//!).*(`{3}|~{3})' crates/) || rc=$?
+          matches=$(rg -n --hidden --no-ignore '^\s*(///|//!)(.*(`{3}|~{3})| *\t| {5,})' crates/) || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           if [ -n "$matches" ]; then
-            echo "::error::code block in a docstring:"
+            echo "::error::code block or indented line in a docstring:"
             echo "$matches"
             exit 1
           fi
