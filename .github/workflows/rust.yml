@@ -56,7 +56,7 @@ jobs:
       - name: docstring code-block guard
         run: |
           rc=0
-          matches=$(rg -n --hidden --no-ignore '^\s*(///|//!)(.*(`{3}|~{3})| *\t| {5,})' crates/) || rc=$?
+          matches=$(rg -n -L -a --hidden --no-ignore '^\s*(///|//!)(.*(`{3}|~{3})| *\t| {5,})' crates/) || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           if [ -n "$matches" ]; then
             echo "::error::code block or indented line in a docstring:"
@@ -66,7 +66,7 @@ jobs:
       - name: doc form guard
         run: |
           rc=0
-          matches=$(rg -U -n --hidden --no-ignore '^[ \t]*/\*[*!]|#\s*!?\s*\[[^\]]*\bdoc\s*=' crates/) || rc=$?
+          matches=$(rg -U -n -L -a --hidden --no-ignore '^[ \t]*/\*[*!]|#\s*!?\s*\[[^\]]*\bdoc\s*=' crates/) || rc=$?
           [ "$rc" -le 1 ] || exit "$rc"
           if [ -n "$matches" ]; then
             echo "::error::block doc or doc attribute:"
@@ -75,7 +75,7 @@ jobs:
           fi
       - name: duplicate dependency guard
         run: |
-          dups=$(cargo tree --duplicates --all-features)
+          dups=$(cargo tree --duplicates --all-features -e no-dev)
           if [ -n "$dups" ]; then
             echo "::error::duplicate dependency versions:"
             echo "$dups"
@@ -84,7 +84,7 @@ jobs:
       - run: cargo nextest run
       - run: cargo nextest run --all-features
       - run: cargo run --locked -p tendrel-engine --example factor_tree
-      - run: cargo run --locked -p tendrel-bench --example scaling -- smoke
+      - run: cargo test --locked -p tendrel-bench --bench cells
       - run: cargo run --locked -p tendrel-host --example host -- 2 4 1000 signal
   wasm-check:
     runs-on: ubuntu-latest

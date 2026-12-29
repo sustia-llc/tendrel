@@ -4,6 +4,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.15] - 2026-12-29
+
+### Added
+
+- The bench `cells` of `tendrel-bench`: criterion `0.8.2` over `measure`,
+  on 12 cells of `Family::Hmm` and two cells of `Kind::UpdateNormalized`.
+- The bench `rules` of `tendrel-bench`: the instruction counts of six calls
+  of a rule, with gungraun `0.20.2`.
+- The profile `bench` has debug symbols.
+
+### Changed
+
+- The duplicate guard of the workflow `rust` reads no dev-dependency
+  (`-e no-dev`).
+- The two docstring guards of that workflow follow a symlink and read a
+  file with a NUL byte (`-L -a`).
+- The workflow `rust` runs `cargo test --bench cells`, which calls
+  `measure` once for each cell, in place of the grid `smoke`.
+
+### Removed
+
+- The example `scaling` of `tendrel-bench`, with `write_grid`, `Row`,
+  `GridStep`, `COLUMNS`, `DEFAULT_SAMPLES` and the variants `Row` and
+  `Write` of `BenchError`.
+
 ## [0.6.14] - 2026-12-27
 
 ### Changed
