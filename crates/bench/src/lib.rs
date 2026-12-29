@@ -1,8 +1,8 @@
-//! The harness of the scaling measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the hidden Markov model of the family `Family::Hmm`, read from the files under `HMM_DATA`, `read_hmm_cell`, which reads the model, the symbols and the posteriors of one cell of that family, the type `Cell` of one measurement, `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value, and `write_grid`, which measures the rows of a grid in order and writes the header `COLUMNS` and one line for each row.
+//! The harness of the measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the hidden Markov model of the family `Family::Hmm`, read from the files under `HMM_DATA`, `read_hmm_cell`, which reads the model, the symbols and the posteriors of one cell of that family, the type `Cell` of one measurement, and `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value.
 
 use std::fmt;
 use std::hint::black_box;
-use std::io::{self, Write};
+use std::io;
 use std::iter::repeat_n;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,11 +19,8 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinError;
 use tokio_util::sync::CancellationToken;
 
-/// The count of the warm-up calls of a cell in each grid but `smoke`.
+/// The count of the warm-up calls that the bench `cells` passes to `measure` for each cell.
 pub const DEFAULT_WARMUPS: usize = 2;
-
-/// The count of the samples of a cell in each grid but `smoke`.
-pub const DEFAULT_SAMPLES: usize = 15;
 
 /// The seed in the names of the files of `Family::Hmm`.
 pub const HMM_SEED: u64 = 1;
@@ -33,29 +30,6 @@ pub const HMM_DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/julia/data");
 
 /// The greatest absolute difference of a belief entry of `Family::Hmm` from its hand value.
 pub const HMM_BOUND: f64 = 1e-14;
-
-/// The columns of the header line of `write_grid`, in order.
-pub const COLUMNS: [&str; 19] = [
-    "family",
-    "size",
-    "variables",
-    "c",
-    "carrier",
-    "kind",
-    "drive",
-    "flavor",
-    "workers",
-    "pool",
-    "warmups",
-    "samples",
-    "min_ns",
-    "median_ns",
-    "max_ns",
-    "levels",
-    "messages",
-    "pool_calls",
-    "rule_calls",
-];
 
 /// The family of a model: which of the three uniform functions builds its graph, or the hidden Markov model of the files under `HMM_DATA`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,7 +183,7 @@ impl fmt::Display for Flavor {
     }
 }
 
-/// One cell of a grid: a model, a carrier, a function of the engine, and the runtime and the pool that run it. The model is one of the three uniform models or, for `Family::Hmm`, the hidden Markov model of `K = c` states and `T = size` steps.
+/// One cell of the measurements: a model, a carrier, a function of the engine, and the runtime and the pool that run it. The model is one of the three uniform models or, for `Family::Hmm`, the hidden Markov model of `K = c` states and `T = size` steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
     /// The family of the model.
@@ -230,17 +204,6 @@ pub struct Cell {
     pub workers: usize,
     /// The argument of `Executor::with_num_threads`. It is not 0.
     pub pool: usize,
-}
-
-/// One row of a grid: a cell with its count of warm-up calls and its count of samples, the arguments of one call of `measure`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Row {
-    /// The cell that the row measures.
-    pub cell: Cell,
-    /// The count of the warm-up calls.
-    pub warmups: usize,
-    /// The count of the samples.
-    pub samples: usize,
 }
 
 /// What `measure` returns for one cell: six counts and the time of each sample.
@@ -268,7 +231,7 @@ pub struct Measurement {
     pub max_ns: u128,
 }
 
-/// The reason for which a model builds no graph, `read_hmm_cell` returns no cell, `measure` returns no measurement, or `write_grid` stops.
+/// The reason for which a model builds no graph, `read_hmm_cell` returns no cell, or `measure` returns no measurement.
 #[derive(Debug, Error)]
 pub enum BenchError {
     /// The size `size` of a model of `family` is below `least`, the least size of that family.
@@ -376,48 +339,6 @@ pub enum BenchError {
         expected: f64,
         bound: f64,
     },
-    /// `measure` returned the error `source` for the row `row` of a grid in `write_grid`. `columns` holds the columns of the row, as `GridStep::Line` does.
-    #[error("the row {columns} of the grid has no measurement")]
-    Row {
-        row: Row,
-        columns: String,
-        #[source]
-        source: Box<BenchError>,
-    },
-    /// The write or the flush `step` of `write_grid` returned the error `source`.
-    #[error("the grid was not written: {step} failed")]
-    Write {
-        step: GridStep,
-        #[source]
-        source: io::Error,
-    },
-}
-
-/// The step of `write_grid` that returned an error of the writer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum GridStep {
-    /// The write of the header line.
-    Header,
-    /// The write of the line of `row`. `columns` holds the family, the size, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, and the counts of the warm-up calls and of the samples, in that order, with a tab between two columns.
-    Line { row: Row, columns: String },
-    /// The flush of the writer after the header line.
-    Flush,
-    /// The flush of the writer after the line of `row`. `columns` holds the columns of the row, as `Line` does.
-    LineFlush { row: Row, columns: String },
-}
-
-impl fmt::Display for GridStep {
-    /// Writes `the write of the header line`, `the write of the line of the row ` followed by the columns of the row, `the flush after the header line`, or `the flush after the line of the row ` followed by the columns of the row.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Header => f.write_str("the write of the header line"),
-            Self::Line { columns, .. } => write!(f, "the write of the line of the row {columns}"),
-            Self::Flush => f.write_str("the flush after the header line"),
-            Self::LineFlush { columns, .. } => {
-                write!(f, "the flush after the line of the row {columns}")
-            }
-        }
-    }
 }
 
 /// What failed on one line of a file of `Family::Hmm`.
@@ -466,29 +387,6 @@ impl fmt::Display for HmmParseFailure {
             }
         }
     }
-}
-
-/// The columns of `row` that the row sets, in the order of `COLUMNS`, with a tab between two columns: the family, the size, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, and the counts of the warm-up calls and of the samples.
-fn row_columns(row: &Row) -> String {
-    let Row {
-        cell,
-        warmups,
-        samples,
-    } = row;
-    [
-        cell.family.to_string(),
-        cell.size.to_string(),
-        cell.c.to_string(),
-        cell.carrier.to_string(),
-        cell.kind.to_string(),
-        cell.drive.to_string(),
-        cell.flavor.to_string(),
-        cell.workers.to_string(),
-        cell.pool.to_string(),
-        warmups.to_string(),
-        samples.to_string(),
-    ]
-    .join("\t")
 }
 
 /// The cardinalities and the factors of a graph, the two arguments of `FactorGraph::new`.
@@ -891,66 +789,6 @@ fn measure_in(
         Carrier::F64 => measure_on::<f64>(data, cell, warmups, samples),
         Carrier::Exact => measure_on::<Exact>(data, cell, warmups, samples),
     }
-}
-
-/// Writes to `out` the header line, the names of `COLUMNS`, and then, for each row of `rows` in order, the line of its measurement `measure(&row.cell, row.warmups, row.samples)`, for each list of rows and each writer. A line ends with `\n` and holds 19 columns with a tab between two columns: the family, the size, the variable count, `c`, the carrier, the kind, the drive, the flavor, the worker count and the pool size of the cell, the counts of the warm-up calls and of the samples, `min_ns`, `median_ns` and `max_ns`, the counts of the levels, of the messages and of the pool calls, and `rule_calls`. It flushes `out` after each line, and it measures a row after the line of the row before it is flushed. It returns at the first error: `Row` with the row, its columns and the error of `measure`, with no line for that row, or `Write` with the step, `Header`, `Line` with the row and its columns, `Flush` for the flush after the header line, or `LineFlush` with the row and its columns, and the error of the writer.
-pub fn write_grid<W: Write>(rows: &[Row], mut out: W) -> Result<(), BenchError> {
-    writeln!(out, "{}", COLUMNS.join("\t")).map_err(|source| BenchError::Write {
-        step: GridStep::Header,
-        source,
-    })?;
-    out.flush().map_err(|source| BenchError::Write {
-        step: GridStep::Flush,
-        source,
-    })?;
-    for &row in rows {
-        let Row {
-            cell,
-            warmups,
-            samples,
-        } = row;
-        let measured = measure(&cell, warmups, samples).map_err(|source| BenchError::Row {
-            row,
-            columns: row_columns(&row),
-            source: Box::new(source),
-        })?;
-        let columns = [
-            cell.family.to_string(),
-            cell.size.to_string(),
-            measured.variables.to_string(),
-            cell.c.to_string(),
-            cell.carrier.to_string(),
-            cell.kind.to_string(),
-            cell.drive.to_string(),
-            cell.flavor.to_string(),
-            cell.workers.to_string(),
-            cell.pool.to_string(),
-            warmups.to_string(),
-            samples.to_string(),
-            measured.min_ns.to_string(),
-            measured.median_ns.to_string(),
-            measured.max_ns.to_string(),
-            measured.levels.to_string(),
-            measured.messages.to_string(),
-            measured.pool_calls.to_string(),
-            measured.rule_calls.to_string(),
-        ];
-        writeln!(out, "{}", columns.join("\t")).map_err(|source| BenchError::Write {
-            step: GridStep::Line {
-                row,
-                columns: row_columns(&row),
-            },
-            source,
-        })?;
-        out.flush().map_err(|source| BenchError::Write {
-            step: GridStep::LineFlush {
-                row,
-                columns: row_columns(&row),
-            },
-            source,
-        })?;
-    }
-    Ok(())
 }
 
 /// The steps of `measure` on the carrier `P`, where a cell of `Family::Hmm` reads its three files from the folder `data`.

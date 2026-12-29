@@ -11,6 +11,8 @@ rust-version = "1.100.0"
 
 [workspace.dependencies]
 anyhow = "1.0.104"
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+gungraun = "0.20.2"
 num-bigint = "0.4"
 num-rational = "0.4.2"
 num-traits = "0.2.19"
@@ -24,6 +26,9 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", default-features = false }
 tokio-rayon = "2.1"
 tokio-util = { version = "0.7.20", default-features = false }
+
+[profile.bench]
+debug = true
 
 [profile.dev.package.num-bigint]
 opt-level = 3

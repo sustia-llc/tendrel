@@ -26,20 +26,25 @@ Run each command in its own shell call, with its output in a log file.
   `rg -n 'unused dependency' <log1> <log2>` (must print nothing and
   exit 1),
   `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`,
-  ``rg -n --hidden --no-ignore '^\s*(///|//!)(.*(`{3}|~{3})| *\t| {5,})' crates/``
+  ``rg -n -L -a --hidden --no-ignore '^\s*(///|//!)(.*(`{3}|~{3})| *\t| {5,})' crates/``
   (must print nothing and exit 1),
-  `rg -U -n --hidden --no-ignore '^[ \t]*/\*[*!]|#\s*!?\s*\[[^\]]*\bdoc\s*=' crates/`
+  `rg -U -n -L -a --hidden --no-ignore '^[ \t]*/\*[*!]|#\s*!?\s*\[[^\]]*\bdoc\s*=' crates/`
   (must print nothing and exit 1),
-  `cargo tree --duplicates --all-features` (must exit 0 and print nothing
-  on stdout),
+  `cargo tree --duplicates --all-features -e no-dev` (must exit 0 and
+  print nothing on stdout),
   `cargo nextest run`, `cargo nextest run --all-features`,
   `cargo run --locked -p tendrel-engine --example factor_tree` (must
   exit 0),
-  `cargo run --locked -p tendrel-bench --example scaling -- smoke` (must
-  exit 0) and
+  `cargo test --locked -p tendrel-bench --bench cells` (must exit 0) and
   `cargo run --locked -p tendrel-host --example host -- 2 4 1000 signal`
   (must exit 0 on Linux; on another system it prints one line and
   exits 1).
+- Benches, outside the gates: `cargo bench -p tendrel-bench --bench cells`
+  times each cell and compares it with the run saved under
+  `target/criterion/`. `cargo bench -p tendrel-bench --bench rules` counts
+  instructions. It needs `valgrind`, and `gungraun-runner` on `PATH` or
+  named by `GUNGRAUN_RUNNER`, of the version of `gungraun` in `Cargo.lock`.
+  `cargo test --benches` runs that bench too, so it fails with no runner.
 - Wasm gate:
   `cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown`,
   `cargo check --locked --lib -p tendrel-core --target wasm32-wasip1`,

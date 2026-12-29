@@ -281,21 +281,33 @@ within `HMM_BOUND` (`1e-14`) of its posterior. It builds the graph with
 `HmmModel::to_graph`. `read_hmm_cell` returns the model, the symbols and
 the posteriors of one cell as `HmmData`. The same script times
 RxInfer `6.2.0` on those files; it needs Julia and the manifest of
-`crates/bench/julia/`. The grid `rxinfer` measures the model at `K` in 4
-and 16 and `T` in 1024, 4096 and 16384.
+`crates/bench/julia/`.
 
-The example `scaling` prints one line for each cell of a
-grid. `crates/bench/results/` holds the lines of the runs, each with
+A cell of the kind `update` or `update_normalized` times a `Session` update
+from the outcome of the model before a change of the table of factor 0. Its
+beliefs are checked against hand values. With `Drive::Spawned` it runs on
+`tokio::spawn`, not on the tracker of an engine.
+
+The bench `cells` runs criterion over `measure`: the time of an iteration
+is the time that `measure` takes for one call, and a belief that fails its
+check fails the bench. It has 14 cells. 12 are `run_normalized` on the
+hidden Markov model, at `K` in 4 and 16, `T` in 1024, 4096 and 16384, and a
+pool of 1 and of 22 threads. Two are `update_normalized` on
+`uniform_tree(9, 2)`, at the same two pools. `cargo bench` compares a run
+with the saved one under `target/criterion/`. `cargo test --bench cells`
+runs each cell once and prints no time.
+
+The bench `rules` counts the instructions of one call of a rule with
+gungraun: `variable_to_factor` and `belief` on `uniform_star`, and
+`factor_to_variable` on a transition of the hidden Markov model. It needs
+`valgrind` and the binary `gungraun-runner` of the version of `gungraun` in
+`Cargo.lock`. CI compiles this bench and does not run it.
+
+`crates/bench/results/` holds the lines of earlier timing runs, each with
 its command, its commit and its machine. A time in that folder is for
-that commit on that machine. No row of `THEOREM_MAP.md` is on a test
-of this crate.
-
-The grid `update` has two cells for each model of the grid `size`. The
-first is a static run of the model with a new table for factor 0. The
-second is a `Session` update from the outcome of the model before that
-change. Each cell checks its beliefs against hand values. An update cell
-with `Drive::Spawned` runs on `tokio::spawn`, not on the tracker of an
-engine.
+that commit on that machine. The commands use the example `scaling`, which
+the tag `v0.6.14` holds. No row of `THEOREM_MAP.md` is on a test of
+this crate.
 
 On `f64`, `run_normalized` returns `EngineError::Rule` with `ZeroSum`
 on `uniform_star(1076, 2)` and on `uniform_star(1077, 2)`. On `Exact`,
@@ -389,12 +401,11 @@ take the Cargo dependency.
 - `crates/bench`: the package `tendrel-bench`.
   - The models `uniform_chain`, `uniform_tree` and `uniform_star`, and
     the hidden Markov model `Family::Hmm`.
-  - `Cell`, `Measurement`, `measure`, `Row`, `write_grid`, `GridStep` and
-    `BenchError`.
+  - `Cell`, `Measurement`, `measure` and `BenchError`.
   - `read_hmm_cell` and `HmmData`: the model, the symbols and the
     posteriors of one cell of `Family::Hmm`.
-  - `examples/scaling.rs`: the grids `smoke`, `size`, `cores`, `workers`,
-    `kind`, `reference`, `update` and `rxinfer`.
+  - `benches/cells.rs`: 14 cells of `measure` under criterion.
+  - `benches/rules.rs`: six calls of a rule under gungraun.
   - `julia/`: the script `hmm.jl`, its Julia project, and the model files.
   - `results/`: the lines of the timing runs.
 - `crates/host`: the package `tendrel-host`.
@@ -498,7 +509,7 @@ cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo nextest run
 cargo run --locked -p tendrel-engine --example factor_tree
-cargo run --locked -p tendrel-bench --example scaling -- smoke
+cargo test --locked -p tendrel-bench --bench cells
 cargo run --locked -p tendrel-host --example host -- 2 4 1000 signal
 cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
 cargo check --locked --lib -p tendrel-core --target wasm32-wasip1
