@@ -289,24 +289,26 @@ beliefs are checked against hand values. With `Drive::Spawned` it runs on
 `tokio::spawn`, not on the tracker of an engine.
 
 The bench `cells` runs criterion over `measure`: the time of an iteration
-is the time that `measure` takes for one call, and a belief that fails its
-check fails the bench. It has 14 cells. 12 are `run_normalized` on the
+is the time that `measure` records for one call of the engine, and a belief
+that fails its check fails the bench. It has 14 cells. 12 are `run_normalized` on the
 hidden Markov model, at `K` in 4 and 16, `T` in 1024, 4096 and 16384, and a
 pool of 1 and of 22 threads. Two are `update_normalized` on
 `uniform_tree(9, 2)`, at the same two pools. `cargo bench` compares a run
 with the saved one under `target/criterion/`. `cargo test --bench cells`
-runs each cell once and prints no time.
+calls `measure` once for each cell, with two warm-up calls and one sample,
+and prints no time.
 
 The bench `rules` counts the instructions of one call of a rule with
 gungraun: `variable_to_factor` and `belief` on `uniform_star`, and
 `factor_to_variable` on a transition of the hidden Markov model. It needs
 `valgrind` and the binary `gungraun-runner` of the version of `gungraun` in
-`Cargo.lock`. CI compiles this bench and does not run it.
+`Cargo.lock`. CI checks this bench with clippy and does not run it.
 
 `crates/bench/results/` holds the lines of earlier timing runs, each with
 its command, its commit and its machine. A time in that folder is for
-that commit on that machine. The commands use the example `scaling`, which
-the tag `v0.6.14` holds. No row of `THEOREM_MAP.md` is on a test of
+that commit on that machine. The commands of the tendrel lines use the
+example `scaling`, which the tag `v0.6.14` holds. Those of the files `jl-*`
+use `crates/bench/julia/hmm.jl`. No row of `THEOREM_MAP.md` is on a test of
 this crate.
 
 On `f64`, `run_normalized` returns `EngineError::Rule` with `ZeroSum`

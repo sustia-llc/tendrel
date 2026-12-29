@@ -18,8 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`-e no-dev`).
 - The two docstring guards of that workflow follow a symlink and read a
   file with a NUL byte (`-L -a`).
-- The workflow `rust` runs `cargo test --bench cells`, which runs each cell
-  once, in place of the grid `smoke`.
+- The workflow `rust` runs `cargo test --bench cells`, which calls
+  `measure` once for each cell, in place of the grid `smoke`.
 
 ### Removed
 
