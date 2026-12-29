@@ -290,13 +290,13 @@ beliefs are checked against hand values. With `Drive::Spawned` it runs on
 
 The bench `cells` runs criterion over `measure`: the time of an iteration
 is the time that `measure` records for one call of the engine, and a belief
-that fails its check fails the bench. It has 14 cells. 12 are `run_normalized` on the
-hidden Markov model, at `K` in 4 and 16, `T` in 1024, 4096 and 16384, and a
-pool of 1 and of 22 threads. Two are `update_normalized` on
-`uniform_tree(9, 2)`, at the same two pools. `cargo bench` compares a run
-with the saved one under `target/criterion/`. `cargo test --bench cells`
-calls `measure` once for each cell, with two warm-up calls and one sample,
-and prints no time.
+that fails its check fails the bench. It has 14 cells. 12 are
+`run_normalized` on the hidden Markov model, at `K` in 4 and 16, `T` in
+1024, 4096 and 16384, and a pool of 1 and of 22 threads. Two are
+`update_normalized` on `uniform_tree(9, 2)`, at the same two pools.
+`cargo bench` compares a run with the saved one under
+`target/criterion/`. `cargo test --bench cells` calls `measure` once for
+each cell, with two warm-up calls and one sample, and prints no time.
 
 The bench `rules` counts the instructions of one call of a rule with
 gungraun: `variable_to_factor` and `belief` on `uniform_star`, and

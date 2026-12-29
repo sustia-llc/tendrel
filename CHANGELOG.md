@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.15] - 2026-12-29
+
 ### Added
 
 - The bench `cells` of `tendrel-bench`: criterion `0.8.2` over `measure`,
