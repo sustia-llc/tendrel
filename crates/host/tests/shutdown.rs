@@ -563,11 +563,11 @@ async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
             drop(executor);
             let _ = dropped.send(());
         });
-        let returned = on_drop.recv_timeout(LIMIT).is_ok();
+        let received = on_drop.recv_timeout(LIMIT);
         failures.same(
             "PJ5 the drop of the host and of the last Arc<Executor> returned while the gate is closed",
-            &returned,
-            &true,
+            &received,
+            &Ok(()),
         );
         failures.same(
             "PJ5 end flag of the held job after the drop, before the gate opened",
@@ -580,7 +580,7 @@ async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
             &END.wait_within(LIMIT),
             &true,
         );
-        if returned {
+        if received != Err(mpsc::RecvTimeoutError::Timeout) {
             let joined = timeout(LIMIT, spawn_blocking(move || dropper.join())).await;
             let ended = match joined {
                 Ok(Ok(Err(payload))) => format!("panic: {}", payload_text(&*payload)),
