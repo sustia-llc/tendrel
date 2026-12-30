@@ -102,8 +102,10 @@ is the median over `T`.
 
 The time of tendrel is that of `run_normalized` on a built graph, on a pool
 of one thread. The time of RxInfer is the inference span of `infer`, on one
-Julia thread. Neither holds the build of the model. Each call on each side
-was checked against the forward-backward posteriors within `1e-14`.
+Julia thread. Neither holds the build of the model. tendrel's process also
+has a tokio runtime of two workers, which run no rule, and the BLAS thread
+count of Julia is not set. Each call on each side was checked against the
+forward-backward posteriors within `1e-14`.
 
 What the numbers do not show:
 
