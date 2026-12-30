@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.16] - 2026-12-29
+
 ### Removed
 
 - The crate `tendrel-gaussian`. `sustia-llc/peluang` holds its code since the
