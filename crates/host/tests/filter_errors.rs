@@ -6,7 +6,9 @@ mod common;
 use std::sync::Arc;
 
 use anyhow::Context;
-use common::{Failures, Gate, LIMIT, emission, filter_model, prior, stream, transition};
+use common::{
+    Failures, Gate, LIMIT, OpenOnDrop, emission, filter_model, prior, stream, transition,
+};
 use tendrel_core::Exact;
 use tendrel_engine::Executor;
 use tendrel_host::{Filter, FilterEnd, FilterModel, Host, ModelError, ShutdownReport, StepError};
@@ -132,6 +134,7 @@ async fn output_closed_during_a_step() -> anyhow::Result<()> {
     prob_carrier_with_mul_hook!(GateOnMul, {
         GATE.pass();
     });
+    let _open = OpenOnDrop(&GATE);
     let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
     let Filter {
         observations,

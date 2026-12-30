@@ -55,18 +55,22 @@ async fn round_trip(flavor: &str) -> anyhow::Result<()> {
         &streamed.end,
         &FilterEnd::InputClosed { steps: ITEMS },
     );
-    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
-        .await
-        .with_context(|| format!("PR1 {flavor}: shutdown_within(LIMIT) has no end"))?;
-    failures.same(
-        &format!("PR1 {flavor} shutdown_within after the round trip"),
-        &report,
-        &ShutdownReport {
-            drained: true,
-            remaining: 0,
-        },
-    );
-    failures.finish()
+    let early: anyhow::Result<()> = async {
+        let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+            .await
+            .with_context(|| format!("PR1 {flavor}: shutdown_within(LIMIT) has no end"))?;
+        failures.same(
+            &format!("PR1 {flavor} shutdown_within after the round trip"),
+            &report,
+            &ShutdownReport {
+                drained: true,
+                remaining: 0,
+            },
+        );
+        Ok(())
+    }
+    .await;
+    failures.finish_after(early)
 }
 
 #[tokio::test(flavor = "current_thread")]
