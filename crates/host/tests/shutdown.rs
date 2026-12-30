@@ -4,18 +4,19 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::Context;
-use common::{Failures, Flag, Gate, LIMIT, OpenOnDrop, star};
+use common::{Failures, Flag, Gate, LIMIT, OpenOnDrop, payload_text, star};
 use tendrel_core::{Exact, Semiring};
 use tendrel_engine::{EngineError, Executor, StaticScheduler};
 use tendrel_graph::{FactorGraph, MessageId};
 use tendrel_host::Host;
-use tokio::task::spawn_blocking;
+use tokio::task::{JoinError, spawn_blocking};
 use tokio::time::timeout;
 
 /// The bound of a wait that a held job makes elapse.
@@ -507,6 +508,17 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
     failures.finish()
 }
 
+/// The text of the result of a join of a task: `Ok(<value>)`, `cancelled` for a task that was cancelled, and `panic: <payload>` for a panic.
+fn joined_text<T: Debug>(joined: Result<T, JoinError>) -> String {
+    match joined {
+        Ok(value) => format!("Ok({value:?})"),
+        Err(error) if error.is_panic() => {
+            format!("panic: {}", payload_text(&*error.into_panic()))
+        }
+        Err(_) => "cancelled".to_owned(),
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
     static GATE: Gate = Gate::new();
@@ -537,11 +549,8 @@ async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
             .context("PJ5: the aborted run has no end")?;
         failures.same(
             "PJ5 the run task is cancelled by the abort",
-            &joined
-                .as_ref()
-                .err()
-                .map(tokio::task::JoinError::is_cancelled),
-            &Some(true),
+            &joined_text(joined.map(|result| result.map(|outcome| outcome.message_count()))),
+            &"cancelled".to_owned(),
         );
         failures.same(
             "PJ5 strong count of the executor before the drop (the test and the engine)",
@@ -573,10 +582,15 @@ async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
         );
         if returned {
             let joined = timeout(LIMIT, spawn_blocking(move || dropper.join())).await;
+            let ended = match joined {
+                Ok(Ok(Err(payload))) => format!("panic: {}", payload_text(&*payload)),
+                Ok(joined) => joined_text(joined.map(|_| ())),
+                Err(_) => format!("no end within {LIMIT:?}"),
+            };
             failures.same(
                 "PJ5 the drop thread ended with no panic within LIMIT",
-                &matches!(joined, Ok(Ok(Ok(())))),
-                &true,
+                &ended,
+                &"Ok(())".to_owned(),
             );
         }
         Ok(())

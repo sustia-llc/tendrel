@@ -47,6 +47,15 @@ impl Failures {
         );
         Ok(())
     }
+
+    /// When `early` is `Err`, adds one mismatch with the text `an early error` and the chain of the error. Then it returns the value of `finish`.
+    fn finish_after(mut self, early: anyhow::Result<()>) -> anyhow::Result<()> {
+        if let Err(error) = early {
+            println!("OBS an early error: {error:#}");
+            self.0.push(format!("an early error: {error:#}"));
+        }
+        self.finish()
+    }
 }
 
 /// The cell of the bench `cells` of `family`, `size`, `c`, `kind` and `pool`: on `f64` with `spawned` and a multi-thread runtime of 2 workers.
@@ -232,6 +241,12 @@ fn check_input(
 #[test]
 fn the_inputs_of_the_bench_rules_are_those_of_run_normalized() -> anyhow::Result<()> {
     let mut failures = Failures::default();
+    let early = check_inputs(&mut failures);
+    failures.finish_after(early)
+}
+
+/// Runs `check_input` on the input of each of the six cases of the bench `rules`, and adds one mismatch for a star whose count of expected messages is not that of the case. It is `Err` at the first case whose graph or whose run returns an error.
+fn check_inputs(failures: &mut Failures) -> anyhow::Result<()> {
     for (name, n, input, skipped) in [
         ("n257", 257, rules::star_message(257), 1),
         ("n513", 513, rules::star_message(513), 1),
@@ -254,7 +269,7 @@ fn the_inputs_of_the_bench_rules_are_those_of_run_normalized() -> anyhow::Result
             &(n - 1 - skipped),
         );
         check_input(
-            &mut failures,
+            failures,
             &format!("star {name}"),
             &input,
             &graph,
@@ -271,7 +286,7 @@ fn the_inputs_of_the_bench_rules_are_those_of_run_normalized() -> anyhow::Result
             .nth(1)
             .context("the hmm has no transition")?;
         check_input(
-            &mut failures,
+            failures,
             &format!("hmm k{k}"),
             &rules::hmm_message(k),
             &graph,
@@ -279,5 +294,5 @@ fn the_inputs_of_the_bench_rules_are_those_of_run_normalized() -> anyhow::Result
             &[MessageId::VariableToFactor { variable, factor }],
         )?;
     }
-    failures.finish()
+    Ok(())
 }

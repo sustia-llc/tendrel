@@ -314,65 +314,73 @@ async fn pr7_pr8_session_update_equals_static_run() -> anyhow::Result<()> {
     let mut float = [Counts::default(), Counts::default()];
     let mut exact_mismatches = Vec::new();
     let mut float_mismatches = Vec::new();
-    for seed in 0..200u64 {
-        for zeros in [false, true] {
-            let model = generated_tree(seed, zeros);
-            for lane in [Lane::Plus, Lane::Zero] {
-                let (changes, after_model) = update_of(&model, seed, lane)?;
-                let before = model.graph(Clone::clone)?;
-                let after = after_model.graph(Clone::clone)?;
-                let before_f = model.graph(lift)?;
-                let after_f = after_model.graph(lift)?;
-                let mut exact_changes = Vec::new();
-                let mut float_changes = Vec::new();
-                for (position, table) in &changes {
-                    let factor = fac(&before, *position)?;
-                    float_changes.push((factor, table.iter().map(lift).collect::<Vec<f64>>()));
-                    exact_changes.push((factor, table.clone()));
-                }
-                let changed = sorted_ids(&exact_changes);
-                let ids = messages(&after_f)?;
-                for (slot, normalized) in [false, true].into_iter().enumerate() {
-                    let what = format!(
-                        "seed {seed} {} {lane:?} normalized {normalized}",
-                        model.name
-                    );
-                    let observed = through_session(&executor, &before, &exact_changes, normalized)
-                        .await
-                        .with_context(|| format!("PR7 {what}: set_table of a change"))?;
-                    let expected = direct(&executor, Arc::clone(&after), normalized).await;
-                    record(
-                        &format!("PR7 {what}"),
-                        observed,
-                        &expected,
-                        (&changed, normalized),
-                        |found, wanted| found == wanted,
-                        &mut exact[slot],
-                        &mut exact_mismatches,
-                    );
-                    let observed =
-                        through_session(&executor, &before_f, &float_changes, normalized)
-                            .await
-                            .with_context(|| format!("PR8 {what}: set_table of a change"))?;
-                    let expected = direct(&executor, Arc::clone(&after_f), normalized).await;
-                    record(
-                        &format!("PR8 {what}"),
-                        observed,
-                        &expected,
-                        (&changed, normalized),
-                        |found, wanted| bits(found, &ids) == bits(wanted, &ids),
-                        &mut float[slot],
-                        &mut float_mismatches,
-                    );
+    let early: anyhow::Result<()> = async {
+        for seed in 0..200u64 {
+            for zeros in [false, true] {
+                let model = generated_tree(seed, zeros);
+                for lane in [Lane::Plus, Lane::Zero] {
+                    let (changes, after_model) = update_of(&model, seed, lane)?;
+                    let before = model.graph(Clone::clone)?;
+                    let after = after_model.graph(Clone::clone)?;
+                    let before_f = model.graph(lift)?;
+                    let after_f = after_model.graph(lift)?;
+                    let mut exact_changes = Vec::new();
+                    let mut float_changes = Vec::new();
+                    for (position, table) in &changes {
+                        let factor = fac(&before, *position)?;
+                        float_changes.push((factor, table.iter().map(lift).collect::<Vec<f64>>()));
+                        exact_changes.push((factor, table.clone()));
+                    }
+                    let changed = sorted_ids(&exact_changes);
+                    let ids = messages(&after_f)?;
+                    for (slot, normalized) in [false, true].into_iter().enumerate() {
+                        let what = format!(
+                            "seed {seed} {} {lane:?} normalized {normalized}",
+                            model.name
+                        );
+                        let observed =
+                            through_session(&executor, &before, &exact_changes, normalized)
+                                .await
+                                .with_context(|| format!("PR7 {what}: set_table of a change"))?;
+                        let expected = direct(&executor, Arc::clone(&after), normalized).await;
+                        record(
+                            &format!("PR7 {what}"),
+                            observed,
+                            &expected,
+                            (&changed, normalized),
+                            |found, wanted| found == wanted,
+                            &mut exact[slot],
+                            &mut exact_mismatches,
+                        );
+                        let observed =
+                            through_session(&executor, &before_f, &float_changes, normalized)
+                                .await
+                                .with_context(|| format!("PR8 {what}: set_table of a change"))?;
+                        let expected = direct(&executor, Arc::clone(&after_f), normalized).await;
+                        record(
+                            &format!("PR8 {what}"),
+                            observed,
+                            &expected,
+                            (&changed, normalized),
+                            |found, wanted| bits(found, &ids) == bits(wanted, &ids),
+                            &mut float[slot],
+                            &mut float_mismatches,
+                        );
+                    }
                 }
             }
         }
+        Ok(())
     }
+    .await;
     println!("OBS PR7 counts [run, run_normalized]: {exact:?}");
     println!("OBS PR8 counts [run, run_normalized]: {float:?}");
     let mut failures = Failures::default();
     failures.same("PR7 mismatches", &exact_mismatches, &Vec::<String>::new());
     failures.same("PR8 mismatches", &float_mismatches, &Vec::<String>::new());
+    if early.is_err() {
+        return failures.finish_after(early);
+    }
     failures.same(
         "PR7 count of the `run` cases with equal outcomes",
         &exact[0].equal,

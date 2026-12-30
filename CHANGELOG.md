@@ -18,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The bench `cells` panics when the last sample of a measurement did not
   make 2 pool jobs.
+- In tests of the engine and of the host, an early error is reported beside
+  an earlier mismatch, and each host test with a gate opens it on every exit.
+- The caption of `Conditional` in the diagram of the Lean modules is on two
+  lines.
 - `Cargo.lock` holds `tokio` `1.55.1` and `thiserror` `2.0.27`.
 
 ## [0.6.16] - 2026-12-29

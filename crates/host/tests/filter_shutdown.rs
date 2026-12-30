@@ -284,8 +284,8 @@ async fn cancel_after_a_step_ended_with_a_freed_slot() -> anyhow::Result<()> {
     };
     failures.same(
         "PS3 end of the task of the filter",
-        &joined.ok(),
-        &Some(FilterEnd::Cancelled { steps: 2 }),
+        &joined_text(joined),
+        &format!("Ok({:?})", FilterEnd::Cancelled { steps: 2 }),
     );
     let Ok(first) = timeout(LIMIT, posteriors.recv()).await else {
         return failures.finish_after(Err(anyhow::anyhow!(
@@ -511,8 +511,8 @@ async fn cancel_after_a_step_failed_with_a_freed_slot() -> anyhow::Result<()> {
     };
     failures.same(
         "PS4 end of the task of the filter",
-        &joined.ok(),
-        &Some(FilterEnd::Cancelled { steps: 1 }),
+        &joined_text(joined),
+        &format!("Ok({:?})", FilterEnd::Cancelled { steps: 1 }),
     );
     let Ok(first) = timeout(LIMIT, posteriors.recv()).await else {
         return failures.finish_after(Err(anyhow::anyhow!(
