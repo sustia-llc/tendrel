@@ -4,18 +4,19 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::Context;
-use common::{Failures, Flag, Gate, LIMIT, star};
+use common::{Failures, Flag, Gate, LIMIT, OpenOnDrop, payload_text, star};
 use tendrel_core::{Exact, Semiring};
 use tendrel_engine::{EngineError, Executor, StaticScheduler};
 use tendrel_graph::{FactorGraph, MessageId};
 use tendrel_host::Host;
-use tokio::task::spawn_blocking;
+use tokio::task::{JoinError, spawn_blocking};
 use tokio::time::timeout;
 
 /// The bound of a wait that a held job makes elapse.
@@ -32,6 +33,7 @@ async fn bounded_wait<C>(
 where
     C: Semiring + 'static,
 {
+    let _open = OpenOnDrop(gate);
     let executor = Arc::new(Executor::with_num_threads(pool)?);
     let host = Host::new(Arc::clone(&executor));
     let handle = host.engine().spawn_run(graph, StaticScheduler);
@@ -155,6 +157,7 @@ async fn paused_bound() -> anyhow::Result<()> {
         GATE.pass();
         END.set();
     });
+    let _open = OpenOnDrop(&GATE);
     let bound = Duration::from_secs(30);
     let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
     let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
@@ -229,6 +232,7 @@ async fn remaining_counts_a_held_run() -> anyhow::Result<()> {
     carrier_with_mul_hook!(GateOnMul, {
         GATE.pass();
     });
+    let _open = OpenOnDrop(&GATE);
     let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
     let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
     let handle = host.engine().spawn_run(graph, StaticScheduler);
@@ -379,6 +383,7 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
             "fixture: each entry of the table of factor {factor} of the star is 1 or an entry of the table of another factor"
         );
     }
+    let _open = OpenOnDrop(&GATE);
     let graph = star().graph(|entry| Counted(entry.clone()))?;
     let schedule = tendrel_graph::levels(&graph)?;
     let executor = Arc::new(Executor::with_num_threads(1)?);
@@ -503,6 +508,17 @@ async fn job_after_cancel_calls_no_rule() -> anyhow::Result<()> {
     failures.finish()
 }
 
+/// The text of the result of a join of a task: `Ok(<value>)`, `cancelled` for a task that was cancelled, and `panic: <payload>` for a panic.
+fn joined_text<T: Debug>(joined: Result<T, JoinError>) -> String {
+    match joined {
+        Ok(value) => format!("Ok({value:?})"),
+        Err(error) if error.is_panic() => {
+            format!("panic: {}", payload_text(&*error.into_panic()))
+        }
+        Err(_) => "cancelled".to_owned(),
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
     static GATE: Gate = Gate::new();
@@ -511,6 +527,7 @@ async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
         GATE.pass();
         END.set();
     });
+    let _open = OpenOnDrop(&GATE);
     let graph = star().graph(|entry| GateOnMul(entry.clone()))?;
     let executor = Arc::new(Executor::with_num_threads(1)?);
     let host = Host::new(Arc::clone(&executor));
@@ -525,53 +542,59 @@ async fn executor_drop_with_a_held_job() -> anyhow::Result<()> {
     .context("PJ5: no job came to the gate")?;
     let mut failures = Failures::default();
     failures.record("PJ5 jobs at the gate together", &at_gate);
-    handle.abort();
-    let joined = timeout(LIMIT, handle)
-        .await
-        .context("PJ5: the aborted run has no end")?;
-    failures.same(
-        "PJ5 the run task is cancelled by the abort",
-        &joined
-            .as_ref()
-            .err()
-            .map(tokio::task::JoinError::is_cancelled),
-        &Some(true),
-    );
-    failures.same(
-        "PJ5 strong count of the executor before the drop (the test and the engine)",
-        &Arc::strong_count(&executor),
-        &2,
-    );
-    let (dropped, on_drop) = mpsc::channel();
-    let dropper = thread::spawn(move || {
-        drop(host);
-        drop(executor);
-        let _ = dropped.send(());
-    });
-    let returned = on_drop.recv_timeout(LIMIT).is_ok();
-    failures.same(
-        "PJ5 the drop of the host and of the last Arc<Executor> returned while the gate is closed",
-        &returned,
-        &true,
-    );
-    failures.same(
-        "PJ5 end flag of the held job after the drop, before the gate opened",
-        &END.is_set(),
-        &false,
-    );
-    GATE.open();
-    failures.same(
-        "PJ5 end flag of the held job within LIMIT after the gate opened",
-        &END.wait_within(LIMIT),
-        &true,
-    );
-    if returned {
-        let joined = timeout(LIMIT, spawn_blocking(move || dropper.join())).await;
+    let early: anyhow::Result<()> = async {
+        handle.abort();
+        let joined = timeout(LIMIT, handle)
+            .await
+            .context("PJ5: the aborted run has no end")?;
         failures.same(
-            "PJ5 the drop thread ended with no panic within LIMIT",
-            &matches!(joined, Ok(Ok(Ok(())))),
+            "PJ5 the run task is cancelled by the abort",
+            &joined_text(joined.map(|result| result.map(|outcome| outcome.message_count()))),
+            &"cancelled".to_owned(),
+        );
+        failures.same(
+            "PJ5 strong count of the executor before the drop (the test and the engine)",
+            &Arc::strong_count(&executor),
+            &2,
+        );
+        let (dropped, on_drop) = mpsc::channel();
+        let dropper = thread::spawn(move || {
+            drop(host);
+            drop(executor);
+            let _ = dropped.send(());
+        });
+        let received = on_drop.recv_timeout(LIMIT);
+        failures.same(
+            "PJ5 the drop of the host and of the last Arc<Executor> returned while the gate is closed",
+            &received,
+            &Ok(()),
+        );
+        failures.same(
+            "PJ5 end flag of the held job after the drop, before the gate opened",
+            &END.is_set(),
+            &false,
+        );
+        GATE.open();
+        failures.same(
+            "PJ5 end flag of the held job within LIMIT after the gate opened",
+            &END.wait_within(LIMIT),
             &true,
         );
+        if received != Err(mpsc::RecvTimeoutError::Timeout) {
+            let joined = timeout(LIMIT, spawn_blocking(move || dropper.join())).await;
+            let ended = match joined {
+                Ok(Ok(Err(payload))) => format!("panic: {}", payload_text(&*payload)),
+                Ok(joined) => joined_text(joined.map(|_| ())),
+                Err(_) => format!("no end within {LIMIT:?}"),
+            };
+            failures.same(
+                "PJ5 the drop thread ended with no panic within LIMIT",
+                &ended,
+                &"Ok(())".to_owned(),
+            );
+        }
+        Ok(())
     }
-    failures.finish()
+    .await;
+    failures.finish_after(early)
 }

@@ -4,6 +4,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.17] - 2026-12-29
+
+### Added
+
+- Tests of `add`, `mul` and `div_checked` on `Exact` values that are not
+  reduced or have a negative denominator.
+- Tests of the two benches of `tendrel-bench`: the time that `cells` gives
+  to criterion, its 14 cells, and the inputs of `rules` against the messages
+  of `run_normalized`.
+- A test of the text of each value of `Family`, `Carrier`, `Kind`, `Drive`
+  and `Flavor`.
+
+### Changed
+
+- The bench `cells` panics when the last sample of a measurement did not
+  make 2 pool jobs.
+- In tests of the engine and of the host, an early error is reported beside
+  an earlier mismatch, and a host test that holds a job at a gate opens the
+  gate when it returns early.
+- The caption of `Conditional` in the diagram of the Lean modules is on two
+  lines.
+- `Cargo.lock` holds `tokio` `1.55.1` and `thiserror` `2.0.27`.
+
 ## [0.6.16] - 2026-12-29
 
 ### Removed

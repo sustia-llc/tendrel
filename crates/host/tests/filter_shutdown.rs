@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use anyhow::Context;
 use common::{
-    Failures, Flag, Gate, LIMIT, emission, emission_g0, filter_model, payload_text, prior,
-    transition,
+    Failures, Flag, Gate, LIMIT, OpenOnDrop, emission, emission_g0, filter_model, payload_text,
+    prior, transition,
 };
 use tendrel_core::{Exact, ProbCarrier, Semiring};
 use tendrel_engine::{EngineError, Executor};
@@ -31,6 +31,7 @@ async fn held_step<P: ProbCarrier + 'static>(
     gate: &'static Gate,
     end: &'static Flag,
 ) -> anyhow::Result<()> {
+    let _open = OpenOnDrop(gate);
     let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
     let Filter {
         observations,
@@ -76,34 +77,38 @@ async fn held_step<P: ProbCarrier + 'static>(
         &end.wait_within(LIMIT),
         &true,
     );
-    let next = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PS1: the posterior receiver has no item and no end")?;
-    failures.same(
-        &format!("PS1 {config} posterior receiver after the gate opened"),
-        &next.map(|item| item.map(|posterior| posterior.index)),
-        &None,
-    );
-    let joined = timeout(LIMIT, task)
-        .await
-        .context("PS1: the task of the filter has no end")?;
-    failures.same(
-        &format!("PS1 {config} end of the task of the filter"),
-        &joined_text(joined),
-        &format!("Ok({:?})", FilterEnd::Cancelled { steps: 0 }),
-    );
-    let second = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
-        .await
-        .context("PS1: the second shutdown_within has no end")?;
-    failures.same(
-        &format!("PS1 {config} second shutdown_within(LIMIT)"),
-        &second,
-        &ShutdownReport {
-            drained: true,
-            remaining: 0,
-        },
-    );
-    failures.finish()
+    let early: anyhow::Result<()> = async {
+        let next = timeout(LIMIT, posteriors.recv())
+            .await
+            .context("PS1: the posterior receiver has no item and no end")?;
+        failures.same(
+            &format!("PS1 {config} posterior receiver after the gate opened"),
+            &next.map(|item| item.map(|posterior| posterior.index)),
+            &None,
+        );
+        let joined = timeout(LIMIT, task)
+            .await
+            .context("PS1: the task of the filter has no end")?;
+        failures.same(
+            &format!("PS1 {config} end of the task of the filter"),
+            &joined_text(joined),
+            &format!("Ok({:?})", FilterEnd::Cancelled { steps: 0 }),
+        );
+        let second = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+            .await
+            .context("PS1: the second shutdown_within has no end")?;
+        failures.same(
+            &format!("PS1 {config} second shutdown_within(LIMIT)"),
+            &second,
+            &ShutdownReport {
+                drained: true,
+                remaining: 0,
+            },
+        );
+        Ok(())
+    }
+    .await;
+    failures.finish_after(early)
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -140,6 +145,7 @@ async fn held_step_with_a_full_output() -> anyhow::Result<()> {
             GATE.pass();
         }
     });
+    let _open = OpenOnDrop(&GATE);
     let model = filter_model(|x| GateOnMulWhenArmed(x.clone()), 2, &emission())?;
     let host = Host::new(Arc::new(Executor::with_num_threads(1)?));
     let Filter {
@@ -181,42 +187,46 @@ async fn held_step_with_a_full_output() -> anyhow::Result<()> {
         )));
     };
     failures.record("PS2 shutdown_within(SHORT) with a held step", &report);
-    let joined = timeout(LIMIT, task)
-        .await
-        .context("PS2: the task of the filter has no end")?;
-    failures.same(
-        "PS2 end of the task of the filter",
-        &joined_text(joined),
-        &format!("Ok({:?})", FilterEnd::Cancelled { steps: 1 }),
-    );
-    let first = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PS2: the posterior receiver has no first item and no end")?;
-    failures.same(
-        "PS2 first item of the posterior receiver after the end of the task",
-        &first.map(|item| item.map(|posterior| posterior.index)),
-        &Some(Ok(0)),
-    );
-    let next = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PS2: the posterior receiver has no second item and no end")?;
-    failures.same(
-        "PS2 second item of the posterior receiver after the end of the task",
-        &next.map(|item| item.map(|posterior| posterior.index)),
-        &None,
-    );
-    let second = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
-        .await
-        .context("PS2: the second shutdown_within has no end")?;
-    failures.same(
-        "PS2 second shutdown_within(LIMIT)",
-        &second,
-        &ShutdownReport {
-            drained: true,
-            remaining: 0,
-        },
-    );
-    failures.finish()
+    let early: anyhow::Result<()> = async {
+        let joined = timeout(LIMIT, task)
+            .await
+            .context("PS2: the task of the filter has no end")?;
+        failures.same(
+            "PS2 end of the task of the filter",
+            &joined_text(joined),
+            &format!("Ok({:?})", FilterEnd::Cancelled { steps: 1 }),
+        );
+        let first = timeout(LIMIT, posteriors.recv())
+            .await
+            .context("PS2: the posterior receiver has no first item and no end")?;
+        failures.same(
+            "PS2 first item of the posterior receiver after the end of the task",
+            &first.map(|item| item.map(|posterior| posterior.index)),
+            &Some(Ok(0)),
+        );
+        let next = timeout(LIMIT, posteriors.recv())
+            .await
+            .context("PS2: the posterior receiver has no second item and no end")?;
+        failures.same(
+            "PS2 second item of the posterior receiver after the end of the task",
+            &next.map(|item| item.map(|posterior| posterior.index)),
+            &None,
+        );
+        let second = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+            .await
+            .context("PS2: the second shutdown_within has no end")?;
+        failures.same(
+            "PS2 second shutdown_within(LIMIT)",
+            &second,
+            &ShutdownReport {
+                drained: true,
+                remaining: 0,
+            },
+        );
+        Ok(())
+    }
+    .await;
+    failures.finish_after(early)
 }
 
 /// PS3: capacity 1 on the current-thread runtime. The posterior 0 fills the posterior stream and is not read. The run of the step at index 1 ends before the cancel: a rule of it set a flag, and then `Engine::running` is 0. With no await between them, the root token is cancelled and `try_recv` takes the posterior 0, so the slot is free when the task of the filter runs next.
@@ -274,8 +284,8 @@ async fn cancel_after_a_step_ended_with_a_freed_slot() -> anyhow::Result<()> {
     };
     failures.same(
         "PS3 end of the task of the filter",
-        &joined.ok(),
-        &Some(FilterEnd::Cancelled { steps: 2 }),
+        &joined_text(joined),
+        &format!("Ok({:?})", FilterEnd::Cancelled { steps: 2 }),
     );
     let Ok(first) = timeout(LIMIT, posteriors.recv()).await else {
         return failures.finish_after(Err(anyhow::anyhow!(
@@ -501,8 +511,8 @@ async fn cancel_after_a_step_failed_with_a_freed_slot() -> anyhow::Result<()> {
     };
     failures.same(
         "PS4 end of the task of the filter",
-        &joined.ok(),
-        &Some(FilterEnd::Cancelled { steps: 1 }),
+        &joined_text(joined),
+        &format!("Ok({:?})", FilterEnd::Cancelled { steps: 1 }),
     );
     let Ok(first) = timeout(LIMIT, posteriors.recv()).await else {
         return failures.finish_after(Err(anyhow::anyhow!(
@@ -623,52 +633,56 @@ async fn step_after_engine_wait() -> anyhow::Result<()> {
     );
     let calls_before = CALLS.load(Ordering::SeqCst);
     failures.record("item 4 carrier calls before the observation", &calls_before);
-    timeout(LIMIT, observations.send(0))
-        .await
-        .context("item 4: the send of the observation has no end")?
-        .context("item 4: the send of the observation")?;
-    let item = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("item 4: the posterior receiver has no item and no end")?;
-    failures.same(
-        "item 4 item of a step that started after the engine wait ended",
-        &item,
-        &Some(Err(StepError::Run {
-            index: 0,
-            source: EngineError::Cancelled,
-        })),
-    );
-    let joined = timeout(LIMIT, task)
-        .await
-        .context("item 4: the task of the filter has no end")?;
-    failures.same(
-        "item 4 end of the task of the filter",
-        &joined_text(joined),
-        &format!("Ok({:?})", FilterEnd::StepFailed { steps: 0 }),
-    );
-    failures.same(
-        "item 4 engine running() after the task ended",
-        &host.engine().running(),
-        &0,
-    );
-    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
-        .await
-        .context("item 4: shutdown_within has no end")?;
-    failures.same(
-        "item 4 shutdown_within(LIMIT)",
-        &report,
-        &ShutdownReport {
-            drained: true,
-            remaining: 0,
-        },
-    );
-    failures.record("item 4 submitted() of the executor", &executor.submitted());
-    failures.same(
-        "item 4 carrier calls of the rules of the step",
-        &(CALLS.load(Ordering::SeqCst) - calls_before),
-        &0,
-    );
-    failures.finish()
+    let early: anyhow::Result<()> = async {
+        timeout(LIMIT, observations.send(0))
+            .await
+            .context("item 4: the send of the observation has no end")?
+            .context("item 4: the send of the observation")?;
+        let item = timeout(LIMIT, posteriors.recv())
+            .await
+            .context("item 4: the posterior receiver has no item and no end")?;
+        failures.same(
+            "item 4 item of a step that started after the engine wait ended",
+            &item,
+            &Some(Err(StepError::Run {
+                index: 0,
+                source: EngineError::Cancelled,
+            })),
+        );
+        let joined = timeout(LIMIT, task)
+            .await
+            .context("item 4: the task of the filter has no end")?;
+        failures.same(
+            "item 4 end of the task of the filter",
+            &joined_text(joined),
+            &format!("Ok({:?})", FilterEnd::StepFailed { steps: 0 }),
+        );
+        failures.same(
+            "item 4 engine running() after the task ended",
+            &host.engine().running(),
+            &0,
+        );
+        let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+            .await
+            .context("item 4: shutdown_within has no end")?;
+        failures.same(
+            "item 4 shutdown_within(LIMIT)",
+            &report,
+            &ShutdownReport {
+                drained: true,
+                remaining: 0,
+            },
+        );
+        failures.record("item 4 submitted() of the executor", &executor.submitted());
+        failures.same(
+            "item 4 carrier calls of the rules of the step",
+            &(CALLS.load(Ordering::SeqCst) - calls_before),
+            &0,
+        );
+        Ok(())
+    }
+    .await;
+    failures.finish_after(early)
 }
 
 /// The text of the result of a join of the task of the filter: `Ok(<end>)`, `panic: <payload>` for a panic, and `Err(<error>)` in other cases.
@@ -702,41 +716,45 @@ async fn panic_in_a_step() -> anyhow::Result<()> {
         .context("PH1: the send of the observation has no end")?
         .context("PH1: the send of the observation")?;
     let mut failures = Failures::default();
-    let next = timeout(LIMIT, posteriors.recv())
-        .await
-        .context("PH1: the posterior receiver has no item and no end")?;
-    failures.same(
-        "PH1 posterior receiver after the panic",
-        &next.map(|item| item.map(|posterior| posterior.index)),
-        &None,
-    );
-    let joined = timeout(LIMIT, task)
-        .await
-        .context("PH1: the task of the filter has no end")?;
-    let observed = match joined {
-        Ok(end) => format!("Ok({end:?})"),
-        Err(error) if error.is_panic() => {
-            format!("panic: {}", payload_text(&*error.into_panic()))
-        }
-        Err(error) => format!("Err({error})"),
-    };
-    failures.same(
-        "PH1 handle of the task of the filter",
-        &observed,
-        &"panic: PH1 panic in a rule".to_owned(),
-    );
-    let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
-        .await
-        .context("PH1: shutdown_within has no end")?;
-    failures.same(
-        "PH1 shutdown_within(LIMIT) after the panic",
-        &report,
-        &ShutdownReport {
-            drained: true,
-            remaining: 0,
-        },
-    );
-    failures.finish()
+    let early: anyhow::Result<()> = async {
+        let next = timeout(LIMIT, posteriors.recv())
+            .await
+            .context("PH1: the posterior receiver has no item and no end")?;
+        failures.same(
+            "PH1 posterior receiver after the panic",
+            &next.map(|item| item.map(|posterior| posterior.index)),
+            &None,
+        );
+        let joined = timeout(LIMIT, task)
+            .await
+            .context("PH1: the task of the filter has no end")?;
+        let observed = match joined {
+            Ok(end) => format!("Ok({end:?})"),
+            Err(error) if error.is_panic() => {
+                format!("panic: {}", payload_text(&*error.into_panic()))
+            }
+            Err(error) => format!("Err({error})"),
+        };
+        failures.same(
+            "PH1 handle of the task of the filter",
+            &observed,
+            &"panic: PH1 panic in a rule".to_owned(),
+        );
+        let report = timeout(LIMIT + LIMIT, host.shutdown_within(LIMIT))
+            .await
+            .context("PH1: shutdown_within has no end")?;
+        failures.same(
+            "PH1 shutdown_within(LIMIT) after the panic",
+            &report,
+            &ShutdownReport {
+                drained: true,
+                remaining: 0,
+            },
+        );
+        Ok(())
+    }
+    .await;
+    failures.finish_after(early)
 }
 
 /// A carrier over `Exact`. A clone of a value that holds a gate passes the gate first, and the clone and the result of each operation hold no gate.
@@ -797,15 +815,6 @@ impl Semiring for GateOnClone {
 impl ProbCarrier for GateOnClone {
     fn div_checked(&self, other: &Self) -> Option<Self> {
         <Exact as ProbCarrier>::div_checked(&self.value, &other.value).map(Self::free)
-    }
-}
-
-/// Opens its gate when it is dropped.
-struct OpenOnDrop(&'static Gate);
-
-impl Drop for OpenOnDrop {
-    fn drop(&mut self) {
-        self.0.open();
     }
 }
 

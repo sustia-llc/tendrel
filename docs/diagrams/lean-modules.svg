@@ -157,7 +157,8 @@
         <!-- Caption -->
         <text x="40" y="844" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Belief: on a tree, the belief after n rounds is the marginal, for n + 1 the count of the nodes or more.</text>
         <text x="40" y="864" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Cycle: on triangleK, the belief at the variable 0 is not the marginal, after each count of rounds from the unit messages.</text>
-        <text x="40" y="884" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Conditional: on a tree, with evidence of mass that is not 0, the belief after n rounds over its sum is the mass of FinStoch.cond, for n the count of the variables and the factors or more.</text>
+        <text x="40" y="884" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Conditional: on a tree, with evidence of mass that is not 0, the belief after n rounds over its sum is the mass of FinStoch.cond,</text>
+        <text x="40" y="904" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">for n the count of the variables and the factors or more.</text>
 
         <!-- Legend strip -->
         <line x1="40" y1="916" x2="1240" y2="916" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>

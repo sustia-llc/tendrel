@@ -1,4 +1,4 @@
-//! The semiring laws on three `Exact` samples: `1/2`, `-2/3` and `5/7`. The semiring laws on four `Tropical` samples: the finite values `1/2`, `-2/3` and `5/7`, and `Infinity`. Also the failure of the `Tropical` check on two values that differ.
+//! The semiring laws on three `Exact` samples: `1/2`, `-2/3` and `5/7`. `add` and `mul` on `Exact` values that are not reduced or have a negative denominator. The semiring laws on four `Tropical` samples: the finite values `1/2`, `-2/3` and `5/7`, and `Infinity`. Also the failure of the `Tropical` check on two values that differ.
 
 use tendrel_core::{Exact, Semiring, Tropical};
 
@@ -74,6 +74,20 @@ fn semiring_laws_on_exact() {
         check(&format!("{x} * 0"), &x.mul(&zero), &zero);
         check(&format!("0 * {x}"), &zero.mul(x), &zero);
     }
+}
+
+/// The value of `Ratio::new_raw`, which holds `numer` and `denom` as given.
+fn raw(numer: i64, denom: i64) -> Exact {
+    Exact::new_raw(numer.into(), denom.into())
+}
+
+#[test]
+fn add_and_mul_on_exact_values_that_are_not_reduced() {
+    check("-4/-2 + 1/3", &raw(-4, -2).add(&raw(1, 3)), &q(7, 3));
+    check("-4/-2 + 3/-6", &raw(-4, -2).add(&raw(3, -6)), &q(3, 2));
+    check("3/-6 + 5/-6", &raw(3, -6).add(&raw(5, -6)), &q(-4, 3));
+    check("-4/-2 * 1/3", &raw(-4, -2).mul(&raw(1, 3)), &q(2, 3));
+    check("-4/-2 * 0/-3", &raw(-4, -2).mul(&raw(0, -3)), &q(0, 1));
 }
 
 fn finite(numer: i64, denom: i64) -> Tropical {

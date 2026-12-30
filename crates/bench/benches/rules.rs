@@ -7,12 +7,12 @@ use tendrel_rules::{RulesError, belief, factor_to_variable, normalize, variable_
 
 /// The arguments of one call of a rule. Each reference is to a value that the setup leaks.
 #[derive(Clone, Copy)]
-struct Input {
-    graph: &'static FactorGraph<f64>,
+pub(crate) struct Input {
+    pub(crate) graph: &'static FactorGraph<f64>,
     incidence: &'static Incidence,
-    variable: VarId,
-    factor: FactorId,
-    incoming: &'static [&'static [f64]],
+    pub(crate) variable: VarId,
+    pub(crate) factor: FactorId,
+    pub(crate) incoming: &'static [&'static [f64]],
 }
 
 /// The value of the message `id` of `graph` in a run of `run_normalized`: `normalize` of the rule of `id` on the values of the messages that `Incidence::inputs` gives for it, for a graph that is a tree and its index `incidence`.
@@ -77,21 +77,21 @@ fn star(n: usize) -> FactorGraph<f64> {
 }
 
 /// The input of the message from variable 0 to factor 0 of `star(n)`.
-fn star_message(n: usize) -> Input {
+pub(crate) fn star_message(n: usize) -> Input {
     input(star(n), 0, 0, |graph, incidence, variable, factor| {
         incidence.inputs(graph, MessageId::VariableToFactor { variable, factor })
     })
 }
 
 /// The input of the belief of variable 0 of `star(n)`.
-fn star_belief(n: usize) -> Input {
+pub(crate) fn star_belief(n: usize) -> Input {
     input(star(n), 0, 0, |_, incidence, variable, _| {
         incidence.belief_inputs(variable)
     })
 }
 
 /// The input of the message from factor 1 to variable 1 of the graph of `Family::Hmm` with `k` states and 1024 steps, for `k` of 4 and 16.
-fn hmm_message(k: usize) -> Input {
+pub(crate) fn hmm_message(k: usize) -> Input {
     let data = read_hmm_cell(k, 1024).expect("invariant: the repository holds the three files");
     let graph = data
         .model

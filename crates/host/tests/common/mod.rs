@@ -1,4 +1,4 @@
-//! The helpers that the test targets of the host share, copied from the helpers of the test targets of the engine: the limit of a wait, `Exact` values, the star, a gate for pool threads, the text of the payload of a panic, the collector of the mismatches of one test and a macro for a carrier with a hook in `mul`. A flag that a thread sets and another thread waits for is added, and so are the fixtures of the filter, its reference chain of `peluang::filter::step`, a streamed run of `spawn_filter` and a macro for a probability carrier with a hook in `mul`.
+//! The helpers that the test targets of the host share, copied from the helpers of the test targets of the engine: the limit of a wait, `Exact` values, the star, a gate for pool threads, the text of the payload of a panic, the collector of the mismatches of one test and a macro for a carrier with a hook in `mul`. A guard that opens a gate when it is dropped and a flag that a thread sets and another thread waits for are added, and so are the fixtures of the filter, its reference chain of `peluang::filter::step`, a streamed run of `spawn_filter` and a macro for a probability carrier with a hook in `mul`.
 
 #![allow(
     dead_code,
@@ -129,6 +129,16 @@ impl Gate {
     }
 }
 
+/// Opens its gate when it is dropped.
+#[must_use = "a guard that is not bound to a variable opens its gate at once"]
+pub struct OpenOnDrop(pub &'static Gate);
+
+impl Drop for OpenOnDrop {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
 /// A flag that one thread sets and another thread waits for.
 pub struct Flag {
     set: Mutex<bool>,
@@ -230,11 +240,16 @@ impl Failures {
         Ok(())
     }
 
+    /// Adds one mismatch with `what` and the chain of `error`.
+    pub fn error(&mut self, what: &str, error: &anyhow::Error) {
+        println!("OBS {what}: {error:#}");
+        self.0.push(format!("{what}: {error:#}"));
+    }
+
     /// When `early` is `Err`, adds one mismatch with the text `an early error` and the chain of the error. Then it returns the value of `finish`.
     pub fn finish_after(mut self, early: anyhow::Result<()>) -> anyhow::Result<()> {
         if let Err(error) = early {
-            println!("OBS an early error: {error:#}");
-            self.0.push(format!("an early error: {error:#}"));
+            self.error("an early error", &error);
         }
         self.finish()
     }

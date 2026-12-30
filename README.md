@@ -14,7 +14,7 @@ figure numbers.
 
 ## Results
 
-Release `v0.6.16` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.17` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -58,12 +58,12 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.16`, the Lean library holds 83 theorems in seven modules, and
+At `v0.6.17`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and thirty-eight are proof steps. `cargo nextest run` runs
-354 tests.
+361 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -231,8 +231,9 @@ beliefs are checked against hand values. With `Drive::Spawned` it runs on
 `tokio::spawn`, not on the tracker of an engine.
 
 The bench `cells` runs criterion over `measure`: the time of an iteration
-is the time that `measure` records for one call of the engine, and a belief
-that fails its check fails the bench. It has 14 cells. 12 are
+is the time that `measure` records for one call of the engine. A belief that
+fails its check fails the bench, and so does a last sample whose count of
+pool jobs is not 2. It has 14 cells. 12 are
 `run_normalized` on the hidden Markov model, at `K` in 4 and 16, `T` in
 1024, 4096 and 16384, and a pool of 1 and of 22 threads. Two are
 `update_normalized` on `uniform_tree(9, 2)`, at the same two pools.

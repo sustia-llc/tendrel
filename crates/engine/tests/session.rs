@@ -267,38 +267,43 @@ fn sorted_ids(changes: &[(FactorId, Vec<impl Clone>)]) -> Vec<FactorId> {
 async fn pr3_update_with_nothing_pending() -> anyhow::Result<()> {
     let executor = Arc::new(Executor::with_num_threads(2)?);
     let mut failures = Failures::default();
-    for model in [chain(), star(), t3()] {
-        let graph = model.graph(Clone::clone)?;
-        let token = CancellationToken::new();
-        let mut session = Session::start(Arc::clone(&executor), (*graph).clone(), token.clone())
-            .await
-            .with_context(|| format!("PR3 {}: the start of the session", model.name))?;
-        let before = session.outcome().clone();
-        let start = executor.submitted();
-        let after = session.update(&token).await.cloned();
-        failures.same(
-            &format!(
-                "PR3 {} update with nothing pending equals the start outcome",
-                model.name
-            ),
-            &after.as_ref().map(|outcome| outcome == &before),
-            &Ok(true),
-        );
-        failures.same(
-            &format!(
-                "PR3 {} submitted() of an update with nothing pending: 1 job of the schedule and the index + 1 job of the levels and the beliefs",
-                model.name
-            ),
-            &(executor.submitted() - start),
-            &2,
-        );
-        failures.same(
-            &format!("PR3 {} pending() after the update", model.name),
-            &session.pending().to_vec(),
-            &Vec::new(),
-        );
+    let early: anyhow::Result<()> = async {
+        for model in [chain(), star(), t3()] {
+            let graph = model.graph(Clone::clone)?;
+            let token = CancellationToken::new();
+            let mut session =
+                Session::start(Arc::clone(&executor), (*graph).clone(), token.clone())
+                    .await
+                    .with_context(|| format!("PR3 {}: the start of the session", model.name))?;
+            let before = session.outcome().clone();
+            let start = executor.submitted();
+            let after = session.update(&token).await.cloned();
+            failures.same(
+                &format!(
+                    "PR3 {} update with nothing pending equals the start outcome",
+                    model.name
+                ),
+                &after.as_ref().map(|outcome| outcome == &before),
+                &Ok(true),
+            );
+            failures.same(
+                &format!(
+                    "PR3 {} submitted() of an update with nothing pending: 1 job of the schedule and the index + 1 job of the levels and the beliefs",
+                    model.name
+                ),
+                &(executor.submitted() - start),
+                &2,
+            );
+            failures.same(
+                &format!("PR3 {} pending() after the update", model.name),
+                &session.pending().to_vec(),
+                &Vec::new(),
+            );
+        }
+        Ok(())
     }
-    failures.finish()
+    .await;
+    failures.finish_after(early)
 }
 
 /// PR7 over `Exact` and PR8 over `f64`: on the seeds 0 to 199, each of `generated_tree(seed, false)` and `generated_tree(seed, true)`, the lanes "plus" and "zero", and `start` and `start_normalized`, the result of `set_table` of each change and `update` equals the static run on the changed graph. Two `Err` results compare by variant and source. Over each carrier, the 800 `start` cases are equal, and of the 800 `start_normalized` cases 700 are equal, 40 have the same error and 60 have an error of the start.
@@ -309,65 +314,73 @@ async fn pr7_pr8_session_update_equals_static_run() -> anyhow::Result<()> {
     let mut float = [Counts::default(), Counts::default()];
     let mut exact_mismatches = Vec::new();
     let mut float_mismatches = Vec::new();
-    for seed in 0..200u64 {
-        for zeros in [false, true] {
-            let model = generated_tree(seed, zeros);
-            for lane in [Lane::Plus, Lane::Zero] {
-                let (changes, after_model) = update_of(&model, seed, lane)?;
-                let before = model.graph(Clone::clone)?;
-                let after = after_model.graph(Clone::clone)?;
-                let before_f = model.graph(lift)?;
-                let after_f = after_model.graph(lift)?;
-                let mut exact_changes = Vec::new();
-                let mut float_changes = Vec::new();
-                for (position, table) in &changes {
-                    let factor = fac(&before, *position)?;
-                    float_changes.push((factor, table.iter().map(lift).collect::<Vec<f64>>()));
-                    exact_changes.push((factor, table.clone()));
-                }
-                let changed = sorted_ids(&exact_changes);
-                let ids = messages(&after_f)?;
-                for (slot, normalized) in [false, true].into_iter().enumerate() {
-                    let what = format!(
-                        "seed {seed} {} {lane:?} normalized {normalized}",
-                        model.name
-                    );
-                    let observed = through_session(&executor, &before, &exact_changes, normalized)
-                        .await
-                        .with_context(|| format!("PR7 {what}: set_table of a change"))?;
-                    let expected = direct(&executor, Arc::clone(&after), normalized).await;
-                    record(
-                        &format!("PR7 {what}"),
-                        observed,
-                        &expected,
-                        (&changed, normalized),
-                        |found, wanted| found == wanted,
-                        &mut exact[slot],
-                        &mut exact_mismatches,
-                    );
-                    let observed =
-                        through_session(&executor, &before_f, &float_changes, normalized)
-                            .await
-                            .with_context(|| format!("PR8 {what}: set_table of a change"))?;
-                    let expected = direct(&executor, Arc::clone(&after_f), normalized).await;
-                    record(
-                        &format!("PR8 {what}"),
-                        observed,
-                        &expected,
-                        (&changed, normalized),
-                        |found, wanted| bits(found, &ids) == bits(wanted, &ids),
-                        &mut float[slot],
-                        &mut float_mismatches,
-                    );
+    let early: anyhow::Result<()> = async {
+        for seed in 0..200u64 {
+            for zeros in [false, true] {
+                let model = generated_tree(seed, zeros);
+                for lane in [Lane::Plus, Lane::Zero] {
+                    let (changes, after_model) = update_of(&model, seed, lane)?;
+                    let before = model.graph(Clone::clone)?;
+                    let after = after_model.graph(Clone::clone)?;
+                    let before_f = model.graph(lift)?;
+                    let after_f = after_model.graph(lift)?;
+                    let mut exact_changes = Vec::new();
+                    let mut float_changes = Vec::new();
+                    for (position, table) in &changes {
+                        let factor = fac(&before, *position)?;
+                        float_changes.push((factor, table.iter().map(lift).collect::<Vec<f64>>()));
+                        exact_changes.push((factor, table.clone()));
+                    }
+                    let changed = sorted_ids(&exact_changes);
+                    let ids = messages(&after_f)?;
+                    for (slot, normalized) in [false, true].into_iter().enumerate() {
+                        let what = format!(
+                            "seed {seed} {} {lane:?} normalized {normalized}",
+                            model.name
+                        );
+                        let observed =
+                            through_session(&executor, &before, &exact_changes, normalized)
+                                .await
+                                .with_context(|| format!("PR7 {what}: set_table of a change"))?;
+                        let expected = direct(&executor, Arc::clone(&after), normalized).await;
+                        record(
+                            &format!("PR7 {what}"),
+                            observed,
+                            &expected,
+                            (&changed, normalized),
+                            |found, wanted| found == wanted,
+                            &mut exact[slot],
+                            &mut exact_mismatches,
+                        );
+                        let observed =
+                            through_session(&executor, &before_f, &float_changes, normalized)
+                                .await
+                                .with_context(|| format!("PR8 {what}: set_table of a change"))?;
+                        let expected = direct(&executor, Arc::clone(&after_f), normalized).await;
+                        record(
+                            &format!("PR8 {what}"),
+                            observed,
+                            &expected,
+                            (&changed, normalized),
+                            |found, wanted| bits(found, &ids) == bits(wanted, &ids),
+                            &mut float[slot],
+                            &mut float_mismatches,
+                        );
+                    }
                 }
             }
         }
+        Ok(())
     }
+    .await;
     println!("OBS PR7 counts [run, run_normalized]: {exact:?}");
     println!("OBS PR8 counts [run, run_normalized]: {float:?}");
     let mut failures = Failures::default();
     failures.same("PR7 mismatches", &exact_mismatches, &Vec::<String>::new());
     failures.same("PR8 mismatches", &float_mismatches, &Vec::<String>::new());
+    if early.is_err() {
+        return failures.finish_after(early);
+    }
     failures.same(
         "PR7 count of the `run` cases with equal outcomes",
         &exact[0].equal,
@@ -432,48 +445,52 @@ async fn pr15_errors_change_nothing() -> anyhow::Result<()> {
         &(state(&session) == snapshot),
         &true,
     );
-    let four = FactorGraph::<Exact>::new(vec![], vec![(vec![], ints(&[1])); 4])?;
-    let f3 = fac(&four, 3)?;
-    failures.same(
-        "PR15 set_table of factor 3 on the star",
-        &session.set_table(f3, ints(&[1])),
-        &Err(SessionError::UnknownFactor { factor: 3 }),
-    );
-    failures.same(
-        "PR15 state after set_table of an unknown factor is unchanged",
-        &(state(&session) == snapshot),
-        &true,
-    );
-    let cancelled = CancellationToken::new();
-    cancelled.cancel();
-    failures.same(
-        "PR15 update with a cancelled token",
-        &session.update(&cancelled).await.map(Outcome::message_count),
-        &Err(EngineError::Cancelled),
-    );
-    failures.same(
-        "PR15 state after the cancelled update is unchanged",
-        &(state(&session) == snapshot),
-        &true,
-    );
-    let mut after_model = star();
-    after_model.factors[1].1 = new_f1;
-    let after = after_model.graph(Clone::clone)?;
-    let expected = direct(&executor, after, false)
-        .await
-        .context("PR15: the static run on the star with the new table of f1")?;
-    let observed = session.update(&CancellationToken::new()).await.cloned();
-    failures.same(
-        "PR15 update with a new token equals the static run on the changed graph",
-        &observed.map(|outcome| outcome == expected),
-        &Ok(true),
-    );
-    failures.same(
-        "PR15 pending() after the update",
-        &session.pending().to_vec(),
-        &Vec::new(),
-    );
-    failures.finish()
+    let early: anyhow::Result<()> = async {
+        let four = FactorGraph::<Exact>::new(vec![], vec![(vec![], ints(&[1])); 4])?;
+        let f3 = fac(&four, 3)?;
+        failures.same(
+            "PR15 set_table of factor 3 on the star",
+            &session.set_table(f3, ints(&[1])),
+            &Err(SessionError::UnknownFactor { factor: 3 }),
+        );
+        failures.same(
+            "PR15 state after set_table of an unknown factor is unchanged",
+            &(state(&session) == snapshot),
+            &true,
+        );
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        failures.same(
+            "PR15 update with a cancelled token",
+            &session.update(&cancelled).await.map(Outcome::message_count),
+            &Err(EngineError::Cancelled),
+        );
+        failures.same(
+            "PR15 state after the cancelled update is unchanged",
+            &(state(&session) == snapshot),
+            &true,
+        );
+        let mut after_model = star();
+        after_model.factors[1].1 = new_f1;
+        let after = after_model.graph(Clone::clone)?;
+        let expected = direct(&executor, after, false)
+            .await
+            .context("PR15: the static run on the star with the new table of f1")?;
+        let observed = session.update(&CancellationToken::new()).await.cloned();
+        failures.same(
+            "PR15 update with a new token equals the static run on the changed graph",
+            &observed.map(|outcome| outcome == expected),
+            &Ok(true),
+        );
+        failures.same(
+            "PR15 pending() after the update",
+            &session.pending().to_vec(),
+            &Vec::new(),
+        );
+        Ok(())
+    }
+    .await;
+    failures.finish_after(early)
 }
 
 /// PR15: a token cancelled by the `mul` of a job of the first level of an `update` gives `Cancelled`, and the outcome, the graph and `pending()` stay as before the update. A later `update` with a new token gives the static run on the changed graph.
@@ -536,24 +553,28 @@ async fn pr15_cancel_during_update_changes_nothing() -> anyhow::Result<()> {
         &(session.outcome() == &before.1),
         &true,
     );
-    let mut after_model = star();
-    after_model.factors[0].1 = new_f0;
-    let after = after_model.graph(lift_hook)?;
-    let expected = run(
-        Arc::clone(&executor),
-        after,
-        StaticScheduler,
-        CancellationToken::new(),
-    )
-    .await
-    .context("PR15: the static run on the star with the new table of f0, after the cancel")?;
-    let observed = session.update(&CancellationToken::new()).await.cloned();
-    failures.same(
-        "PR15 update with a new token after the cancel equals the static run",
-        &observed.map(|outcome| outcome == expected),
-        &Ok(true),
-    );
-    failures.finish()
+    let early: anyhow::Result<()> = async {
+        let mut after_model = star();
+        after_model.factors[0].1 = new_f0;
+        let after = after_model.graph(lift_hook)?;
+        let expected = run(
+            Arc::clone(&executor),
+            after,
+            StaticScheduler,
+            CancellationToken::new(),
+        )
+        .await
+        .context("PR15: the static run on the star with the new table of f0, after the cancel")?;
+        let observed = session.update(&CancellationToken::new()).await.cloned();
+        failures.same(
+            "PR15 update with a new token after the cancel equals the static run",
+            &observed.map(|outcome| outcome == expected),
+            &Ok(true),
+        );
+        Ok(())
+    }
+    .await;
+    failures.finish_after(early)
 }
 
 /// PR15: a drop of the future of an `update` while a job of a level is held at a gate in `mul` leaves the graph, the outcome and `pending()` as before the call.

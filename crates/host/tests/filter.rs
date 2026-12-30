@@ -73,26 +73,29 @@ async fn exact_chain(config: &str) -> anyhow::Result<()> {
         &streamed.items.len(),
         &N,
     );
-    let observed = beliefs(&streamed)?;
-    let mut differing = Vec::new();
-    for (t, (index, belief)) in observed.iter().enumerate() {
-        if *index != t || expected.get(t) != Some(belief) {
-            differing.push((t, *index));
+    let early: anyhow::Result<()> = async {
+        let observed = beliefs(&streamed)?;
+        let mut differing = Vec::new();
+        for (t, (index, belief)) in observed.iter().enumerate() {
+            if *index != t || expected.get(t) != Some(belief) {
+                differing.push((t, *index));
+            }
         }
+        failures.same(
+            &format!(
+                "PF1 {config} (position, index) of each posterior that differs from the chain of peluang"
+            ),
+            &differing,
+            &vec![],
+        );
+        if let (Some((_, first)), Some(reference)) = (observed.first(), expected.first()) {
+            failures.record(&format!("PF1 {config} posterior 0"), first);
+            failures.record(&format!("PF1 {config} peluang state 0"), reference);
+        }
+        drained(&mut failures, &format!("PF1 {config}"), &host).await
     }
-    failures.same(
-        &format!(
-            "PF1 {config} (position, index) of each posterior that differs from the chain of peluang"
-        ),
-        &differing,
-        &vec![],
-    );
-    if let (Some((_, first)), Some(reference)) = (observed.first(), expected.first()) {
-        failures.record(&format!("PF1 {config} posterior 0"), first);
-        failures.record(&format!("PF1 {config} peluang state 0"), reference);
-    }
-    drained(&mut failures, &format!("PF1 {config}"), &host).await?;
-    failures.finish()
+    .await;
+    failures.finish_after(early)
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -137,41 +140,46 @@ async fn unrolled_chain_agrees() -> anyhow::Result<()> {
     let observed = beliefs(&streamed)?;
     let mut failures = Failures::default();
     failures.same("PF3 item count", &observed.len(), &N);
-    for len in 1..=N {
-        let graph = Arc::new(unrolled(len, &observations)?);
-        let outcome = timeout(
-            LIMIT,
-            run_normalized(
-                Arc::clone(&executor),
-                graph,
-                StaticScheduler,
-                CancellationToken::new(),
-            ),
-        )
-        .await
-        .with_context(|| {
-            format!(
-                "PF3: run_normalized on the chain of {} variables has no end",
-                len + 1
+    let early: anyhow::Result<()> = async {
+        for len in 1..=N {
+            let graph = Arc::new(unrolled(len, &observations)?);
+            let outcome = timeout(
+                LIMIT,
+                run_normalized(
+                    Arc::clone(&executor),
+                    graph,
+                    StaticScheduler,
+                    CancellationToken::new(),
+                ),
             )
-        })?
-        .with_context(|| format!("PF3: run_normalized on the chain of {} variables", len + 1))?;
-        let last = outcome.beliefs().get(len).cloned();
-        let posterior = observed
-            .get(len - 1)
-            .map(|(index, belief)| (*index, belief.clone()));
-        failures.same(
-            &format!(
-                "PF3 (index, belief) of streamed posterior {} against the belief of v_{len} of the chain of {} variables",
-                len - 1,
-                len + 1
-            ),
-            &posterior,
-            &last.map(|belief| (len - 1, belief)),
-        );
+            .await
+            .with_context(|| {
+                format!(
+                    "PF3: run_normalized on the chain of {} variables has no end",
+                    len + 1
+                )
+            })?
+            .with_context(|| {
+                format!("PF3: run_normalized on the chain of {} variables", len + 1)
+            })?;
+            let last = outcome.beliefs().get(len).cloned();
+            let posterior = observed
+                .get(len - 1)
+                .map(|(index, belief)| (*index, belief.clone()));
+            failures.same(
+                &format!(
+                    "PF3 (index, belief) of streamed posterior {} against the belief of v_{len} of the chain of {} variables",
+                    len - 1,
+                    len + 1
+                ),
+                &posterior,
+                &last.map(|belief| (len - 1, belief)),
+            );
+        }
+        drained(&mut failures, "PF3", &host).await
     }
-    drained(&mut failures, "PF3", &host).await?;
-    failures.finish()
+    .await;
+    failures.finish_after(early)
 }
 
 /// The posteriors of the stream of the `FilterModel` with `prior` and with the transition and the emission of `model`, over `observations`, in order. It is `Err` when an item is `Err`, when the index of a posterior is not its position, and when the task does not end with `InputClosed` after each observation. The text of an error of `stream` starts with `what`.
@@ -232,78 +240,81 @@ async fn orders_are_one_transition_apart() -> anyhow::Result<()> {
         &stepped.as_slice(),
         &model.start(),
     );
-    let shifted = filtered(
-        "PO1 the prior (4/5, 1/5)",
-        &host,
-        &model,
-        before,
-        &observations,
-    )
-    .await?;
-    failures.same(
-        "PO1 the posteriors of the prior (4/5, 1/5)",
-        &shifted,
-        &vec![
-            vec![q(9, 11), q(2, 11)],
-            vec![q(67, 368), q(301, 368)],
-            vec![q(3213, 5822), q(2609, 5822)],
-        ],
-    );
-    let mut last = None;
-    for t in 0..observations.len() {
-        let graph = Arc::new(model.to_graph(&observations[..=t])?);
-        let outcome = timeout(
-            LIMIT,
-            run_normalized(
-                Arc::clone(&executor),
-                graph,
-                StaticScheduler,
-                CancellationToken::new(),
-            ),
+    let early: anyhow::Result<()> = async {
+        let shifted = filtered(
+            "PO1 the prior (4/5, 1/5)",
+            &host,
+            &model,
+            before,
+            &observations,
         )
-        .await
-        .with_context(|| {
-            format!(
-                "PO1: run_normalized on to_graph over {} observation(s) has no end",
-                t + 1
-            )
-        })?
-        .with_context(|| {
-            format!(
-                "PO1: run_normalized on to_graph over {} observation(s)",
-                t + 1
-            )
-        })?;
-        last = outcome.beliefs().last().cloned();
+        .await?;
         failures.same(
-            &format!(
-                "PO1 posterior {t} of the prior (4/5, 1/5) against the belief of the last of the {} variable(s) of to_graph",
-                t + 1
-            ),
-            &shifted.get(t).cloned(),
-            &last,
+            "PO1 the posteriors of the prior (4/5, 1/5)",
+            &shifted,
+            &vec![
+                vec![q(9, 11), q(2, 11)],
+                vec![q(67, 368), q(301, 368)],
+                vec![q(3213, 5822), q(2609, 5822)],
+            ],
         );
+        let mut last = None;
+        for t in 0..observations.len() {
+            let graph = Arc::new(model.to_graph(&observations[..=t])?);
+            let outcome = timeout(
+                LIMIT,
+                run_normalized(
+                    Arc::clone(&executor),
+                    graph,
+                    StaticScheduler,
+                    CancellationToken::new(),
+                ),
+            )
+            .await
+            .with_context(|| {
+                format!(
+                    "PO1: run_normalized on to_graph over {} observation(s) has no end",
+                    t + 1
+                )
+            })?
+            .with_context(|| {
+                format!(
+                    "PO1: run_normalized on to_graph over {} observation(s)",
+                    t + 1
+                )
+            })?;
+            last = outcome.beliefs().last().cloned();
+            failures.same(
+                &format!(
+                    "PO1 posterior {t} of the prior (4/5, 1/5) against the belief of the last of the {} variable(s) of to_graph",
+                    t + 1
+                ),
+                &shifted.get(t).cloned(),
+                &last,
+            );
+        }
+        failures.same(
+            "PO1 the belief of the last variable of to_graph over the three observations",
+            &last,
+            &Some(vec![q(3213, 5822), q(2609, 5822)]),
+        );
+        let unshifted = filtered(
+            "PO1 the prior (3/5, 2/5)",
+            &host,
+            &model,
+            model.start().to_vec(),
+            &observations,
+        )
+        .await?;
+        failures.same(
+            "PO1 posterior 2 of the prior (3/5, 2/5)",
+            &unshifted.get(2).cloned(),
+            &Some(vec![q(1197, 2218), q(1021, 2218)]),
+        );
+        drained(&mut failures, "PO1", &host).await
     }
-    failures.same(
-        "PO1 the belief of the last variable of to_graph over the three observations",
-        &last,
-        &Some(vec![q(3213, 5822), q(2609, 5822)]),
-    );
-    let unshifted = filtered(
-        "PO1 the prior (3/5, 2/5)",
-        &host,
-        &model,
-        model.start().to_vec(),
-        &observations,
-    )
-    .await?;
-    failures.same(
-        "PO1 posterior 2 of the prior (3/5, 2/5)",
-        &unshifted.get(2).cloned(),
-        &Some(vec![q(1197, 2218), q(1021, 2218)]),
-    );
-    drained(&mut failures, "PO1", &host).await?;
-    failures.finish()
+    .await;
+    failures.finish_after(early)
 }
 
 /// PF4: 1000 posteriors of the stream on `f64`. Each posterior `t` is checked against `peluang::filter::step` over `Exact` from `normalize` of the exact value of the `f64` posterior `t - 1` (of the lifted prior at `t` = 0), each entry within `2 * E + c + 1` rounded operations, with `E` the count of `error_exponents(step graph, 1)` for x and `c` = 3.
@@ -334,56 +345,56 @@ async fn f64_steps_within_the_rule() -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("error_exponents has no variable 1"))?;
     let bound = 2 * exponent + 3 + 1;
     let (_, f, g) = kernels(2, emission())?;
+    let mut previous: Vec<Exact> = prior()
+        .iter()
+        .map(|x| to_exact(lift(x)))
+        .collect::<Option<_>>()
+        .ok_or_else(|| anyhow::anyhow!("a lifted prior entry has no exact value"))?;
     let mut failures = Failures::default();
     failures.record("PF4 E of x in the step graph, extra 1", &exponent);
     failures.record("PF4 bound 2 * E + c + 1", &bound);
     failures.same("PF4 item count", &observed.len(), &N);
     let mut outside = Vec::new();
     let mut greatest: (f64, usize) = (0.0, 0);
-    let mut previous: Vec<Exact> = prior()
-        .iter()
-        .map(|x| to_exact(lift(x)))
-        .collect::<Option<_>>()
-        .ok_or_else(|| anyhow::anyhow!("a lifted prior entry has no exact value"))?;
-    let mut early: anyhow::Result<()> = Ok(());
-    for (t, (index, belief)) in observed.iter().enumerate() {
-        if *index != t {
-            early = Err(anyhow::anyhow!(
+    let early: anyhow::Result<()> = async {
+        for (t, (index, belief)) in observed.iter().enumerate() {
+            anyhow::ensure!(
+                *index == t,
                 "PF4 posterior at position {t}: observed index {index}, expected {t}"
-            ));
-            break;
-        }
-        let normalized = match normalize(&previous) {
-            Ok(values) => values,
-            Err(error) => {
-                early = Err(anyhow::anyhow!(
+            );
+            let normalized = normalize(&previous).map_err(|error| {
+                anyhow::anyhow!(
                     "PF4 normalize of the exact value of the f64 posterior before position {t}: observed Err({error:?}) on {previous:?}, expected Ok"
-                ));
-                break;
+                )
+            })?;
+            let state =
+                peluang::kernel::Kernel::state(peluang::finset::FinObj::new(3), normalized)?;
+            let stepped = peluang::filter::step(&state, &f, &g, observations[t])?;
+            let reference = stepped
+                .column(0)
+                .ok_or_else(|| anyhow::anyhow!("a state has no column 0"))?;
+            for x in 0..3 {
+                let fast = belief[x];
+                if !within(fast, &reference[x], bound) {
+                    outside.push((t, x));
+                }
+                if let Some(r) = ratio(fast, &reference[x])
+                    && r > greatest.0
+                {
+                    greatest = (r, t);
+                }
             }
-        };
-        let state = peluang::kernel::Kernel::state(peluang::finset::FinObj::new(3), normalized)?;
-        let stepped = peluang::filter::step(&state, &f, &g, observations[t])?;
-        let reference = stepped
-            .column(0)
-            .ok_or_else(|| anyhow::anyhow!("a state has no column 0"))?;
-        for x in 0..3 {
-            let fast = belief[x];
-            if !within(fast, &reference[x], bound) {
-                outside.push((t, x));
-            }
-            if let Some(r) = ratio(fast, &reference[x])
-                && r > greatest.0
-            {
-                greatest = (r, t);
-            }
+            previous = belief
+                .iter()
+                .map(|&x| to_exact(x))
+                .collect::<Option<_>>()
+                .ok_or_else(|| {
+                    anyhow::anyhow!("PF4 posterior {t} has an entry with no exact value")
+                })?;
         }
-        previous = belief
-            .iter()
-            .map(|&x| to_exact(x))
-            .collect::<Option<_>>()
-            .ok_or_else(|| anyhow::anyhow!("PF4 posterior {t} has an entry with no exact value"))?;
+        Ok(())
     }
+    .await;
     failures.record(
         "PF4 greatest (ratio in 2^-52 of the exact value, t) against the exact step from the f64 posterior before",
         &greatest,
@@ -400,7 +411,9 @@ async fn f64_steps_within_the_rule() -> anyhow::Result<()> {
         &outside.len(),
         &0,
     );
-    drained(&mut failures, "PF4", &host).await?;
+    if let Err(error) = drained(&mut failures, "PF4", &host).await {
+        failures.error("PF4 the shutdown of the host", &error);
+    }
     failures.finish_after(early)
 }
 
@@ -427,43 +440,46 @@ async fn zero_mass_observation() -> anyhow::Result<()> {
         &Some(vec![third.clone(), third.clone(), third]),
     );
     failures.same("PZ1 item count", &streamed.items.len(), &2);
-    let first = after_first
-        .column(0)
-        .map(<[Exact]>::to_vec)
-        .ok_or_else(|| anyhow::anyhow!("a state has no column 0"))?;
-    failures.same(
-        "PZ1 item 0",
-        &streamed.items.first().cloned(),
-        &Some(Ok(tendrel_host::Posterior {
-            index: 0,
-            belief: first,
-        })),
-    );
-    let second = streamed.items.get(1);
-    failures.record("PZ1 item 1", &second);
-    if let Some(Err(error)) = second {
-        failures.record("PZ1 item 1 text", &error.to_string());
+    let early: anyhow::Result<()> = async {
+        let first = after_first
+            .column(0)
+            .map(<[Exact]>::to_vec)
+            .ok_or_else(|| anyhow::anyhow!("a state has no column 0"))?;
+        failures.same(
+            "PZ1 item 0",
+            &streamed.items.first().cloned(),
+            &Some(Ok(tendrel_host::Posterior {
+                index: 0,
+                belief: first,
+            })),
+        );
+        let second = streamed.items.get(1);
+        failures.record("PZ1 item 1", &second);
+        if let Some(Err(error)) = second {
+            failures.record("PZ1 item 1 text", &error.to_string());
+        }
+        let is_zero_sum = matches!(
+            second,
+            Some(Err(StepError::Run {
+                index: 1,
+                source: EngineError::Rule {
+                    source: RulesError::ZeroSum,
+                    ..
+                },
+            }))
+        );
+        failures.same(
+            "PZ1 item 1 is Err(Run { index: 1, Rule { ZeroSum } })",
+            &is_zero_sum,
+            &true,
+        );
+        failures.same(
+            "PZ1 end of the task",
+            &streamed.end,
+            &FilterEnd::StepFailed { steps: 1 },
+        );
+        drained(&mut failures, "PZ1", &host).await
     }
-    let is_zero_sum = matches!(
-        second,
-        Some(Err(StepError::Run {
-            index: 1,
-            source: EngineError::Rule {
-                source: RulesError::ZeroSum,
-                ..
-            },
-        }))
-    );
-    failures.same(
-        "PZ1 item 1 is Err(Run { index: 1, Rule { ZeroSum } })",
-        &is_zero_sum,
-        &true,
-    );
-    failures.same(
-        "PZ1 end of the task",
-        &streamed.end,
-        &FilterEnd::StepFailed { steps: 1 },
-    );
-    drained(&mut failures, "PZ1", &host).await?;
-    failures.finish()
+    .await;
+    failures.finish_after(early)
 }
