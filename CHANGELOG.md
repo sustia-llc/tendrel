@@ -4,6 +4,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Tests of `add`, `mul` and `div_checked` on `Exact` values that are not
+  reduced or have a negative denominator.
+- Tests of the two benches of `tendrel-bench`: the time that `cells` gives
+  to criterion, its 14 cells, and the inputs of `rules` against the messages
+  of `run_normalized`.
+- A test of the text of each value of `Family`, `Carrier`, `Kind`, `Drive`
+  and `Flavor`.
+
+### Changed
+
+- The bench `cells` panics when the last sample of a measurement did not
+  make 2 pool jobs.
+- `Cargo.lock` holds `tokio` `1.55.1` and `thiserror` `2.0.27`.
+
 ## [0.6.16] - 2026-12-29
 
 ### Removed
