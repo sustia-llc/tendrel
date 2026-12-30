@@ -1,4 +1,4 @@
-//! `ProbCarrier::div_checked` on `Exact` values, the rows of two states on `X ⊗ Y` over their sums beside the columns of peluang's `conditional`, and peluang's `as_equal` on two kernels from `X` to `Y` that differ in column 1. `Y` is `FinObj::new(3)`. `X` is `FinObj::new(3)` in `zero_mass_row`, and `FinObj::new(2)` in each other test. The weight of a state for `(i, j)` is at index `i * 3 + j`.
+//! `ProbCarrier::div_checked` on `Exact` values, some of them not reduced or with a negative denominator, the rows of two states on `X ⊗ Y` over their sums beside the columns of peluang's `conditional`, and peluang's `as_equal` on two kernels from `X` to `Y` that differ in column 1. `Y` is `FinObj::new(3)`. `X` is `FinObj::new(3)` in `zero_mass_row`, and `FinObj::new(2)` in each other test. The weight of a state for `(i, j)` is at index `i * 3 + j`.
 
 use peluang::almost_sure::as_equal;
 use peluang::conditional::conditional;
@@ -53,6 +53,35 @@ fn div_checked_on_exact() {
         "(1/3) / (1/2)",
         &q(1, 3).div_checked(&q(1, 2)),
         &Some(q(2, 3)),
+    );
+}
+
+/// The value of `Ratio::new_raw`, which holds `numer` and `denom` as given.
+fn raw(numer: i64, denom: i64) -> Exact {
+    Exact::new_raw(numer.into(), denom.into())
+}
+
+#[test]
+fn div_checked_on_exact_values_that_are_not_reduced() {
+    check(
+        "(-4/-2) / (1/3)",
+        &raw(-4, -2).div_checked(&raw(1, 3)),
+        &Some(q(6, 1)),
+    );
+    check(
+        "(1/3) / (-4/-2)",
+        &raw(1, 3).div_checked(&raw(-4, -2)),
+        &Some(q(1, 6)),
+    );
+    check(
+        "(0/-3) / (-4/-2)",
+        &raw(0, -3).div_checked(&raw(-4, -2)),
+        &Some(q(0, 1)),
+    );
+    check(
+        "(-4/-2) / (0/-3)",
+        &raw(-4, -2).div_checked(&raw(0, -3)),
+        &None,
     );
 }
 

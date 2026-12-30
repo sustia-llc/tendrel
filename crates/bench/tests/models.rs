@@ -1,6 +1,6 @@
-//! The three uniform models and `measure` against values written by hand: the counts of `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` with the widths of the levels of the tree, each message entry and each belief entry of `run` and of `run_normalized` on `f64` and on `Exact`, the results of `run_normalized` on `uniform_star(n, 2)` for `n` of 1075, 1076 and 1077, the measurement of one cell of `uniform_tree(3, 2)` with `run_normalized` and `spawned`, the counts of a measurement of `run` on `uniform_chain(4, 2)` with `direct` and the texts of the fields of its cell, the counts of a measurement of `run_changed`, `run_normalized_changed`, `update` and `update_normalized` on the three models on `f64` with `spawned` and on `Exact` with `direct`, whose beliefs `measure` checks against the hand values, and the error of `measure` for a cell with pool 0, with `c` of 3, with a worker count that its flavor rejects, and for a cell with 0 samples. Further: the error of `measure` for each pair of the four checks, for `c` of 0, for `CurrentThread` with 0 workers, for `MultiThread` with 0 workers and 0 samples, and for a size, a depth and a cardinality that build no graph; the count of the warm-up calls; and the text and the source of `BenchError::SessionStart`. An `f64` value is compared by its bits.
+//! The three uniform models and `measure` against values written by hand: the counts of `uniform_chain(8, 2)`, `uniform_tree(3, 2)` and `uniform_star(9, 2)` with the widths of the levels of the tree, each message entry and each belief entry of `run` and of `run_normalized` on `f64` and on `Exact`, the results of `run_normalized` on `uniform_star(n, 2)` for `n` of 1075, 1076 and 1077, the measurement of one cell of `uniform_tree(3, 2)` with `run_normalized` and `spawned`, the counts of a measurement of `run` on `uniform_chain(4, 2)` with `direct` and the texts of the fields of its cell, the counts of a measurement of `run_changed`, `run_normalized_changed`, `update` and `update_normalized` on the three models on `f64` with `spawned` and on `Exact` with `direct`, whose beliefs `measure` checks against the hand values, and the error of `measure` for a cell with pool 0, with `c` of 3, with a worker count that its flavor rejects, and for a cell with 0 samples. Further: the error of `measure` for each pair of the four checks, for `c` of 0, for `CurrentThread` with 0 workers, for `MultiThread` with 0 workers and 0 samples, and for a size, a depth and a cardinality that build no graph; the count of the warm-up calls; the text and the source of `BenchError::SessionStart`; and the text of each value of `Family`, `Carrier`, `Kind`, `Drive` and `Flavor`. An `f64` value is compared by its bits.
 
-use std::fmt::Debug;
+use std::fmt::{Debug, Display};
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -868,5 +868,49 @@ fn a_session_start_error_has_its_text_and_its_source() -> anyhow::Result<()> {
         &std::error::Error::source(&error).map(ToString::to_string),
         &Some("the count of the samples is 0".to_owned()),
     );
+    failures.finish()
+}
+
+#[test]
+fn each_value_of_a_cell_field_has_its_text() -> anyhow::Result<()> {
+    let mut failures = Failures::default();
+    let rows: [(&str, &dyn Display, &str); 17] = [
+        ("Family::Chain", &Family::Chain, "chain"),
+        ("Family::Tree", &Family::Tree, "tree"),
+        ("Family::Star", &Family::Star, "star"),
+        ("Family::Hmm", &Family::Hmm, "hmm"),
+        ("Carrier::F64", &Carrier::F64, "f64"),
+        ("Carrier::Exact", &Carrier::Exact, "exact"),
+        ("Kind::Run", &Kind::Run, "run"),
+        (
+            "Kind::RunNormalized",
+            &Kind::RunNormalized,
+            "run_normalized",
+        ),
+        (
+            "Kind::BuildRunNormalized",
+            &Kind::BuildRunNormalized,
+            "build_run_normalized",
+        ),
+        ("Kind::RunChanged", &Kind::RunChanged, "run_changed"),
+        (
+            "Kind::RunNormalizedChanged",
+            &Kind::RunNormalizedChanged,
+            "run_normalized_changed",
+        ),
+        ("Kind::Update", &Kind::Update, "update"),
+        (
+            "Kind::UpdateNormalized",
+            &Kind::UpdateNormalized,
+            "update_normalized",
+        ),
+        ("Drive::Spawned", &Drive::Spawned, "spawned"),
+        ("Drive::Direct", &Drive::Direct, "direct"),
+        ("Flavor::CurrentThread", &Flavor::CurrentThread, "ct"),
+        ("Flavor::MultiThread", &Flavor::MultiThread, "mt"),
+    ];
+    for (what, value, expected) in rows {
+        failures.same(what, &value.to_string(), &expected.to_owned());
+    }
     failures.finish()
 }
