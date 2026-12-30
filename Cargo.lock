@@ -772,16 +772,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tendrel-gaussian"
-version = "0.6.15"
-dependencies = [
- "anyhow",
- "num-traits",
- "tendrel-core",
- "thiserror",
-]
-
-[[package]]
 name = "tendrel-graph"
 version = "0.6.15"
 dependencies = [
@@ -813,17 +803,6 @@ dependencies = [
  "peluang",
  "tendrel-core",
  "tendrel-graph",
- "thiserror",
-]
-
-[[package]]
-name = "tendrel-sensors"
-version = "0.6.15"
-dependencies = [
- "anyhow",
- "num-traits",
- "tendrel-core",
- "tendrel-gaussian",
  "thiserror",
 ]
 
