@@ -245,7 +245,7 @@ fn the_inputs_of_the_bench_rules_are_those_of_run_normalized() -> anyhow::Result
     failures.finish_after(early)
 }
 
-/// Runs `check_input` on the input of each of the six cases of the bench `rules`, and adds one mismatch for a star whose count of expected messages is not that of the case. It is `Err` at the first case whose graph or whose run returns an error.
+/// Runs `check_input` on the input of each of the six cases of the bench `rules`, and adds one mismatch for a star whose count of expected messages is not that of the case. It is `Err` at the first step that returns an error.
 fn check_inputs(failures: &mut Failures) -> anyhow::Result<()> {
     for (name, n, input, skipped) in [
         ("n257", 257, rules::star_message(257), 1),
