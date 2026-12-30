@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.17] - 2026-12-29
+
 ### Added
 
 - Tests of `add`, `mul` and `div_checked` on `Exact` values that are not
