@@ -10,9 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The crate `tendrel-gaussian`. `sustia-llc/peluang` holds its code since the
   tag `v0.5.24`, in the module `peluang::gaussian`. The cases of
-  `GaussianError` are variants of `peluang::error::Error` there.
+  `GaussianError` are variants of `peluang::error::Error` there: `Length`,
+  `SizeOverflow` and `Index` are `DataLength`, `TooLarge` and
+  `NoSuchCoordinate`, and the other three keep their names.
 - The crate `tendrel-sensors`. It is the crate `peluang-sensors` of
-  `sustia-llc/peluang`, under `crates/sensors`, since the same tag.
+  `sustia-llc/peluang`, under `crates/sensors`, since the same tag. The
+  variant `SensorsError::Gaussian` is `SensorsError::Peluang` there.
 - The Lean module `Tendrel.Gaussian` and its three rows of `THEOREM_MAP.md`.
   At the same tag of peluang it is `Peluang.Gaussian`, and the three
   theorems keep their names in the namespace `ProbabilityTheory.Gaussian`.
