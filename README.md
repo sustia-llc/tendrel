@@ -12,6 +12,14 @@ graphs and the sum-product algorithm*, IEEE Trans. Inf. Theory 47(2), 2001,
 DOI 10.1109/18.910572. Citations use its equation, section, example and
 figure numbers.
 
+## Status
+
+The repo is parked since 2026-12-30: no further phase is scheduled, and the
+open issues stay open. What is proved is the Lean library, and
+`THEOREM_MAP.md` pairs 30 of its theorems with a Rust test. The engine is
+tested and not proved: the map has no row for a test of `tendrel-engine` or
+of `tendrel-host`.
+
 ## Results
 
 Release `v0.6.17` proves these statements under `lean/Tendrel/`. The gate
@@ -68,6 +76,55 @@ a Lean fixture, and thirty-eight are proof steps. `cargo nextest run` runs
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
 ![A Lean theorem, its row, its witness](docs/diagrams/bridge.svg)
+
+## Timing against RxInfer
+
+On 2026-12-30, tendrel at `v0.6.14` (commit `9da1c11`) and RxInfer `6.2.0`
+computed the smoothed beliefs of the same hidden Markov models, with `K`
+hidden states, `K` symbols and `T` steps. On each of the six cells the median
+of tendrel is below the median of RxInfer, by a factor of 1.6 to 4.3.
+
+![The time of one call on six cells](docs/diagrams/rxinfer-times.svg)
+
+| K | T | tendrel, ms | RxInfer, ms | ratio | tendrel, µs per step | RxInfer, µs per step |
+|---|---|---|---|---|---|---|
+| 4 | 1024 | 5.50 (5.45 to 5.70) | 15.1 (15.1 to 15.4) | 2.7 | 5.4 | 14.8 |
+| 4 | 4096 | 21.1 (21.0 to 21.2) | 83.9 (83.3 to 84.7) | 4.0 | 5.1 | 20.5 |
+| 4 | 16384 | 89.1 (88.3 to 90.2) | 380 (370 to 394) | 4.3 | 5.4 | 23.2 |
+| 16 | 1024 | 12.2 (12.1 to 12.3) | 19.7 (19.0 to 20.1) | 1.6 | 11.9 | 19.2 |
+| 16 | 4096 | 49.6 (49.0 to 50.2) | 102 (100 to 103) | 2.1 | 12.1 | 24.9 |
+| 16 | 16384 | 205 (205 to 206) | 479 (457 to 536) | 2.3 | 12.5 | 29.2 |
+
+A time is the median of five run medians, with the lowest and the highest run
+median in parentheses. A run median is over 15 calls, after 2 warm-up calls.
+The ratio is the time of RxInfer over the time of tendrel. The time per step
+is the median over `T`.
+
+The time of tendrel is that of `run_normalized` on a built graph, on a pool
+of one thread. The time of RxInfer is the inference span of `infer`, on one
+Julia thread. Neither holds the build of the model. Each call on each side
+was checked against the forward-backward posteriors within `1e-14`.
+
+What the numbers do not show:
+
+- Another model: the six cells are one model family at one seed.
+- Another machine: each run was on one Intel Xeon Gold 6238 at 2.10 GHz,
+  with the governor `powersave`.
+- A gain from threads: on each cell tendrel is slower on a pool of 22 threads
+  than on a pool of one, and RxInfer ran on one thread only.
+- A later build: no engine source changed from `v0.6.14` to `v0.6.17`, but
+  `Cargo.lock` did.
+
+The commands, from the root of the workspace at the tag, each run five times
+by `hyperfine`:
+
+```sh
+cargo run --release --locked -p tendrel-bench --example scaling -- rxinfer
+julia --project=crates/bench/julia -t 1 crates/bench/julia/hmm.jl time <K> <T> 1
+```
+
+`crates/bench/results/2026-12-30-rxinfer.md` holds the full commands, the
+machine and the five run medians of each cell.
 
 ## The engine
 
