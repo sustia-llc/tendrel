@@ -71,7 +71,7 @@ At `v0.6.18`, the Lean library holds 83 theorems in seven modules, and
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and thirty-eight are proof steps. `cargo nextest run` runs
-367 tests.
+368 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -296,16 +296,16 @@ pool jobs is not 2. It has 14 cells. 12 are
 `run_normalized` on the hidden Markov model, at `K` in 4 and 16, `T` in
 1024, 4096 and 16384, and a pool of 1 and of 22 threads. Two are
 `update_normalized` on `uniform_tree(9, 2)`, at the same two pools.
-`cargo bench` compares a run with the saved one under
+`cargo bench --bench cells` compares a run with the saved one under
 `target/criterion/`. `cargo test --bench cells` calls `measure` once for
 each cell, with two warm-up calls and one sample, and prints no time.
 
 The bench `grid` runs the rows of one grid in order and writes a header line
 and one line for each row: the cell, the least, the median and the greatest
 time of its samples, and the counts of the levels, the messages, the pool
-jobs and the rule calls. Its 12 cells of the hidden Markov model are those
-of the bench `cells`. A belief that fails its check ends the bench with an
-error that names the row. The command is
+jobs and the rule calls. Its grid `rxinfer` takes the 12 cells of the hidden
+Markov model of the bench `cells`. A belief that fails its check ends the
+bench with an error that names the row. The command is
 `cargo bench --locked -p tendrel-bench --bench grid -- <grid>`, where
 `<grid>` is one of these:
 
@@ -433,8 +433,8 @@ and the crate `peluang-sensors`.
   - The models `uniform_chain`, `uniform_tree` and `uniform_star`, and
     the hidden Markov model `Family::Hmm`.
   - `Cell`, `Measurement`, `measure` and `BenchError`.
-  - `hmm_cells`: the 12 cells of `Family::Hmm` of the benches `cells` and
-    `grid`.
+  - `hmm_cells`: the 12 cells of `Family::Hmm` of the bench `cells` and of
+    the grid `rxinfer`.
   - `read_hmm_cell` and `HmmData`: the model, the symbols and the
     posteriors of one cell of `Family::Hmm`.
   - `benches/cells.rs`: 14 cells of `measure` under criterion.

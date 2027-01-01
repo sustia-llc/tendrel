@@ -5,7 +5,7 @@ use std::io::Write;
 
 use anyhow::{Context, bail};
 use tendrel_bench::{
-    Carrier, Cell, DEFAULT_WARMUPS, Drive, Family, Flavor, Kind, hmm_cells, measure,
+    Carrier, Cell, DEFAULT_WARMUPS, Drive, Family, Flavor, Kind, Measurement, hmm_cells, measure,
 };
 
 /// The count of the samples of a row in each grid but `smoke`.
@@ -302,6 +302,37 @@ pub(crate) fn chosen(arguments: impl IntoIterator<Item = OsString>) -> anyhow::R
     }
 }
 
+/// The line of `row` with the measurement `measured`, with no newline: the values of the 19 names of `COLUMNS`, in that order, with a tab between two columns.
+pub(crate) fn line(row: &Row, measured: &Measurement) -> String {
+    let Row {
+        cell,
+        warmups,
+        samples,
+    } = row;
+    [
+        cell.family.to_string(),
+        cell.size.to_string(),
+        measured.variables.to_string(),
+        cell.c.to_string(),
+        cell.carrier.to_string(),
+        cell.kind.to_string(),
+        cell.drive.to_string(),
+        cell.flavor.to_string(),
+        cell.workers.to_string(),
+        cell.pool.to_string(),
+        warmups.to_string(),
+        samples.to_string(),
+        measured.min_ns.to_string(),
+        measured.median_ns.to_string(),
+        measured.max_ns.to_string(),
+        measured.levels.to_string(),
+        measured.messages.to_string(),
+        measured.pool_calls.to_string(),
+        measured.rule_calls.to_string(),
+    ]
+    .join("\t")
+}
+
 /// Writes to `out` the header line, the names of `COLUMNS`, and then, for each row of `rows` in order, the line of its measurement. A line ends with `\n` and holds 19 columns with a tab between two columns. It flushes `out` after each line, and it measures a row after the line of the row before it is flushed. It returns at the first error. An error of `measure` has the context `the row <columns> of the grid has no measurement`, with the value of `Row::columns`, and no line is written for that row. An error of the writer has the context `the grid was not written: <step> failed`, which names the write or the flush and the row.
 pub(crate) fn write_grid<W: Write>(rows: &[Row], mut out: W) -> anyhow::Result<()> {
     writeln!(out, "{}", COLUMNS.join("\t"))
@@ -309,35 +340,9 @@ pub(crate) fn write_grid<W: Write>(rows: &[Row], mut out: W) -> anyhow::Result<(
     out.flush()
         .context("the grid was not written: the flush after the header line failed")?;
     for row in rows {
-        let Row {
-            cell,
-            warmups,
-            samples,
-        } = row;
-        let measured = measure(cell, *warmups, *samples)
+        let measured = measure(&row.cell, row.warmups, row.samples)
             .with_context(|| format!("the row {} of the grid has no measurement", row.columns()))?;
-        let columns = [
-            cell.family.to_string(),
-            cell.size.to_string(),
-            measured.variables.to_string(),
-            cell.c.to_string(),
-            cell.carrier.to_string(),
-            cell.kind.to_string(),
-            cell.drive.to_string(),
-            cell.flavor.to_string(),
-            cell.workers.to_string(),
-            cell.pool.to_string(),
-            warmups.to_string(),
-            samples.to_string(),
-            measured.min_ns.to_string(),
-            measured.median_ns.to_string(),
-            measured.max_ns.to_string(),
-            measured.levels.to_string(),
-            measured.messages.to_string(),
-            measured.pool_calls.to_string(),
-            measured.rule_calls.to_string(),
-        ];
-        writeln!(out, "{}", columns.join("\t")).with_context(|| {
+        writeln!(out, "{}", line(row, &measured)).with_context(|| {
             format!(
                 "the grid was not written: the write of the line of the row {} failed",
                 row.columns()

@@ -13,7 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `reference`, `update` and `rxinfer`. It writes the header line and the 19
   columns of that example. `cargo test --bench grid` runs `smoke`.
 - `hmm_cells` of `tendrel-bench`: the 12 cells of `Family::Hmm` that the
-  benches `cells` and `grid` measure.
+  bench `cells` and the grid `rxinfer` measure.
 - The workflow `rust` runs `cargo test --bench grid`.
 
 ### Changed

@@ -1,4 +1,4 @@
-//! The functions of the bench `grid`, whose file this test includes as a module: the rows of each grid but `smoke` against the rows that the files under `results/` record for the grid of that name, the nine rows of `smoke` against rows written by hand, the grid that `chosen` takes from a list of arguments, and `write_grid`: the header and the columns of the line of one cell, the order of the writes and the flushes, and the text of the error for a row with pool 0 and for a writer that fails at each of its four steps.
+//! The functions of the bench `grid`, whose file this test includes as a module: the rows of each grid but `smoke` against the rows that the files under `results/` record for the grid of that name, the nine rows of `smoke` against rows written by hand, the grid that `chosen` takes from a list of arguments, the value of `line` under each name of the header line of a recorded file, and `write_grid`: the header and the columns of the line of one cell, the order of the writes and the flushes, and the text of the error for a row with pool 0 and for a writer that fails at each of its four steps.
 
 #[allow(dead_code)]
 #[path = "../benches/grid.rs"]
@@ -10,7 +10,7 @@ use std::path::Path;
 
 use anyhow::{Context, ensure};
 use grid::{COLUMNS, GRIDS, Row, chosen, write_grid};
-use tendrel_bench::{Carrier, Cell, Drive, Family, Flavor, Kind};
+use tendrel_bench::{Carrier, Cell, Drive, Family, Flavor, Kind, Measurement};
 
 /// The lines of `text` after the first line that starts with `family` and a tab, up to the first line that holds no tab, each cut to the columns of `Row::columns`: the first 12 columns without the third one, the count of the variables.
 fn recorded_rows(text: &str) -> Vec<String> {
@@ -131,6 +131,79 @@ fn chosen_takes_one_name_or_smoke() -> anyhow::Result<()> {
             "the arguments {arguments:?}: observed {observed:?}, expected {expected:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_line_has_each_value_under_its_recorded_name() -> anyhow::Result<()> {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("results/2026-12-30-rxinfer/rxinfer-0.tsv");
+    let recorded =
+        std::fs::read_to_string(&path).with_context(|| format!("the file {}", path.display()))?;
+    let names: Vec<&str> = recorded
+        .lines()
+        .next()
+        .context("the recorded file has no line")?
+        .split('\t')
+        .collect();
+    ensure!(
+        COLUMNS.as_slice() == names,
+        "the names of the columns: observed {COLUMNS:?}, expected {names:?}"
+    );
+    let row = Row {
+        cell: Cell {
+            family: Family::Star,
+            size: 101,
+            c: 103,
+            carrier: Carrier::Exact,
+            kind: Kind::Update,
+            drive: Drive::Direct,
+            flavor: Flavor::MultiThread,
+            workers: 104,
+            pool: 105,
+        },
+        warmups: 106,
+        samples: 107,
+    };
+    let measured = Measurement {
+        warmups: 1,
+        variables: 102,
+        levels: 111,
+        messages: 112,
+        pool_calls: 113,
+        rule_calls: 114,
+        times_ns: vec![2],
+        min_ns: 108,
+        median_ns: 109,
+        max_ns: 110,
+    };
+    let line = grid::line(&row, &measured);
+    let observed: Vec<(&str, &str)> = names.iter().copied().zip(line.split('\t')).collect();
+    let expected = [
+        ("family", "star"),
+        ("size", "101"),
+        ("variables", "102"),
+        ("c", "103"),
+        ("carrier", "exact"),
+        ("kind", "update"),
+        ("drive", "direct"),
+        ("flavor", "mt"),
+        ("workers", "104"),
+        ("pool", "105"),
+        ("warmups", "106"),
+        ("samples", "107"),
+        ("min_ns", "108"),
+        ("median_ns", "109"),
+        ("max_ns", "110"),
+        ("levels", "111"),
+        ("messages", "112"),
+        ("pool_calls", "113"),
+        ("rule_calls", "114"),
+    ];
+    ensure!(
+        observed == expected && line.split('\t').count() == 19,
+        "the values of a line by the recorded names: observed {observed:?}, expected {expected:?}"
+    );
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-//! The harness of the measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the hidden Markov model of the family `Family::Hmm`, read from the files under `HMM_DATA`, `read_hmm_cell`, which reads the model, the symbols and the posteriors of one cell of that family, the type `Cell` of one measurement, `hmm_cells`, the 12 cells of that family that the benches `cells` and `grid` measure, and `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value.
+//! The harness of the measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the hidden Markov model of the family `Family::Hmm`, read from the files under `HMM_DATA`, `read_hmm_cell`, which reads the model, the symbols and the posteriors of one cell of that family, the type `Cell` of one measurement, `hmm_cells`, the 12 cells of that family that the bench `cells` and the grid `rxinfer` of the bench `grid` measure, and `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value.
 
 use std::fmt;
 use std::hint::black_box;
