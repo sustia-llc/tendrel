@@ -14,7 +14,7 @@ figure numbers.
 
 ## Status
 
-The repo is parked since 2026-12-30: no further phase is scheduled, and the
+The repo is parked since 2027-01-01: no further phase is scheduled, and the
 open issues stay open. What is proved is the Lean library, and
 `THEOREM_MAP.md` pairs 30 of its theorems with a Rust test. The engine is
 tested and not proved: the map has no row for a test of `tendrel-engine` or
@@ -79,21 +79,21 @@ a Lean fixture, and thirty-eight are proof steps. `cargo nextest run` runs
 
 ## Timing against RxInfer
 
-On 2026-12-30, tendrel at `v0.6.14` (commit `9da1c11`) and RxInfer `6.2.0`
+On 2027-01-01, tendrel at `v0.6.18` (commit `1679fcb`) and RxInfer `6.2.0`
 computed the smoothed beliefs of the same hidden Markov models, with `K`
 hidden states, `K` symbols and `T` steps. On each of the six cells the median
-of tendrel is below the median of RxInfer, by a factor of 1.6 to 4.3.
+of tendrel is below the median of RxInfer, by a factor of 1.6 to 4.2.
 
 ![The time of one call on six cells](docs/diagrams/rxinfer-times.svg)
 
 | K | T | tendrel, ms | RxInfer, ms | ratio | tendrel, µs per step | RxInfer, µs per step |
 |---|---|---|---|---|---|---|
-| 4 | 1024 | 5.50 (5.45 to 5.70) | 15.1 (15.1 to 15.4) | 2.7 | 5.4 | 14.8 |
-| 4 | 4096 | 21.1 (21.0 to 21.2) | 83.9 (83.3 to 84.7) | 4.0 | 5.1 | 20.5 |
-| 4 | 16384 | 89.1 (88.3 to 90.2) | 380 (370 to 394) | 4.3 | 5.4 | 23.2 |
-| 16 | 1024 | 12.2 (12.1 to 12.3) | 19.7 (19.0 to 20.1) | 1.6 | 11.9 | 19.2 |
-| 16 | 4096 | 49.6 (49.0 to 50.2) | 102 (100 to 103) | 2.1 | 12.1 | 24.9 |
-| 16 | 16384 | 205 (205 to 206) | 479 (457 to 536) | 2.3 | 12.5 | 29.2 |
+| 4 | 1024 | 5.47 (5.39 to 5.53) | 14.8 (14.7 to 15.1) | 2.7 | 5.3 | 14.5 |
+| 4 | 4096 | 20.4 (20.1 to 21.4) | 82.0 (81.6 to 86.0) | 4.0 | 5.0 | 20.0 |
+| 4 | 16384 | 88.0 (87.4 to 88.3) | 372 (367 to 380) | 4.2 | 5.4 | 22.7 |
+| 16 | 1024 | 12.3 (12.2 to 12.4) | 19.6 (19.5 to 20.3) | 1.6 | 12.0 | 19.2 |
+| 16 | 4096 | 49.6 (49.1 to 49.8) | 101 (101 to 103) | 2.0 | 12.1 | 24.7 |
+| 16 | 16384 | 205 (203 to 206) | 459 (444 to 469) | 2.2 | 12.5 | 28.0 |
 
 A time is the median of five run medians, with the lowest and the highest run
 median in parentheses. A run median is over 15 calls, after 2 warm-up calls.
@@ -114,19 +114,23 @@ What the numbers do not show:
   with the governor `powersave`.
 - A gain from threads: on each cell tendrel is slower on a pool of 22 threads
   than on a pool of one, and RxInfer ran on one thread only.
-- A later build: no engine source changed from `v0.6.14` to `v0.6.18`, but
-  `Cargo.lock` did.
 
-The commands, from the root of the workspace at the tag `v0.6.14`, each run
-five times by `hyperfine`:
+The source of the run, at that tag:
+[`crates/bench/benches/grid.rs`](https://github.com/sustia-llc/tendrel/blob/v0.6.18/crates/bench/benches/grid.rs)
+for tendrel, and
+[`crates/bench/julia/hmm.jl`](https://github.com/sustia-llc/tendrel/blob/v0.6.18/crates/bench/julia/hmm.jl)
+for RxInfer. The commands, from the root of the workspace, each run five
+times by `hyperfine`:
 
 ```sh
-cargo run --release --locked -p tendrel-bench --example scaling -- rxinfer
-julia --project=crates/bench/julia -t 1 crates/bench/julia/hmm.jl time <K> <T> 1
+cargo bench --locked -p tendrel-bench --bench grid -- rxinfer
+LOG_USING_RXINFER=false julia --project=crates/bench/julia -t 1 crates/bench/julia/hmm.jl time <K> <T> 1
 ```
 
-`crates/bench/results/2026-12-30-rxinfer.md` holds the full commands, the
-machine and the five run medians of each cell.
+[`crates/bench/results/2027-01-01-rxinfer.md`](crates/bench/results/2027-01-01-rxinfer.md)
+holds the full commands, the machine and the five run medians of each cell.
+The files beside it also hold the time of the whole call on each side, with
+the build of the model.
 
 ## The engine
 
@@ -332,7 +336,8 @@ gungraun: `variable_to_factor` and `belief` on `uniform_star`, and
 its command, its commit and its machine. A time in that folder is for
 that commit on that machine. The commands of the tendrel lines up to
 2026-12-30 use the example `scaling`, which the commit of each file holds.
-The bench `grid` has the grids of that example. The commands of the files
+The bench `grid` has the grids of that example, and the lines of 2027-01-01
+are from it. The commands of the files
 `jl-*` use `crates/bench/julia/hmm.jl`. No row of `THEOREM_MAP.md` is on a test of
 this crate.
 
