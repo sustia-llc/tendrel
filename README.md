@@ -22,7 +22,7 @@ of `tendrel-host`.
 
 ## Results
 
-Release `v0.6.17` proves these statements under `lean/Tendrel/`. The gate
+Release `v0.6.18` proves these statements under `lean/Tendrel/`. The gate
 `scripts/check_lean_source.py` fails on a `sorry` term in the Lean sources.
 The gate `scripts/print_axioms.py` fails on an axiom other than `propext`,
 `Classical.choice` and `Quot.sound`.
@@ -66,12 +66,12 @@ of the evidence variable and the query variable. At evidence of mass 0,
 `normalize` returns the error `ZeroSum`, and peluang's `conditional` returns
 the uniform column.
 
-At `v0.6.17`, the Lean library holds 83 theorems in seven modules, and
+At `v0.6.18`, the Lean library holds 83 theorems in seven modules, and
 `THEOREM_MAP.md` has 30 rows. Each row pairs one theorem with a Rust test.
 Fifty-three theorems have an opt-out line and no row. Twelve are scope facts
 of a Lean fixture, two are graph facts of a Lean fixture, one is the total of
 a Lean fixture, and thirty-eight are proof steps. `cargo nextest run` runs
-361 tests.
+368 tests.
 
 ![The modules of the Lean library](docs/diagrams/lean-modules.svg)
 
@@ -114,11 +114,11 @@ What the numbers do not show:
   with the governor `powersave`.
 - A gain from threads: on each cell tendrel is slower on a pool of 22 threads
   than on a pool of one, and RxInfer ran on one thread only.
-- A later build: no engine source changed from `v0.6.14` to `v0.6.17`, but
+- A later build: no engine source changed from `v0.6.14` to `v0.6.18`, but
   `Cargo.lock` did.
 
-The commands, from the root of the workspace at the tag, each run five times
-by `hyperfine`:
+The commands, from the root of the workspace at the tag `v0.6.14`, each run
+five times by `hyperfine`:
 
 ```sh
 cargo run --release --locked -p tendrel-bench --example scaling -- rxinfer
@@ -296,9 +296,31 @@ pool jobs is not 2. It has 14 cells. 12 are
 `run_normalized` on the hidden Markov model, at `K` in 4 and 16, `T` in
 1024, 4096 and 16384, and a pool of 1 and of 22 threads. Two are
 `update_normalized` on `uniform_tree(9, 2)`, at the same two pools.
-`cargo bench` compares a run with the saved one under
+`cargo bench --bench cells` compares a run with the saved one under
 `target/criterion/`. `cargo test --bench cells` calls `measure` once for
 each cell, with two warm-up calls and one sample, and prints no time.
+
+The bench `grid` runs the rows of one grid in order and writes a header line
+and one line for each row: the cell, the least, the median and the greatest
+time of its samples, and the counts of the levels, the messages, the pool
+jobs and the rule calls. Its grid `rxinfer` takes the 12 cells of the hidden
+Markov model of the bench `cells`. A belief that fails its check ends the
+bench with an error that names the row. The command is
+`cargo bench --locked -p tendrel-bench --bench grid -- <grid>`, where
+`<grid>` is one of these:
+
+- `smoke`: nine small cells, with 1 warm-up call and 3 samples. Each other
+  grid has 2 warm-up calls and 15 samples. `cargo test --bench grid` runs
+  `smoke`, and so does CI.
+- `size`: 19 models of growing size, at a pool of 1 and of 22 threads.
+- `update`: the 19 models of `size` at a pool of 22 threads, each with a run
+  after the change of a table and with the update of a `Session`.
+- `cores`: four models, each at seven pool sizes from 1 to 44.
+- `workers`: one tree, at five tokio runtimes and with no spawn.
+- `kind`: `run` and `run_normalized` on one tree, and `run` on `Exact`.
+- `reference`: one tree and one chain.
+- `rxinfer`: the 12 cells of the hidden Markov model, each on a built graph
+  and with the build of the graph inside the clock.
 
 The bench `rules` counts the instructions of one call of a rule with
 gungraun: `variable_to_factor` and `belief` on `uniform_star`, and
@@ -308,9 +330,10 @@ gungraun: `variable_to_factor` and `belief` on `uniform_star`, and
 
 `crates/bench/results/` holds the lines of earlier timing runs, each with
 its command, its commit and its machine. A time in that folder is for
-that commit on that machine. The commands of the tendrel lines use the
-example `scaling`, which the tag `v0.6.14` holds. Those of the files `jl-*`
-use `crates/bench/julia/hmm.jl`. No row of `THEOREM_MAP.md` is on a test of
+that commit on that machine. The commands of the tendrel lines up to
+2026-12-30 use the example `scaling`, which the commit of each file holds.
+The bench `grid` has the grids of that example. The commands of the files
+`jl-*` use `crates/bench/julia/hmm.jl`. No row of `THEOREM_MAP.md` is on a test of
 this crate.
 
 On `f64`, `run_normalized` returns `EngineError::Rule` with `ZeroSum`
@@ -352,7 +375,7 @@ how many jobs run at once.
 
 ## The dependency on peluang
 
-tendrel takes `sustia-llc/peluang` at the tag `v0.5.16`, for Lake and for
+tendrel takes `sustia-llc/peluang` at the tag `v0.5.26`, for Lake and for
 Cargo. peluang states and proves almost-sure equality, the conditional
 `cond` of `FinStoch` and the uniqueness of a conditional up to almost-sure
 equality. Its `THEOREM_MAP.md` at that tag pairs each one with a Rust test.
@@ -410,9 +433,12 @@ and the crate `peluang-sensors`.
   - The models `uniform_chain`, `uniform_tree` and `uniform_star`, and
     the hidden Markov model `Family::Hmm`.
   - `Cell`, `Measurement`, `measure` and `BenchError`.
+  - `hmm_cells`: the 12 cells of `Family::Hmm` of the bench `cells` and of
+    the grid `rxinfer`.
   - `read_hmm_cell` and `HmmData`: the model, the symbols and the
     posteriors of one cell of `Family::Hmm`.
   - `benches/cells.rs`: 14 cells of `measure` under criterion.
+  - `benches/grid.rs`: eight grids of `measure`, one line for each row.
   - `benches/rules.rs`: six calls of a rule under gungraun.
   - `julia/`: the script `hmm.jl`, its Julia project, and the model files.
   - `results/`: the lines of the timing runs.
@@ -504,6 +530,7 @@ cargo clippy --all-targets -- -D warnings
 cargo nextest run
 cargo run --locked -p tendrel-engine --example factor_tree
 cargo test --locked -p tendrel-bench --bench cells
+cargo test --locked -p tendrel-bench --bench grid
 cargo run --locked -p tendrel-host --example host -- 2 4 1000 signal
 cargo check --locked --lib -p tendrel-core --target wasm32-unknown-unknown
 cargo check --locked --lib -p tendrel-core --target wasm32-wasip1
@@ -563,7 +590,7 @@ theorem.
 
 `tendrel-core`, `tendrel-rules` and the Lake project depend on
 [`sustia-llc/peluang`](https://github.com/sustia-llc/peluang) (MIT) at the
-tag `v0.5.16`. The Lake project files, the trait shape of `Semiring`, the
+tag `v0.5.26`. The Lake project files, the trait shape of `Semiring`, the
 signature of `div_checked` and the type `Executor` are adapted from it. The
 gate scripts, the lint, the test shell and the `lean` and `theorem-map`
 workflows come from the plugin `lean-bridge` (MIT). See `THIRD-PARTY.md`.

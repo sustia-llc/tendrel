@@ -4,6 +4,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.6.18] - 2027-01-01
+
+### Added
+
+- The bench `grid` of `tendrel-bench`, with the eight grids of the former
+  example `scaling`: `smoke`, `size`, `cores`, `workers`, `kind`,
+  `reference`, `update` and `rxinfer`. It writes the header line and the 19
+  columns of that example. `cargo test --bench grid` runs `smoke`.
+- `hmm_cells` of `tendrel-bench`: the 12 cells of `Family::Hmm` that the
+  bench `cells` and the grid `rxinfer` measure.
+- The workflow `rust` runs `cargo test --bench grid`.
+
+### Changed
+
+- The pin of peluang moves to `v0.5.26`, for Lake and for Cargo. No
+  statement line of `THEOREM_MAP.lock` changes.
+- `Cargo.lock` holds `thiserror` `2.0.31` and `anyhow` `1.0.106`.
+
 ## [0.6.17] - 2026-12-29
 
 ### Added

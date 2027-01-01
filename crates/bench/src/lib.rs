@@ -1,4 +1,4 @@
-//! The harness of the measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the hidden Markov model of the family `Family::Hmm`, read from the files under `HMM_DATA`, `read_hmm_cell`, which reads the model, the symbols and the posteriors of one cell of that family, the type `Cell` of one measurement, and `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value.
+//! The harness of the measurements of the engine: the three models `uniform_chain`, `uniform_tree` and `uniform_star`, the hidden Markov model of the family `Family::Hmm`, read from the files under `HMM_DATA`, `read_hmm_cell`, which reads the model, the symbols and the posteriors of one cell of that family, the type `Cell` of one measurement, `hmm_cells`, the 12 cells of that family that the bench `cells` and the grid `rxinfer` of the bench `grid` measure, and `measure`, which times the runs of one cell with `Instant` and checks each belief of each run against its hand value.
 
 use std::fmt;
 use std::hint::black_box;
@@ -19,7 +19,7 @@ use tokio::runtime::{Builder, Runtime};
 use tokio::task::JoinError;
 use tokio_util::sync::CancellationToken;
 
-/// The count of the warm-up calls that the bench `cells` passes to `measure` for each cell.
+/// The count of the warm-up calls that the bench `cells`, and the bench `grid` in each grid but `smoke`, pass to `measure` for each cell.
 pub const DEFAULT_WARMUPS: usize = 2;
 
 /// The seed in the names of the files of `Family::Hmm`.
@@ -204,6 +204,29 @@ pub struct Cell {
     pub workers: usize,
     /// The argument of `Executor::with_num_threads`. It is not 0.
     pub pool: usize,
+}
+
+/// The 12 cells of `Family::Hmm` with `kind`: `c` of 4 and of 16, for each `c` the sizes 1024, 4096 and 16384, and for each size the pool sizes 1 and 22, in that nesting order. Each cell has the carrier `Carrier::F64`, `Drive::Spawned` and a multi-thread runtime of 2 workers.
+pub fn hmm_cells(kind: Kind) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for c in [4, 16] {
+        for size in [1024, 4096, 16384] {
+            for pool in [1, 22] {
+                cells.push(Cell {
+                    family: Family::Hmm,
+                    size,
+                    c,
+                    carrier: Carrier::F64,
+                    kind,
+                    drive: Drive::Spawned,
+                    flavor: Flavor::MultiThread,
+                    workers: 2,
+                    pool,
+                });
+            }
+        }
+    }
+    cells
 }
 
 /// What `measure` returns for one cell: six counts and the time of each sample.
