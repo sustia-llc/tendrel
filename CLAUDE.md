@@ -8,7 +8,7 @@ package. Its members are `crates/core` (the package `tendrel-core`),
 `crates/host` (`tendrel-host`).
 `THEOREM_MAP.md` pairs a Lean theorem of the library with a Rust witness
 test. A theorem with no row has the line `-- WITNESS: none (<reason>)`
-above it. At `v0.6.17` the Lean library holds 83 theorems, and
+above it. At `v0.6.18` the Lean library holds 83 theorems, and
 `THEOREM_MAP.md` has 30 rows.
 
 ## Build & Test
@@ -34,13 +34,16 @@ Run each command in its own shell call, with its output in a log file.
   `cargo nextest run`, `cargo nextest run --all-features`,
   `cargo run --locked -p tendrel-engine --example factor_tree` (must
   exit 0),
-  `cargo test --locked -p tendrel-bench --bench cells` (must exit 0) and
+  `cargo test --locked -p tendrel-bench --bench cells` (must exit 0),
+  `cargo test --locked -p tendrel-bench --bench grid` (must exit 0) and
   `cargo run --locked -p tendrel-host --example host -- 2 4 1000 signal`
   (must exit 0 on Linux; on another system it prints one line and
   exits 1).
 - Benches, outside the gates: `cargo bench -p tendrel-bench --bench cells`
   times each cell and compares it with the run saved under
-  `target/criterion/`. `cargo bench -p tendrel-bench --bench rules` counts
+  `target/criterion/`. `cargo bench -p tendrel-bench --bench grid -- <grid>`
+  writes one line of times and counts for each row of a grid. With no grid
+  name it exits 1. `cargo bench -p tendrel-bench --bench rules` counts
   instructions. It needs `valgrind`, and `gungraun-runner` on `PATH` or
   named by `GUNGRAUN_RUNNER`, of the version of `gungraun` in `Cargo.lock`.
   `cargo test --benches` runs that bench too, so it fails with no runner.

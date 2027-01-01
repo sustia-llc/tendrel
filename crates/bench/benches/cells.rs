@@ -4,11 +4,9 @@ use std::time::Duration;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use tendrel_bench::{
-    BenchError, Carrier, Cell, DEFAULT_WARMUPS, Drive, Family, Flavor, Kind, Measurement, measure,
+    BenchError, Carrier, Cell, DEFAULT_WARMUPS, Drive, Family, Flavor, Kind, Measurement,
+    hmm_cells, measure,
 };
-
-/// The pool sizes of each model.
-const POOLS: [usize; 2] = [1, 22];
 
 /// The value of `pool_calls` of a measurement of each cell of `cells`: 1 job of the schedule and the index, and 1 job of the levels and the beliefs.
 const POOL_CALLS: usize = 2;
@@ -39,43 +37,27 @@ pub(crate) fn timed(
     }
 }
 
-/// The cell of the model of `family` with `size` and `c`, with `kind` at the pool size `pool`, on `f64` with `spawned` and a multi-thread runtime of 2 workers.
-fn cell(family: Family, size: usize, c: usize, kind: Kind, pool: usize) -> Cell {
-    Cell {
-        family,
-        size,
-        c,
-        carrier: Carrier::F64,
-        kind,
-        drive: Drive::Spawned,
-        flavor: Flavor::MultiThread,
-        workers: 2,
-        pool,
-    }
-}
-
-/// The cells of the bench, each with its group and its name in that group: 12 cells of the group `hmm`, named by `c` as `K`, by `T` and by the pool size, and then 2 cells of the group `update`, named by the family, the depth, `c` and the pool size.
+/// The cells of the bench, each with its group and its name in that group: the 12 cells of `hmm_cells` with `run_normalized` in the group `hmm`, named by `c` as `K`, by `T` and by the pool size, and then 2 cells of the group `update`, named by the family, the depth, `c` and the pool size.
 pub(crate) fn cells() -> Vec<(&'static str, String, Cell)> {
-    let mut cells = Vec::new();
-    for k in [4, 16] {
-        for t in [1024, 4096, 16384] {
-            for pool in POOLS {
-                cells.push((
-                    "hmm",
-                    format!("K{k}-T{t}-pool{pool}"),
-                    cell(Family::Hmm, t, k, Kind::RunNormalized, pool),
-                ));
-            }
-        }
-    }
-    for pool in POOLS {
-        cells.push((
-            "update",
-            format!("tree-d9-c2-pool{pool}"),
-            cell(Family::Tree, 9, 2, Kind::UpdateNormalized, pool),
-        ));
-    }
-    cells
+    let hmm = hmm_cells(Kind::RunNormalized).into_iter().map(|cell| {
+        let Cell { c, size, pool, .. } = cell;
+        ("hmm", format!("K{c}-T{size}-pool{pool}"), cell)
+    });
+    let update = [1, 22].map(|pool| {
+        let cell = Cell {
+            family: Family::Tree,
+            size: 9,
+            c: 2,
+            carrier: Carrier::F64,
+            kind: Kind::UpdateNormalized,
+            drive: Drive::Spawned,
+            flavor: Flavor::MultiThread,
+            workers: 2,
+            pool,
+        };
+        ("update", format!("tree-d9-c2-pool{pool}"), cell)
+    });
+    hmm.chain(update).collect()
 }
 
 /// Runs one benchmark for each cell of `cells` whose group is `name`, in the order of the list, in the criterion group `name`.
