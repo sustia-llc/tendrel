@@ -8,7 +8,7 @@ package «Tendrel» where
     ⟨`weak.linter.style.header, false⟩]
 
 require "leanprover-community" / "mathlib" @ git "v4.37.1"
-require «Peluang» from git "https://github.com/sustia-llc/peluang" @ "v0.5.16" / "lean"
+require «Peluang» from git "https://github.com/sustia-llc/peluang" @ "v0.5.26" / "lean"
 
 @[default_target]
 lean_lib «Tendrel»

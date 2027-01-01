@@ -119,9 +119,9 @@ Run each command in its own shell call, with its output in a log file.
   `58f6e1abecd1dd1ec62c854c5c1d0aa266502bcf`. The header of
   `THEOREM_MAP.lock` holds the same pins (gate 6).
 - Pin of peluang: `lean/lakefile.lean` requires `Peluang` from
-  `sustia-llc/peluang` at the tag `v0.5.16`, subfolder `lean`. The root
+  `sustia-llc/peluang` at the tag `v0.5.26`, subfolder `lean`. The root
   `Cargo.toml` takes `peluang` at the same tag. The commit is
-  `a846cfd2af60e75352c830823b8e01f2d0e63138`. The `inputRev` of `Peluang`
+  `9219ce10466b93cd3d38936cad046dad7c6798d3`. The `inputRev` of `Peluang`
   in `lean/lake-manifest.json` is the tag. Two commands print the commit, and
   the two outputs must hold the same commit:
   `jq -r '.packages[] | select(.name == "Peluang") | .rev' lean/lake-manifest.json`

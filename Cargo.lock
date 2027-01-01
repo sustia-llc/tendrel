@@ -499,8 +499,8 @@ checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "peluang"
-version = "0.5.16"
-source = "git+https://github.com/sustia-llc/peluang?tag=v0.5.16#a846cfd2af60e75352c830823b8e01f2d0e63138"
+version = "0.5.26"
+source = "git+https://github.com/sustia-llc/peluang?tag=v0.5.26#9219ce10466b93cd3d38936cad046dad7c6798d3"
 dependencies = [
  "num-bigint",
  "num-rational",
